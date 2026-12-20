@@ -12,10 +12,10 @@ import {
   Flag,
   Megaphone,
   Package,
-  Plus,
   Receipt,
   Scissors,
   Settings,
+  Sparkles,
   Star,
   Users,
   Wallet,
@@ -33,6 +33,8 @@ import { InventoryPanel } from "./InventoryPanel";
 import { MarketingPanel } from "./MarketingPanel";
 import { ReportsPanel } from "./ReportsPanel";
 import { BranchesPanel } from "./BranchesPanel";
+import { ServicesPanel, type ServiceRow } from "./ServicesPanel";
+import { BarbersPanel, type BarberItem } from "./BarbersPanel";
 
 interface AppointmentRow {
   id: string;
@@ -46,14 +48,6 @@ interface AppointmentRow {
   clientPhone: string;
   clientFrequent: boolean;
   serviceName: string;
-}
-
-interface BarberRow {
-  id: string;
-  displayName: string;
-  specialty: string;
-  commissionRate: number;
-  isActive: boolean;
 }
 
 interface ClientRow {
@@ -115,7 +109,8 @@ interface Props {
     depositPercent: number;
   };
   initialAppointments: AppointmentRow[];
-  initialBarbers: BarberRow[];
+  initialBarbers: BarberItem[];
+  initialServices: ServiceRow[];
   initialClients: ClientRow[];
   initialRankings: BarberRankingRow[];
   initialReviews: ReviewRow[];
@@ -169,6 +164,7 @@ type Tab =
   | "marketing"
   | "reports"
   | "barbers"
+  | "services"
   | "clients"
   | "rankings"
   | "branches"
@@ -178,6 +174,7 @@ export function OwnerDashboardClient({
   tenant: initialTenant,
   initialAppointments,
   initialBarbers,
+  initialServices,
   initialClients,
   initialRankings,
   initialReviews,
@@ -201,11 +198,6 @@ export function OwnerDashboardClient({
 
   const [period, setPeriod] = useState<RankingPeriod>("all");
   const [sortBy, setSortBy] = useState<RankingSortBy>("rating");
-
-  // New barber form
-  const [newBarberName, setNewBarberName] = useState("");
-  const [newBarberSpecialty, setNewBarberSpecialty] = useState("");
-  const [newBarberCommission, setNewBarberCommission] = useState(40);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // Client search & notes editing
@@ -233,26 +225,6 @@ export function OwnerDashboardClient({
     if (res.ok) {
       setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
       setStatusMessage(`Cita actualizada a ${status}.`);
-    }
-  }
-
-  async function handleCreateBarber(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/barbers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        displayName: newBarberName,
-        specialty: newBarberSpecialty,
-        commissionRate: Number(newBarberCommission),
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setBarbers((prev) => [...prev, data.barber]);
-      setNewBarberName("");
-      setNewBarberSpecialty("");
-      setStatusMessage(`Barbero ${data.barber.displayName} agregado con horario L-S.`);
     }
   }
 
@@ -339,6 +311,7 @@ export function OwnerDashboardClient({
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
     { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
+    { id: "services", label: "Servicios", icon: <Sparkles className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
     { id: "branches", label: "Sucursales", icon: <Building2 className="h-4 w-4" /> },
@@ -491,68 +464,16 @@ export function OwnerDashboardClient({
 
       {/* TAB: BARBERS */}
       {tab === "barbers" && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 space-y-3">
-            {barbers.map((barber) => (
-              <div
-                key={barber.id}
-                className="surface-card rounded-lg p-5 flex items-center justify-between gap-4"
-              >
-                <div>
-                  <h3 className="font-medium text-[#f4f1ea]">{barber.displayName}</h3>
-                  <p className="text-xs text-[#a19d94] mt-0.5">{barber.specialty}</p>
-                  <p className="text-xs text-[#c9a45c] mt-2">
-                    Comisión configurada: {barber.commissionRate}%
-                  </p>
-                </div>
-                <span className="text-xs px-2.5 py-1 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-                  {barber.isActive ? "Activo" : "Inactivo"}
-                </span>
-              </div>
-            ))}
-          </div>
+        <BarbersPanel initialBarbers={barbers} onBarbersChanged={setBarbers} />
+      )}
 
-          <form onSubmit={handleCreateBarber} className="lg:col-span-5 surface-card rounded-xl p-6 space-y-4 h-fit">
-            <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
-              <Plus className="h-4 w-4 text-[#c9a45c]" />
-              Agregar barbero
-            </h3>
-            <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Nombre artístico</label>
-              <input
-                required
-                value={newBarberName}
-                onChange={(e) => setNewBarberName(e.target.value)}
-                placeholder="Ej. Andrés León"
-                className="input-dark w-full rounded-md px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Especialidad</label>
-              <input
-                required
-                value={newBarberSpecialty}
-                onChange={(e) => setNewBarberSpecialty(e.target.value)}
-                placeholder="Ej. Navaja clásica y barba"
-                className="input-dark w-full rounded-md px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Comisión (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={newBarberCommission}
-                onChange={(e) => setNewBarberCommission(Number(e.target.value))}
-                className="input-dark w-full rounded-md px-3 py-2 text-sm"
-              />
-            </div>
-            <button type="submit" className="btn-gold w-full py-2.5 rounded-md text-sm">
-              Registrar barbero
-            </button>
-          </form>
-        </div>
+      {/* TAB: SERVICES */}
+      {tab === "services" && (
+        <ServicesPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          initialServices={initialServices}
+        />
       )}
 
       {/* TAB: CRM CLIENTS */}

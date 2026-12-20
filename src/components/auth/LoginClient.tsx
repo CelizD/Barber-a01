@@ -8,6 +8,7 @@ import { KeyRound, Scissors, ShieldCheck } from "lucide-react";
 const DEMO_ACCOUNTS = [
   { label: "Dueño", email: "owner@vorantheus.com", password: "Owner123!" },
   { label: "Barbero", email: "mateo@vorantheus.com", password: "Barber123!" },
+  { label: "Cliente", email: "cliente@vorantheus.com", password: "Client123!" },
   { label: "Super Admin (2FA)", email: "admin@vorantheus.com", password: "Admin123!" },
 ];
 

@@ -45,6 +45,7 @@ export default async function PublicBarbershopPage(props: {
       displayName: b.displayName,
       specialty: b.specialty,
       bio: b.bio,
+      avatarUrl: b.avatarUrl,
       averageRating: rank?.averageRating ?? 0,
       reviewsCount: rank?.reviewsCount ?? 0,
     };
