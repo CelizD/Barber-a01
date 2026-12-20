@@ -110,25 +110,32 @@ export default async function PublicBarbershopPage(props: {
             <p className="text-xs sm:text-sm text-[#86868b] mt-1.5">
               Basado en reseñas verificadas de clientes tras completar su cita.
             </p>
-            <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="mt-6 border-y border-white/[0.1] divide-y divide-white/[0.1]">
               {rankings.map((row, idx) => (
-                <div key={row.barberId} className="surface-card surface-card-hover rounded-2xl p-6">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#d4b06a] tabular-nums">
+                <div
+                  key={row.barberId}
+                  className="py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-baseline gap-4">
+                    <span className="text-xs font-semibold text-[#d4b06a] tabular-nums w-6">
                       #{idx + 1}
+                    </span>
+                    <div>
+                      <p className="text-base font-semibold tracking-[-0.015em] text-[#f5f5f7]">
+                        {row.displayName}
+                      </p>
+                      <p className="text-xs text-[#86868b] mt-0.5">{row.specialty}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-5 sm:text-right pl-10 sm:pl-0">
+                    <span className="text-xs text-[#86868b] tabular-nums">
+                      {row.reviewsCount} reseñas · {row.servicesCount} servicios
                     </span>
                     <span className="inline-flex items-center gap-1 text-sm font-semibold text-[#e6c88a] tabular-nums">
                       <Star className="h-4 w-4 fill-[#d4b06a] text-[#d4b06a]" />
                       {row.averageRating > 0 ? row.averageRating.toFixed(1) : "Nuevo"}
                     </span>
                   </div>
-                  <p className="mt-3 text-base font-semibold tracking-[-0.015em] text-[#f5f5f7]">
-                    {row.displayName}
-                  </p>
-                  <p className="text-xs text-[#86868b] mt-0.5">{row.specialty}</p>
-                  <p className="text-xs text-[#86868b] mt-3 tabular-nums">
-                    {row.reviewsCount} reseñas · {row.servicesCount} servicios completados
-                  </p>
                 </div>
               ))}
             </div>
