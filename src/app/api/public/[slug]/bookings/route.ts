@@ -5,6 +5,7 @@ import {
   BookingValidationError,
   createPublicBooking,
 } from "@/modules/booking/service";
+import { GiftCardError } from "@/modules/giftcards/service";
 
 const bookingSchema = z.object({
   barberId: z.string().uuid(),
@@ -13,6 +14,7 @@ const bookingSchema = z.object({
   clientName: z.string().min(2).max(140),
   clientPhone: z.string().min(8).max(32),
   clientEmail: z.string().email().optional().or(z.literal("")),
+  voucherCode: z.string().max(32).optional().or(z.literal("")),
   notes: z.string().max(400).optional(),
 });
 
@@ -39,6 +41,7 @@ export async function POST(
       clientName: parsed.data.clientName,
       clientPhone: parsed.data.clientPhone,
       clientEmail: parsed.data.clientEmail || null,
+      voucherCode: parsed.data.voucherCode || null,
       notes: parsed.data.notes || null,
     });
 
@@ -65,7 +68,7 @@ export async function POST(
     if (err instanceof BookingConflictError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
     }
-    if (err instanceof BookingValidationError) {
+    if (err instanceof BookingValidationError || err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
     console.error("[public/bookings] error:", err);

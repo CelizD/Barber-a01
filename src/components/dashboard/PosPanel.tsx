@@ -65,6 +65,17 @@ export function PosPanel({
   const [productQty, setProductQty] = useState<number>(1);
   const [tipAmount, setTipAmount] = useState<string>("0");
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "PAYMENT_LINK">("CARD");
+  const [voucherCode, setVoucherCode] = useState("");
+  const [voucherPreview, setVoucherPreview] = useState<{
+    code: string;
+    title: string;
+    type: string;
+    discountCents: number;
+    remainingCredits: number;
+    remainingBalanceCents: number;
+  } | null>(null);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+  const [validatingVoucher, setValidatingVoucher] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -82,6 +93,36 @@ export function PosPanel({
     const appt = chargeableAppointments.find((a) => a.id === id);
     if (appt) {
       setServiceAmount(String(Math.round(appt.priceCents / 100)));
+    }
+  }
+
+  async function handleValidateVoucher() {
+    if (!voucherCode.trim()) return;
+    setValidatingVoucher(true);
+    setVoucherError(null);
+    setVoucherPreview(null);
+    try {
+      const selectedProduct = products.find((p) => p.id === selectedProductId);
+      const targetAmountCents =
+        Math.round(Number(serviceAmount || 0) * 100) +
+        (selectedProduct ? selectedProduct.priceCents * Math.max(1, productQty) : 0);
+
+      const res = await fetch("/api/giftcards/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: voucherCode.trim(),
+          targetAmountCents,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setVoucherError(data.error ?? "Código no válido");
+        return;
+      }
+      setVoucherPreview(data.validation);
+    } finally {
+      setValidatingVoucher(false);
     }
   }
 
@@ -108,6 +149,7 @@ export function PosPanel({
           items,
           tipCents,
           paymentMethod,
+          voucherCode: voucherCode.trim() || null,
           notes,
         }),
       });
@@ -133,6 +175,9 @@ export function PosPanel({
       setSelectedProductId("");
       setProductQty(1);
       setTipAmount("0");
+      setVoucherCode("");
+      setVoucherPreview(null);
+      setVoucherError(null);
       setNotes("");
       setFeedback("Cobro registrado, comisión calculada e inventario actualizado.");
       onDataChanged();
@@ -334,6 +379,42 @@ export function PosPanel({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="rounded-lg border border-white/[0.08] bg-[#111115] p-3 space-y-2">
+            <label className="block text-xs text-[#a19d94]">
+              Canjear Gift Card o Paquete Prepagado (opcional)
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={voucherCode}
+                onChange={(e) => {
+                  setVoucherCode(e.target.value.toUpperCase());
+                  setVoucherPreview(null);
+                  setVoucherError(null);
+                }}
+                placeholder="Ej. GFT-XXXX-XXXX o PKG-XXXX-XXXX"
+                className="input-dark flex-1 rounded-md px-3 py-1.5 text-xs font-mono uppercase"
+              />
+              <button
+                type="button"
+                onClick={handleValidateVoucher}
+                disabled={validatingVoucher || !voucherCode.trim()}
+                className="btn-ghost px-3 py-1.5 rounded-md text-xs font-medium"
+              >
+                {validatingVoucher ? "Validando..." : "Validar"}
+              </button>
+            </div>
+            {voucherError && <p className="text-[11px] text-red-300">{voucherError}</p>}
+            {voucherPreview && (
+              <p className="text-[11px] text-emerald-300">
+                ✓ {voucherPreview.title} — descuento aplicado:{" "}
+                <strong>{formatCurrency(voucherPreview.discountCents, currency, locale)}</strong>
+                {voucherPreview.type === "PREPAID_PACKAGE"
+                  ? ` (quedarán ${Math.max(0, voucherPreview.remainingCredits - 1)} usos)`
+                  : ""}
+              </p>
+            )}
           </div>
 
           <input

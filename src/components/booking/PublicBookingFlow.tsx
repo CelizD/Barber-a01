@@ -66,6 +66,16 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
   const [clientPhone, setClientPhone] = useState("");
   const [clientEmail, setClientEmail] = useState("");
   const [notes, setNotes] = useState("");
+  const [voucherCode, setVoucherCode] = useState("");
+  const [voucherPreview, setVoucherPreview] = useState<{
+    code: string;
+    title: string;
+    type: string;
+    discountCents: number;
+    remainingCredits: number;
+  } | null>(null);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+  const [validatingVoucher, setValidatingVoucher] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
@@ -108,6 +118,34 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
     };
   }, [tenant.slug, selectedBarberId, selectedServiceId, selectedDate]);
 
+  async function handleValidateVoucher() {
+    if (!voucherCode.trim() || !selectedService) return;
+    setValidatingVoucher(true);
+    setVoucherError(null);
+    setVoucherPreview(null);
+    try {
+      const res = await fetch(`/api/public/${tenant.slug}/giftcards/validate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: voucherCode.trim(),
+          targetAmountCents: selectedService.priceCents,
+          serviceId: selectedService.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setVoucherError(data.error ?? "Código no válido");
+        return;
+      }
+      setVoucherPreview(data.validation);
+    } catch {
+      setVoucherError("No se pudo validar el código");
+    } finally {
+      setValidatingVoucher(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSlot || !selectedBarberId || !selectedServiceId) {
@@ -128,6 +166,7 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
           clientName,
           clientPhone,
           clientEmail,
+          voucherCode: voucherCode.trim() || undefined,
           notes,
         }),
       });
@@ -444,6 +483,39 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
                 className="input-dark w-full rounded-md px-3.5 py-2 text-sm"
               />
             </div>
+            <div>
+              <label htmlFor="client-voucher" className="block text-xs text-[#a19d94] mb-1">
+                Gift Card o Paquete Prepagado (opcional)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="client-voucher"
+                  value={voucherCode}
+                  onChange={(e) => {
+                    setVoucherCode(e.target.value.toUpperCase());
+                    setVoucherPreview(null);
+                    setVoucherError(null);
+                  }}
+                  placeholder="GFT-XXXX-XXXX / PKG-XXXX-XXXX"
+                  className="input-dark flex-1 rounded-md px-3 py-2 text-xs font-mono uppercase"
+                />
+                <button
+                  type="button"
+                  onClick={handleValidateVoucher}
+                  disabled={validatingVoucher || !voucherCode.trim() || !selectedService}
+                  className="btn-ghost px-3 py-2 rounded-md text-xs font-medium"
+                >
+                  {validatingVoucher ? "..." : "Aplicar"}
+                </button>
+              </div>
+              {voucherError && <p className="mt-1 text-[11px] text-red-300">{voucherError}</p>}
+              {voucherPreview && (
+                <p className="mt-1 text-[11px] text-emerald-300">
+                  ✓ {voucherPreview.title} aplicado (-
+                  {formatCurrency(voucherPreview.discountCents, tenant.currency, tenant.locale)})
+                </p>
+              )}
+            </div>
           </div>
 
           {selectedService && (
@@ -454,18 +526,46 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
                   {formatCurrency(selectedService.priceCents, tenant.currency, tenant.locale)}
                 </span>
               </div>
-              {tenant.depositRequired && (
-                <div className="flex justify-between text-xs text-[#dfbe7a]">
-                  <span>Anticipo requerido ({tenant.depositPercent}%)</span>
-                  <span>
-                    {formatCurrency(
-                      Math.round((selectedService.priceCents * tenant.depositPercent) / 100),
-                      tenant.currency,
-                      tenant.locale,
-                    )}
-                  </span>
-                </div>
+              {voucherPreview && (
+                <>
+                  <div className="flex justify-between text-xs text-emerald-300">
+                    <span>Código {voucherPreview.code}</span>
+                    <span>
+                      -{formatCurrency(voucherPreview.discountCents, tenant.currency, tenant.locale)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-sm font-semibold text-[#dfbe7a] pt-1 border-t border-white/[0.06]">
+                    <span>Total a pagar</span>
+                    <span>
+                      {formatCurrency(
+                        Math.max(0, selectedService.priceCents - voucherPreview.discountCents),
+                        tenant.currency,
+                        tenant.locale,
+                      )}
+                    </span>
+                  </div>
+                </>
               )}
+              {tenant.depositRequired &&
+                Math.max(0, selectedService.priceCents - (voucherPreview?.discountCents ?? 0)) > 0 && (
+                  <div className="flex justify-between text-xs text-[#dfbe7a]">
+                    <span>Anticipo requerido ({tenant.depositPercent}%)</span>
+                    <span>
+                      {formatCurrency(
+                        Math.round(
+                          (Math.max(
+                            0,
+                            selectedService.priceCents - (voucherPreview?.discountCents ?? 0),
+                          ) *
+                            tenant.depositPercent) /
+                            100,
+                        ),
+                        tenant.currency,
+                        tenant.locale,
+                      )}
+                    </span>
+                  </div>
+                )}
             </div>
           )}
 

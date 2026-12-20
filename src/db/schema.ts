@@ -784,6 +784,92 @@ export const waitlistEntries = pgTable(
   ],
 );
 
+// ============================================================================
+// Module 16: Gift Cards & Prepaid Packages
+// ============================================================================
+
+export type GiftCardType = "GIFT_CARD" | "PREPAID_PACKAGE";
+export type GiftCardStatus = "ACTIVE" | "DEPLETED" | "EXPIRED" | "CANCELLED";
+export type RedemptionChannel = "POS" | "BOOKING" | "MANUAL";
+
+export const prepaidPackagePlans = pgTable(
+  "prepaid_package_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 140 }).notNull(),
+    description: text("description"),
+    serviceId: uuid("service_id").references(() => services.id, { onDelete: "set null" }),
+    totalCredits: integer("total_credits").notNull(),
+    priceCents: integer("price_cents").notNull(),
+    validityDays: integer("validity_days").notNull().default(180),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("prepaid_package_plans_tenant_idx").on(t.tenantId, t.isActive)],
+);
+
+export const giftCards = pgTable(
+  "gift_cards",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 32 }).notNull(),
+    type: varchar("type", { length: 24 }).$type<GiftCardType>().notNull(),
+    packagePlanId: uuid("package_plan_id").references(() => prepaidPackagePlans.id, {
+      onDelete: "set null",
+    }),
+    serviceId: uuid("service_id").references(() => services.id, { onDelete: "set null" }),
+    title: varchar("title", { length: 140 }).notNull(),
+    initialBalanceCents: integer("initial_balance_cents").notNull().default(0),
+    remainingBalanceCents: integer("remaining_balance_cents").notNull().default(0),
+    totalCredits: integer("total_credits").notNull().default(0),
+    remainingCredits: integer("remaining_credits").notNull().default(0),
+    purchaserName: varchar("purchaser_name", { length: 140 }),
+    recipientName: varchar("recipient_name", { length: 140 }).notNull(),
+    recipientEmail: varchar("recipient_email", { length: 180 }),
+    recipientPhone: varchar("recipient_phone", { length: 32 }),
+    status: varchar("status", { length: 20 }).$type<GiftCardStatus>().notNull().default("ACTIVE"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("gift_cards_tenant_code_uq").on(t.tenantId, t.code),
+    index("gift_cards_tenant_status_idx").on(t.tenantId, t.status, t.createdAt),
+  ],
+);
+
+export const giftCardRedemptions = pgTable(
+  "gift_card_redemptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    giftCardId: uuid("gift_card_id")
+      .notNull()
+      .references(() => giftCards.id, { onDelete: "cascade" }),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, {
+      onDelete: "set null",
+    }),
+    posSaleId: uuid("pos_sale_id").references(() => posSales.id, { onDelete: "set null" }),
+    channel: varchar("channel", { length: 16 }).$type<RedemptionChannel>().notNull(),
+    amountCents: integer("amount_cents").notNull().default(0),
+    creditsUsed: integer("credits_used").notNull().default(0),
+    notes: text("notes"),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("gift_card_redemptions_card_idx").on(t.giftCardId, t.createdAt)],
+);
+
+
 
 
 

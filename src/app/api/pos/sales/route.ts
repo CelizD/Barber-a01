@@ -8,6 +8,7 @@ import {
   PosError,
 } from "@/modules/pos/service";
 import { InventoryError } from "@/modules/inventory/service";
+import { GiftCardError } from "@/modules/giftcards/service";
 
 const createSaleSchema = z.object({
   appointmentId: z.string().uuid().optional().nullable(),
@@ -24,6 +25,7 @@ const createSaleSchema = z.object({
     .optional(),
   tipCents: z.number().int().min(0).default(0),
   paymentMethod: z.enum(["CASH", "CARD", "PAYMENT_LINK"]),
+  voucherCode: z.string().max(32).optional().nullable(),
   notes: z.string().max(400).optional(),
 });
 
@@ -69,7 +71,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ sale, summary }, { status: 201 });
   } catch (err) {
-    if (err instanceof PosError || err instanceof InventoryError) {
+    if (err instanceof PosError || err instanceof InventoryError || err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
     console.error("[pos/sales] error:", err);
