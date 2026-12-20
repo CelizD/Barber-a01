@@ -7,6 +7,7 @@ import {
   Building2,
   Calendar,
   Check,
+  Crown,
   Eye,
   EyeOff,
   Flag,
@@ -27,6 +28,7 @@ import type { BarberPayrollRow } from "@/modules/payroll/service";
 import type { ProductWithAlert } from "@/modules/inventory/service";
 import type { ClientLoyaltyBalance, OffPeakPromoShape } from "@/modules/marketing/service";
 import type { BusinessReport } from "@/modules/analytics/service";
+import type { ClientMembershipItem, MembershipPlanItem } from "@/modules/memberships/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
@@ -35,6 +37,7 @@ import { ReportsPanel } from "./ReportsPanel";
 import { BranchesPanel } from "./BranchesPanel";
 import { ServicesPanel, type ServiceRow } from "./ServicesPanel";
 import { BarbersPanel, type BarberItem } from "./BarbersPanel";
+import { MembershipsPanel } from "./MembershipsPanel";
 
 interface AppointmentRow {
   id: string;
@@ -154,6 +157,12 @@ interface Props {
     maxBranches: number;
     planName: string;
   };
+  initialMembershipsOverview: {
+    plans: MembershipPlanItem[];
+    memberships: ClientMembershipItem[];
+    activeMembersCount: number;
+    membershipMrrCents: number;
+  };
 }
 
 type Tab =
@@ -161,6 +170,7 @@ type Tab =
   | "pos"
   | "payroll"
   | "inventory"
+  | "memberships"
   | "marketing"
   | "reports"
   | "barbers"
@@ -186,6 +196,7 @@ export function OwnerDashboardClient({
   initialMarketingOverview,
   initialBusinessReport,
   initialBranchesData,
+  initialMembershipsOverview,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -308,6 +319,7 @@ export function OwnerDashboardClient({
       label: lowStockCount > 0 ? `Inventario (${lowStockCount} bajo)` : "Inventario",
       icon: <Package className="h-4 w-4" />,
     },
+    { id: "memberships", label: "Club VIP", icon: <Crown className="h-4 w-4" /> },
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
     { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
@@ -818,6 +830,16 @@ export function OwnerDashboardClient({
           initialBranches={initialBranchesData.branches}
           maxBranches={initialBranchesData.maxBranches}
           planName={initialBranchesData.planName}
+        />
+      )}
+
+      {/* TAB: VIP MEMBERSHIPS */}
+      {tab === "memberships" && (
+        <MembershipsPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          clients={clients}
+          initialOverview={initialMembershipsOverview}
         />
       )}
     </div>
