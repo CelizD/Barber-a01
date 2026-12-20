@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, barberSchedules, timeBlocks } from "@/db/schema";
+import { appointments, barberSchedules, tenants, timeBlocks } from "@/db/schema";
 
 export interface TimeInterval {
   startsAt: Date;
@@ -22,8 +22,98 @@ export function intervalsOverlap(aStart: Date, aEnd: Date, bStart: Date, bEnd: D
   return aStart < bEnd && aEnd > bStart;
 }
 
+function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = dtf.formatToParts(utcDate);
+  const map: Record<string, number> = {};
+  for (const p of parts) {
+    if (p.type !== "literal") map[p.type] = Number(p.value);
+  }
+  const asUtcMs = Date.UTC(
+    map.year,
+    (map.month || 1) - 1,
+    map.day || 1,
+    map.hour === 24 ? 0 : map.hour || 0,
+    map.minute || 0,
+    map.second || 0,
+  );
+  return asUtcMs - utcDate.getTime();
+}
+
 /**
- * Pure slot generator for a given date (YYYY-MM-DD in UTC), schedule window,
+ * Converts a local wall-clock date (YYYY-MM-DD) + time (HH:MM) in an IANA timeZone
+ * (e.g. "America/Mexico_City") into the exact UTC Date instant.
+ */
+export function zonedDateTimeToUtc(dateYmd: string, hhmm: string, timeZone: string): Date {
+  const [year, month, day] = dateYmd.split("-").map(Number);
+  const { hours, minutes } = parseHHMM(hhmm);
+  const naiveUtcMs = Date.UTC(year, month - 1, day, hours, minutes, 0, 0);
+  if (!timeZone || timeZone === "UTC") {
+    return new Date(naiveUtcMs);
+  }
+  const offset1 = getTimeZoneOffsetMs(new Date(naiveUtcMs), timeZone);
+  const candidate = new Date(naiveUtcMs - offset1);
+  const offset2 = getTimeZoneOffsetMs(candidate, timeZone);
+  return new Date(naiveUtcMs - offset2);
+}
+
+/**
+ * Converts a UTC Date instant into local calendar parts for an IANA timeZone.
+ */
+export function utcToZonedParts(date: Date, timeZone: string): {
+  dateYmd: string;
+  dayOfWeek: number;
+  minutesOfDay: number;
+  labelHHMM: string;
+} {
+  const tz = timeZone || "UTC";
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = dtf.formatToParts(date);
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    if (p.type !== "literal") map[p.type] = p.value;
+  }
+  const weekdayMap: Record<string, number> = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+  };
+  const h = Number(map.hour) === 24 ? 0 : Number(map.hour || 0);
+  const m = Number(map.minute || 0);
+  const hh = String(h).padStart(2, "0");
+  const mm = String(m).padStart(2, "0");
+  return {
+    dateYmd: `${map.year}-${map.month}-${map.day}`,
+    dayOfWeek: weekdayMap[map.weekday] ?? date.getUTCDay(),
+    minutesOfDay: h * 60 + m,
+    labelHHMM: `${hh}:${mm}`,
+  };
+}
+
+/**
+ * Pure slot generator for a given date (YYYY-MM-DD in tenant timezone), schedule window,
  * service duration, and busy intervals (existing appointments + time blocks).
  */
 export function computeAvailableSlots(params: {
@@ -32,18 +122,17 @@ export function computeAvailableSlots(params: {
   scheduleEnd: string;
   durationMinutes: number;
   busyIntervals: TimeInterval[];
+  timeZone?: string;
   stepMinutes?: number;
   now?: Date;
 }): AvailabilitySlot[] {
   const step = params.stepMinutes ?? 30;
+  const tz = params.timeZone ?? "UTC";
   const [year, month, day] = params.dateYmd.split("-").map(Number);
   if (!year || !month || !day) return [];
 
-  const { hours: startH, minutes: startM } = parseHHMM(params.scheduleStart);
-  const { hours: endH, minutes: endM } = parseHHMM(params.scheduleEnd);
-
-  const windowStart = new Date(Date.UTC(year, month - 1, day, startH, startM, 0, 0));
-  const windowEnd = new Date(Date.UTC(year, month - 1, day, endH, endM, 0, 0));
+  const windowStart = zonedDateTimeToUtc(params.dateYmd, params.scheduleStart, tz);
+  const windowEnd = zonedDateTimeToUtc(params.dateYmd, params.scheduleEnd, tz);
   const now = params.now ?? new Date();
 
   const slots: AvailabilitySlot[] = [];
@@ -58,12 +147,11 @@ export function computeAvailableSlots(params: {
         intervalsOverlap(cursor, slotEnd, busy.startsAt, busy.endsAt),
       );
       if (!hasConflict) {
-        const hh = String(cursor.getUTCHours()).padStart(2, "0");
-        const mm = String(cursor.getUTCMinutes()).padStart(2, "0");
+        const local = utcToZonedParts(cursor, tz);
         slots.push({
           startsAt: cursor.toISOString(),
           endsAt: slotEnd.toISOString(),
-          label: `${hh}:${mm}`,
+          label: local.labelHHMM,
         });
       }
     }
@@ -84,9 +172,19 @@ export async function getBarberAvailabilityForDate(params: {
   const [year, month, day] = params.dateYmd.split("-").map(Number);
   if (!year || !month || !day) return [];
 
-  const dayStart = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-  const dayEnd = new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
-  const dayOfWeek = dayStart.getUTCDay();
+  const [tenantRow] = await db
+    .select({ timezone: tenants.timezone })
+    .from(tenants)
+    .where(eq(tenants.id, params.tenantId))
+    .limit(1);
+  const timeZone = tenantRow?.timezone || "America/Mexico_City";
+
+  const dayStart = zonedDateTimeToUtc(params.dateYmd, "00:00", timeZone);
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const dayOfWeek = utcToZonedParts(
+    zonedDateTimeToUtc(params.dateYmd, "12:00", timeZone),
+    timeZone,
+  ).dayOfWeek;
 
   const [schedule] = await db
     .select()
@@ -150,5 +248,72 @@ export async function getBarberAvailabilityForDate(params: {
     scheduleEnd: schedule.endTime,
     durationMinutes: params.durationMinutes,
     busyIntervals,
+    timeZone,
   });
+}
+
+/**
+ * Server-side validation that a requested [startsAt, endsAt) slot falls within the
+ * barber's working schedule in the tenant's timezone and does not overlap any time blocks.
+ */
+export async function validateSlotAgainstBarberSchedule(params: {
+  tenantId: string;
+  barberId: string;
+  timeZone: string;
+  startsAt: Date;
+  endsAt: Date;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const localStart = utcToZonedParts(params.startsAt, params.timeZone);
+  const localEnd = utcToZonedParts(params.endsAt, params.timeZone);
+
+  if (localStart.dateYmd !== localEnd.dateYmd) {
+    return { ok: false, reason: "La cita debe iniciar y terminar el mismo día laboral" };
+  }
+
+  const [schedule] = await db
+    .select()
+    .from(barberSchedules)
+    .where(
+      and(
+        eq(barberSchedules.tenantId, params.tenantId),
+        eq(barberSchedules.barberId, params.barberId),
+        eq(barberSchedules.dayOfWeek, localStart.dayOfWeek),
+      ),
+    )
+    .limit(1);
+
+  if (!schedule || !schedule.isWorking) {
+    return { ok: false, reason: "El barbero no labora en el día seleccionado" };
+  }
+
+  const startParsed = parseHHMM(schedule.startTime);
+  const endParsed = parseHHMM(schedule.endTime);
+  const schedStartMin = startParsed.hours * 60 + startParsed.minutes;
+  const schedEndMin = endParsed.hours * 60 + endParsed.minutes;
+
+  if (localStart.minutesOfDay < schedStartMin || localEnd.minutesOfDay > schedEndMin) {
+    return {
+      ok: false,
+      reason: `Horario fuera de jornada del barbero (${schedule.startTime}–${schedule.endTime})`,
+    };
+  }
+
+  const blocks = await db
+    .select({ id: timeBlocks.id })
+    .from(timeBlocks)
+    .where(
+      and(
+        eq(timeBlocks.tenantId, params.tenantId),
+        eq(timeBlocks.barberId, params.barberId),
+        lte(timeBlocks.startsAt, params.endsAt),
+        gte(timeBlocks.endsAt, params.startsAt),
+      ),
+    )
+    .limit(1);
+
+  if (blocks.length > 0) {
+    return { ok: false, reason: "El barbero tiene ese horario bloqueado" };
+  }
+
+  return { ok: true };
 }

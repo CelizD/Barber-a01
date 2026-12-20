@@ -19,6 +19,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
 import { redeemGiftCardInTx } from "@/modules/giftcards/service";
 import { notifyTenantStaffOnNewBooking } from "@/modules/push/service";
+import { validateSlotAgainstBarberSchedule } from "@/modules/booking/availability";
 
 export class BookingConflictError extends Error {
   constructor(message = "El horario seleccionado ya no está disponible") {
@@ -103,6 +104,17 @@ export async function createPublicBooking(params: {
     .where(and(eq(barberServices.barberId, barber.id), eq(barberServices.serviceId, service.id)))
     .limit(1);
 
+  if (!customLink) {
+    const anyBarberLinks = await db
+      .select({ id: barberServices.id })
+      .from(barberServices)
+      .where(and(eq(barberServices.tenantId, tenant.id), eq(barberServices.barberId, barber.id)))
+      .limit(1);
+    if (anyBarberLinks.length > 0) {
+      throw new BookingValidationError("Este barbero no ofrece el servicio seleccionado");
+    }
+  }
+
   const durationMinutes = customLink?.customDurationMinutes ?? service.durationMinutes;
   const priceCents = customLink?.customPriceCents ?? service.priceCents;
 
@@ -112,7 +124,7 @@ export async function createPublicBooking(params: {
   }
   const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
 
-  // Check time blocks
+  // Check time blocks first (returns 409 Conflict)
   const overlappingBlocks = await db
     .select({ id: timeBlocks.id })
     .from(timeBlocks)
@@ -128,6 +140,18 @@ export async function createPublicBooking(params: {
 
   if (overlappingBlocks.length > 0) {
     throw new BookingConflictError("El barbero tiene un bloqueo en ese horario");
+  }
+
+  // Validate barber working hours in tenant's local timezone
+  const scheduleCheck = await validateSlotAgainstBarberSchedule({
+    tenantId: tenant.id,
+    barberId: barber.id,
+    timeZone: tenant.timezone || "America/Mexico_City",
+    startsAt,
+    endsAt,
+  });
+  if (!scheduleCheck.ok) {
+    throw new BookingValidationError(scheduleCheck.reason);
   }
 
   const phone = normalizePhone(params.clientPhone);
@@ -404,6 +428,23 @@ export async function rescheduleBookingByToken(params: {
   }
   const newEnd = new Date(newStart.getTime() + durationMs);
 
+  const [tenant] = await db
+    .select({ timezone: tenants.timezone })
+    .from(tenants)
+    .where(eq(tenants.id, existing.tenantId))
+    .limit(1);
+
+  const scheduleCheck = await validateSlotAgainstBarberSchedule({
+    tenantId: existing.tenantId,
+    barberId: existing.barberId,
+    timeZone: tenant?.timezone || "America/Mexico_City",
+    startsAt: newStart,
+    endsAt: newEnd,
+  });
+  if (!scheduleCheck.ok) {
+    throw new BookingValidationError(scheduleCheck.reason);
+  }
+
   try {
     const [updated] = await db
       .update(appointments)
@@ -421,6 +462,36 @@ export async function rescheduleBookingByToken(params: {
     }
     throw err;
   }
+}
+
+export async function expirePendingDeposits(maxAgeMinutes = 30): Promise<number> {
+  const cutoff = new Date(Date.now() - maxAgeMinutes * 60_000);
+  const expiredRows = await db
+    .update(appointments)
+    .set({ status: "CANCELLED", updatedAt: new Date() })
+    .where(
+      and(
+        eq(appointments.status, "PENDING"),
+        eq(appointments.depositStatus, "PENDING"),
+        lte(appointments.createdAt, cutoff),
+      ),
+    )
+    .returning({
+      id: appointments.id,
+      tenantId: appointments.tenantId,
+      barberId: appointments.barberId,
+      startsAt: appointments.startsAt,
+    });
+
+  for (const row of expiredRows) {
+    await notifyWaitlistForFreedSlot({
+      tenantId: row.tenantId,
+      barberId: row.barberId,
+      startsAt: row.startsAt,
+    }).catch(() => undefined);
+  }
+
+  return expiredRows.length;
 }
 
 export async function cancelBookingByToken(manageToken: string) {

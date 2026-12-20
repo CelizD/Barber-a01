@@ -57,25 +57,27 @@ describe("Block 1: Live Payment Webhooks, Checkout Adapter & Idempotent 24h Remi
       .where(eq(services.tenantId, tenant.id))
       .limit(1);
 
-    // Create an appointment 6 hours from now (inside the 24h reminder window)
-    const sixHoursFromNow = new Date(Date.now() + 6 * 60 * 60 * 1000);
-    sixHoursFromNow.setUTCMinutes(0, 0, 0);
+    // Pick a working weekday 16:00Z (10:00 AM Mexico City) so test passes even on Sundays
+    const targetSlot = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    if (targetSlot.getUTCDay() === 0) targetSlot.setUTCDate(targetSlot.getUTCDate() + 1);
+    targetSlot.setUTCHours(16, 0, 0, 0);
 
     const created = await createPublicBooking({
       tenantSlug: tenant.slug,
       barberId: barber.id,
       serviceId: service.id,
-      startsAtIso: sixHoursFromNow.toISOString(),
+      startsAtIso: targetSlot.toISOString(),
       clientName: "Carlos Mendoza",
       clientPhone: "+525511223344",
       clientEmail: "cliente@vorantheus.com",
     });
     createdAppointmentIds.push(created.appointment.id);
 
-    const firstRun = await runUpcomingRemindersJob(new Date());
+    const simulatedNow = new Date(targetSlot.getTime() - 6 * 60 * 60 * 1000);
+    const firstRun = await runUpcomingRemindersJob(simulatedNow);
     expect(firstRun.remindersSent).toBeGreaterThanOrEqual(1);
 
-    const secondRun = await runUpcomingRemindersJob(new Date());
+    const secondRun = await runUpcomingRemindersJob(simulatedNow);
     expect(secondRun.remindersSent).toBe(0);
     expect(secondRun.skippedAlreadySent).toBeGreaterThanOrEqual(1);
   });

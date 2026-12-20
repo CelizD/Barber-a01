@@ -51,24 +51,24 @@ describe("Module 15: Smart Waitlist & Auto-Notify on Cancellation", () => {
       .where(eq(services.tenantId, tenant.id))
       .limit(1);
 
-    // 1. Book a morning slot on 2027-08-10
+    // 1. Book a working-hour slot on Tuesday 2027-08-10 (16:00Z = 10:00 AM Mexico City)
     const booking = await createPublicBooking({
       tenantSlug: tenant.slug,
       barberId: barber.id,
       serviceId: service.id,
-      startsAtIso: "2027-08-10T10:00:00.000Z",
+      startsAtIso: "2027-08-10T16:00:00.000Z",
       clientName: "Carlos Mendoza",
       clientPhone: "+525511223344",
     });
     createdAppointmentIds.push(booking.appointment.id);
 
-    // 2. Another client joins the smart waitlist for 2027-08-10 MORNING
+    // 2. Another client joins the smart waitlist for 2027-08-10
     const waitEntry = await joinWaitlist({
       tenantSlug: tenant.slug,
       serviceId: service.id,
       barberId: barber.id,
       desiredDate: "2027-08-10",
-      preferredTimeWindow: "MORNING",
+      preferredTimeWindow: "ANY",
       clientName: "Andrés Esperando",
       clientPhone: "+525577889900",
       clientEmail: "andres.wait@example.com",

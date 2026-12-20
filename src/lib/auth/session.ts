@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import type { UserRole } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { revokedSessions, type UserRole } from "@/db/schema";
 import {
   verifySessionToken,
   verifyTwoFactorChallenge,
@@ -11,11 +13,43 @@ import {
 export const SESSION_COOKIE_NAME = "vorantheus_session";
 export const CHALLENGE_COOKIE_NAME = "vorantheus_2fa_challenge";
 
+export async function isSessionRevoked(jti: string): Promise<boolean> {
+  const [row] = await db
+    .select({ jti: revokedSessions.jti })
+    .from(revokedSessions)
+    .where(eq(revokedSessions.jti, jti))
+    .limit(1);
+  return Boolean(row);
+}
+
+export async function revokeSessionToken(params: {
+  jti: string;
+  userId?: string | null;
+  exp?: number;
+}): Promise<void> {
+  const expiresAt = params.exp
+    ? new Date(params.exp * 1000)
+    : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  await db
+    .insert(revokedSessions)
+    .values({
+      jti: params.jti,
+      userId: params.userId ?? null,
+      expiresAt,
+    })
+    .onConflictDoNothing();
+}
+
 export async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
-  return verifySessionToken(token);
+  const session = await verifySessionToken(token);
+  if (!session) return null;
+  if (session.jti && (await isSessionRevoked(session.jti))) {
+    return null;
+  }
+  return session;
 }
 
 export async function getTwoFactorChallenge(): Promise<TwoFactorChallengePayload | null> {

@@ -6,6 +6,12 @@ import { tenants, users } from "@/db/schema";
 import { verifyPassword } from "@/lib/auth/password";
 import { signSessionToken, signTwoFactorChallenge } from "@/lib/auth/jwt";
 import { attachChallengeCookie, attachSessionCookie } from "@/lib/auth/session";
+import {
+  buildLoginRateLimitKey,
+  checkLoginRateLimit,
+  clearLoginFailures,
+  recordLoginFailure,
+} from "@/lib/auth/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 
 const loginSchema = z.object({
@@ -22,11 +28,29 @@ export async function POST(request: Request) {
     }
 
     const email = parsed.data.email.trim().toLowerCase();
+    const rateKey = buildLoginRateLimitKey(request, email);
+    const rate = await checkLoginRateLimit(rateKey);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: "Demasiados intentos fallidos. Intenta nuevamente en unos minutos.",
+          retryAfterSeconds: rate.retryAfterSeconds,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
 
     if (!user || !user.isActive || !verifyPassword(parsed.data.password, user.passwordHash)) {
+      await recordLoginFailure(rateKey);
       return NextResponse.json({ error: "Correo o contraseña incorrectos" }, { status: 401 });
     }
+
+    await clearLoginFailures(rateKey);
 
     if (user.tenantId) {
       const [tenant] = await db

@@ -165,8 +165,9 @@ describe("Module 16: Gift Cards & Prepaid Packages", () => {
     expect(publicValidation.discountCents).toBe(service.priceCents);
     expect(publicValidation.creditsToUse).toBe(1);
 
-    // Book a slot far in the future to avoid conflicts
+    // Book a weekday slot far in the future to avoid conflicts
     const futureDate = new Date(Date.now() + 28 * 24 * 60 * 60 * 1000);
+    if (futureDate.getUTCDay() === 0) futureDate.setUTCDate(futureDate.getUTCDate() + 1);
     futureDate.setUTCHours(17, 0, 0, 0);
 
     const booking = await createPublicBooking({
