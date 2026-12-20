@@ -16,6 +16,20 @@ export function shouldUseDbSsl(url: string): boolean {
   );
 }
 
+function sanitizeConnectionString(url: string, useSsl: boolean): string {
+  if (!useSsl) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+const useSsl = shouldUseDbSsl(connectionString);
+const effectiveConnectionString = sanitizeConnectionString(connectionString, useSsl);
+
 const globalForDb = globalThis as unknown as {
   pgPool?: Pool;
 };
@@ -23,14 +37,12 @@ const globalForDb = globalThis as unknown as {
 export const pool =
   globalForDb.pgPool ??
   new Pool({
-    connectionString,
-    max: 15,
-    ssl: shouldUseDbSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
+    connectionString: effectiveConnectionString,
+    max: process.env.NODE_ENV === "production" ? 5 : 15,
+    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.pgPool = pool;
-}
+globalForDb.pgPool = pool;
 
 export const db = drizzle(pool, { schema });
 export type Database = typeof db;
