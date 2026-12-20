@@ -46,23 +46,22 @@ export async function POST(request: Request) {
 
     const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
 
-    if (!user || !user.isActive || !verifyPassword(parsed.data.password, user.passwordHash)) {
+    const reqHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    // On the staff host only SUPER_ADMIN may authenticate; reject with the generic
+    // error so credentials of other roles are never confirmed as valid.
+    const staffHostDenied = isStaffHostname(reqHost) && user?.role !== "SUPER_ADMIN";
+
+    if (
+      !user ||
+      !user.isActive ||
+      staffHostDenied ||
+      !verifyPassword(parsed.data.password, user.passwordHash)
+    ) {
       await recordLoginFailure(rateKey);
       return NextResponse.json({ error: "Correo o contraseña incorrectos" }, { status: 401 });
     }
 
     await clearLoginFailures(rateKey);
-
-    const reqHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-    if (isStaffHostname(reqHost) && user.role !== "SUPER_ADMIN") {
-      return NextResponse.json(
-        {
-          error:
-            "Este portal es exclusivo para Staff Vorantheus. Inicia sesión desde el dominio principal.",
-        },
-        { status: 403 },
-      );
-    }
 
     if (user.tenantId) {
       const [tenant] = await db

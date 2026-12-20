@@ -16,9 +16,8 @@ export function isStaffHostname(
   if (!host) return false;
   const staffHost =
     configuredStaffHost !== undefined ? configuredStaffHost : getConfiguredStaffHost();
-  if (staffHost && host === normalizeHost(staffHost)) {
-    return true;
-  }
+  // When STAFF_APP_HOST is configured it is the single source of truth.
+  if (staffHost) return host === normalizeHost(staffHost);
   return host.startsWith("staff.");
 }
 
