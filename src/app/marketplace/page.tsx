@@ -1,0 +1,137 @@
+import Link from "next/link";
+import { and, eq } from "drizzle-orm";
+import { Scissors } from "lucide-react";
+import { db } from "@/db";
+import { barbers, reviews, services, tenants } from "@/db/schema";
+import {
+  getConfiguredBookingHost,
+  getConfiguredMarketingHost,
+  getConfiguredSaasHost,
+} from "@/lib/security/hosts";
+import { MarketplaceClient, type MarketplaceShopItem } from "@/components/marketplace/MarketplaceClient";
+
+export const dynamic = "force-dynamic";
+
+export const metadata = {
+  title: "Marketplace de Barberías — Vorantheus Barber",
+  description:
+    "Explora las barberías disponibles en Vorantheus, consulta calificaciones verificadas y reserva tu cita 24/7 sin crear cuenta.",
+};
+
+export default async function MarketplacePage() {
+  const [activeTenants, activeBarbers, activeServices, publishedReviews] = await Promise.all([
+    db.select().from(tenants).where(eq(tenants.status, "ACTIVE")),
+    db.select().from(barbers).where(eq(barbers.isActive, true)),
+    db.select().from(services).where(eq(services.isActive, true)),
+    db.select().from(reviews).where(and(eq(reviews.moderationStatus, "PUBLISHED"))),
+  ]);
+
+  const bookingHost = getConfiguredBookingHost();
+  const marketingHost = getConfiguredMarketingHost();
+  const saasHost = getConfiguredSaasHost();
+
+  const shops: MarketplaceShopItem[] = activeTenants.map((tenant) => {
+    const shopBarbers = activeBarbers.filter((b) => b.tenantId === tenant.id);
+    const shopServices = activeServices.filter((s) => s.tenantId === tenant.id);
+    const shopReviews = publishedReviews.filter((r) => r.tenantId === tenant.id);
+
+    const avgRating =
+      shopReviews.length > 0
+        ? shopReviews.reduce((acc, r) => acc + r.rating, 0) / shopReviews.length
+        : 0;
+    const minPriceCents =
+      shopServices.length > 0 ? Math.min(...shopServices.map((s) => s.priceCents)) : null;
+
+    const bookingBase = bookingHost ? `https://${bookingHost}` : "";
+    const bookingUrl = bookingHost ? `${bookingBase}/${tenant.slug}` : `/b/${tenant.slug}`;
+    const walkinUrl = bookingHost
+      ? `${bookingBase}/${tenant.slug}/walkin`
+      : `/b/${tenant.slug}/walkin`;
+
+    return {
+      id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      tagline: tenant.tagline,
+      address: tenant.address,
+      phone: tenant.phone,
+      currency: tenant.currency,
+      locale: tenant.locale,
+      barbersCount: shopBarbers.length,
+      servicesCount: shopServices.length,
+      reviewsCount: shopReviews.length,
+      averageRating: avgRating,
+      minPriceCents,
+      bookingUrl,
+      walkinUrl,
+    };
+  });
+
+  // Sort by rating desc, then reviewsCount desc, then name asc
+  shops.sort((a, b) => {
+    if (b.averageRating !== a.averageRating) return b.averageRating - a.averageRating;
+    if (b.reviewsCount !== a.reviewsCount) return b.reviewsCount - a.reviewsCount;
+    return a.name.localeCompare(b.name);
+  });
+
+  const homeUrl = marketingHost ? `https://${marketingHost}` : "/";
+  const saasLoginUrl = saasHost ? `https://${saasHost}/login` : "/login";
+
+  return (
+    <div className="min-h-screen flex flex-col bg-black text-[#f5f5f7]">
+      <header className="apple-nav sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-5 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <Link href="/marketplace" className="flex items-center gap-2.5 group">
+            <span className="h-8 w-8 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] transition-transform duration-200 group-hover:scale-105">
+              <Scissors className="h-4 w-4" />
+            </span>
+            <span className="text-[15px] font-semibold tracking-[-0.02em]">
+              Vorantheus <span className="text-[#86868b] font-normal">Marketplace</span>
+            </span>
+          </Link>
+
+          <nav className="flex items-center gap-3">
+            <a
+              href={homeUrl}
+              className="text-xs text-[#86868b] hover:text-[#f5f5f7] transition-colors hidden sm:inline"
+            >
+              ¿Tienes una barbería?
+            </a>
+            <a
+              href={saasLoginUrl}
+              className="btn-ghost px-3.5 py-1.5 rounded-full text-xs"
+            >
+              Acceso negocio
+            </a>
+          </nav>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto w-full px-5 sm:px-6 py-12 sm:py-16 flex-1">
+        <div className="pb-10 border-b border-white/[0.1]">
+          <p className="text-xs font-medium uppercase tracking-[0.2em] text-[#d4b06a]">
+            Directorio Oficial · Reserva 24/7
+          </p>
+          <h1 className="text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.06] text-[#f5f5f7] mt-3 max-w-2xl">
+            Encuentra tu barbería y agenda en segundos.
+          </h1>
+          <p className="text-sm sm:text-base text-[#86868b] mt-3 max-w-xl">
+            Todas las barberías activas en Vorantheus con disponibilidad en tiempo real, reseñas
+            verificadas y reserva directa sin crear cuenta.
+          </p>
+        </div>
+
+        <MarketplaceClient shops={shops} />
+      </main>
+
+      <footer className="border-t border-white/[0.08] py-8">
+        <div className="max-w-5xl mx-auto px-5 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#86868b]">
+          <span>© {new Date().getFullYear()} Vorantheus Barber Marketplace.</span>
+          <a href={homeUrl} className="hover:text-[#f5f5f7] transition-colors">
+            Registra tu barbería en Vorantheus →
+          </a>
+        </div>
+      </footer>
+    </div>
+  );
+}
