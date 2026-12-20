@@ -1,10 +1,12 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { branches, saasPlans, tenants, users } from "@/db/schema";
-import { requireRole } from "@/lib/auth/session";
+import { branches, saasPlans, saasSubscriptions, tenants, users } from "@/db/schema";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import { hashPassword } from "@/lib/auth/password";
+import { calculateCycleQuote, computeTrialEndDate } from "@/modules/billing/pricing";
 import { recordAuditLog } from "@/lib/audit";
 
 const createTenantSchema = z.object({
@@ -16,12 +18,14 @@ const createTenantSchema = z.object({
     .regex(/^[a-z0-9-]+$/, "El slug solo permite minúsculas, números y guiones"),
   ownerName: z.string().min(2).max(140),
   ownerEmail: z.string().email(),
-  ownerPassword: z.string().min(8).default("Owner123!"),
+  ownerPassword: z.string().min(8).optional(),
   planCode: z.string().default("pro"),
+  billingCycle: z.enum(["MONTHLY", "SEMIANNUAL", "ANNUAL"]).default("MONTHLY"),
+  freeDays: z.number().int().min(0).max(365).default(7),
 });
 
 export async function GET() {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("tenants:read");
   if ("error" in auth) return auth.error;
 
   const list = await db.select().from(tenants).orderBy(desc(tenants.createdAt));
@@ -29,7 +33,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("tenants:write");
   if ("error" in auth) return auth.error;
 
   const body = await request.json();
@@ -46,6 +50,11 @@ export async function POST(request: Request) {
     .from(saasPlans)
     .where(eq(saasPlans.code, parsed.data.planCode))
     .limit(1);
+
+  const plainPassword =
+    parsed.data.ownerPassword?.trim() || `Vor#${randomBytes(6).toString("base64url")}9!`;
+  const trialEndsAt = computeTrialEndDate(new Date(), parsed.data.freeDays, 0);
+  const quote = plan ? calculateCycleQuote(plan.priceCents, parsed.data.billingCycle) : null;
 
   try {
     const created = await db.transaction(async (tx) => {
@@ -69,11 +78,24 @@ export async function POST(request: Request) {
       await tx.insert(users).values({
         tenantId: tenant.id,
         email: parsed.data.ownerEmail.trim().toLowerCase(),
-        passwordHash: hashPassword(parsed.data.ownerPassword),
+        passwordHash: hashPassword(plainPassword),
         fullName: parsed.data.ownerName.trim(),
         role: "OWNER",
         isActive: true,
       });
+
+      if (plan) {
+        await tx.insert(saasSubscriptions).values({
+          tenantId: tenant.id,
+          planId: plan.id,
+          status: parsed.data.freeDays > 0 ? "TRIALING" : "ACTIVE",
+          billingCycle: parsed.data.billingCycle,
+          trialEndsAt: parsed.data.freeDays > 0 ? trialEndsAt : null,
+          effectivePriceCents: quote?.billedTotalCents ?? plan.priceCents,
+          currentPeriodStart: new Date(),
+          currentPeriodEnd: trialEndsAt,
+        });
+      }
 
       return tenant;
     });
@@ -84,10 +106,33 @@ export async function POST(request: Request) {
       action: "TENANT_CREATED",
       entityType: "tenant",
       entityId: created.id,
-      metadata: { slug: created.slug, ownerEmail: parsed.data.ownerEmail },
+      metadata: {
+        slug: created.slug,
+        ownerEmail: parsed.data.ownerEmail,
+        planCode: parsed.data.planCode,
+        freeDays: parsed.data.freeDays,
+      },
     });
 
-    return NextResponse.json({ tenant: created }, { status: 201 });
+    return NextResponse.json(
+      {
+        tenant: created,
+        onboardingPackage: {
+          shopName: created.name,
+          slug: created.slug,
+          ownerName: parsed.data.ownerName.trim(),
+          ownerEmail: parsed.data.ownerEmail.trim().toLowerCase(),
+          ownerPassword: plainPassword,
+          planName: plan?.name ?? parsed.data.planCode,
+          billingCycle: parsed.data.billingCycle,
+          freeDays: parsed.data.freeDays,
+          freeUntil: trialEndsAt.toISOString(),
+          loginUrl: "https://barber.vorantheus.com/login",
+          bookingUrl: `https://cita-barber.vorantheus.com/${created.slug}`,
+        },
+      },
+      { status: 201 },
+    );
   } catch (err) {
     console.error("[admin/tenants] error:", err);
     return NextResponse.json(

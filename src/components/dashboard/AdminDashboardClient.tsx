@@ -8,6 +8,7 @@ import {
   BarChart3,
   BookOpen,
   Building2,
+  Copy,
   CreditCard,
   Database,
   Eye,
@@ -24,6 +25,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Users,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
@@ -224,15 +226,99 @@ export function AdminDashboardClient({
   const [slug, setSlug] = useState("");
   const [ownerName, setOwnerName] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
+  const [ownerPassword, setOwnerPassword] = useState("");
+  const [planCode, setPlanCode] = useState("pro");
+  const [billingCycle, setBillingCycle] = useState<"MONTHLY" | "SEMIANNUAL" | "ANNUAL">("MONTHLY");
+  const [freeDays, setFreeDays] = useState(7);
+  const [onboardingPkg, setOnboardingPkg] = useState<{
+    shopName: string;
+    slug: string;
+    ownerName: string;
+    ownerEmail: string;
+    ownerPassword: string;
+    planName: string;
+    billingCycle: string;
+    freeDays: number;
+    freeUntil: string;
+    loginUrl: string;
+    bookingUrl: string;
+  } | null>(null);
+
+  // Staff Operator creator state
+  const [opName, setOpName] = useState("");
+  const [opEmail, setOpEmail] = useState("");
+  const [opRole, setOpRole] = useState<"ADMIN" | "SUPPORT" | "BILLING" | "SALES" | "AUDITOR">("SUPPORT");
+  const [opPassword, setOpPassword] = useState("");
+  const [operatorPkg, setOperatorPkg] = useState<{
+    fullName: string;
+    email: string;
+    staffRole: string;
+    password: string;
+    totpSecret: string;
+    staffLoginUrl: string;
+  } | null>(null);
+
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  function generateStrongQuickPassword(prefix = "Vor"): string {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    const arr = new Uint8Array(10);
+    if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+    } else {
+      for (let i = 0; i < arr.length; i += 1) arr[i] = Math.floor(Math.random() * 256);
+    }
+    let body = "";
+    for (let i = 0; i < arr.length; i += 1) {
+      body += chars[arr[i] % chars.length];
+    }
+    return `${prefix}#${body}9!`;
+  }
+
+  function handleGenerateQuickEmail() {
+    const base = (slug || name || "cliente")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 28) || "barberia";
+    const suffix = Math.floor(100 + Math.random() * 900);
+    setOwnerEmail(`${base}.${suffix}@vorantheus.com`);
+  }
+
+  function buildClientCopyText(pkg: NonNullable<typeof onboardingPkg>): string {
+    return [
+      `Hola ${pkg.ownerName}, ¡bienvenido a Vorantheus Barber!`,
+      ``,
+      `Tu barbería "${pkg.shopName}" ya está lista:`,
+      `• Panel de administración: ${pkg.loginUrl}`,
+      `• Tu enlace público de citas 24/7: ${pkg.bookingUrl}`,
+      `• Correo de acceso: ${pkg.ownerEmail}`,
+      `• Contraseña temporal: ${pkg.ownerPassword}`,
+      `• Plan: ${pkg.planName} (${pkg.billingCycle}) — ${pkg.freeDays} días gratis hasta ${new Date(pkg.freeUntil).toLocaleDateString("es-MX")}`,
+      ``,
+      `Te recomendamos cambiar tu contraseña al iniciar sesión.`,
+    ].join("\n");
+  }
 
   async function handleCreateTenant(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
+    setOnboardingPkg(null);
     const res = await fetch("/api/admin/tenants", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, slug, ownerName, ownerEmail, planCode: "pro" }),
+      body: JSON.stringify({
+        name,
+        slug,
+        ownerName,
+        ownerEmail,
+        ownerPassword: ownerPassword.trim() || undefined,
+        planCode,
+        billingCycle,
+        freeDays,
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -240,11 +326,46 @@ export function AdminDashboardClient({
       return;
     }
     setTenants((prev) => [{ ...data.tenant, createdAt: new Date().toISOString() }, ...prev]);
+    if (data.onboardingPackage) {
+      setOnboardingPkg(data.onboardingPackage);
+    }
     setName("");
     setSlug("");
     setOwnerName("");
     setOwnerEmail("");
-    setFeedback(`Barbería "${data.tenant.name}" aprovisionada correctamente.`);
+    setOwnerPassword("");
+    setFeedback(`Barbería "${data.tenant.name}" aprovisionada. Ya puedes copiar todo para enviarlo al cliente.`);
+  }
+
+  async function handleCreateStaffOperator(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setOperatorPkg(null);
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fullName: opName,
+        email: opEmail,
+        staffRole: opRole,
+        password: opPassword.trim() || undefined,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setFeedback(data.error ?? "No se pudo crear el operador Staff");
+      return;
+    }
+    if (data.user) {
+      setUsers((prev) => [data.user, ...prev]);
+    }
+    if (data.operatorPackage) {
+      setOperatorPkg(data.operatorPackage);
+    }
+    setOpName("");
+    setOpEmail("");
+    setOpPassword("");
+    setFeedback(`Operador Staff "${data.user?.fullName}" creado con 2FA obligatorio.`);
   }
 
   async function handleStatus(id: string, status: "ACTIVE" | "SUSPENDED" | "DELETED") {
@@ -570,41 +691,145 @@ export function AdminDashboardClient({
 
           <form onSubmit={handleCreateTenant} className="lg:col-span-5 surface-card rounded-xl p-6 space-y-3.5 h-fit">
             <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
-              <Plus className="h-4 w-4 text-[#c9a45c]" />
+              <Plus className="h-4 w-4 text-[#d4b06a]" />
               Crear nueva barbería
             </h3>
             <input
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setSlug(
+                  e.target.value
+                    .toLowerCase()
+                    .normalize("NFD")
+                    .replace(/[\u0300-\u036f]/g, "")
+                    .replace(/[^a-z0-9]+/g, "-")
+                    .replace(/^-+|-+$/g, "")
+                    .slice(0, 48),
+                );
+              }}
               placeholder="Nombre de la barbería"
-              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              className="input-dark w-full rounded-xl px-3.5 py-2.5 text-sm"
             />
             <input
               required
               value={slug}
-              onChange={(e) => setSlug(e.target.value.toLowerCase())}
+              onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
               placeholder="slug-url (ej. regia-barber)"
-              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              className="input-dark w-full rounded-xl px-3.5 py-2.5 text-sm font-mono"
             />
             <input
               required
               value={ownerName}
               onChange={(e) => setOwnerName(e.target.value)}
               placeholder="Nombre del dueño"
-              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              className="input-dark w-full rounded-xl px-3.5 py-2.5 text-sm"
             />
-            <input
-              required
-              type="email"
-              value={ownerEmail}
-              onChange={(e) => setOwnerEmail(e.target.value)}
-              placeholder="correo-dueno@ejemplo.com"
-              className="input-dark w-full rounded-md px-3 py-2 text-sm"
-            />
-            <button type="submit" className="btn-gold w-full py-2.5 rounded-md text-sm">
-              Aprovisionar tenant
+
+            {/* Owner Email + Quick Generator */}
+            <div className="flex gap-2">
+              <input
+                required
+                type="email"
+                value={ownerEmail}
+                onChange={(e) => setOwnerEmail(e.target.value)}
+                placeholder="correo-dueno@ejemplo.com"
+                className="input-dark flex-1 rounded-xl px-3.5 py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={handleGenerateQuickEmail}
+                className="btn-ghost px-3 py-2 rounded-xl text-xs whitespace-nowrap flex items-center gap-1"
+                title="Generar correo rápido"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#d4b06a]" />
+                Correo
+              </button>
+            </div>
+
+            {/* Owner Password + Quick Generator */}
+            <div className="flex gap-2">
+              <input
+                value={ownerPassword}
+                onChange={(e) => setOwnerPassword(e.target.value)}
+                placeholder="Contraseña (o genera una rápida)"
+                className="input-dark flex-1 rounded-xl px-3.5 py-2.5 text-sm font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setOwnerPassword(generateStrongQuickPassword("Vor"))}
+                className="btn-ghost px-3 py-2 rounded-xl text-xs whitespace-nowrap flex items-center gap-1"
+                title="Generar contraseña segura"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#d4b06a]" />
+                Clave
+              </button>
+            </div>
+
+            {/* Plan, Cycle & Free Days */}
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={planCode}
+                onChange={(e) => setPlanCode(e.target.value)}
+                className="input-dark rounded-xl px-2.5 py-2 text-xs"
+              >
+                {initialPlans.map((p) => (
+                  <option key={p.id} value={p.code}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={billingCycle}
+                onChange={(e) =>
+                  setBillingCycle(e.target.value as "MONTHLY" | "SEMIANNUAL" | "ANNUAL")
+                }
+                className="input-dark rounded-xl px-2.5 py-2 text-xs"
+              >
+                <option value="MONTHLY">Mensual</option>
+                <option value="SEMIANNUAL">6 Meses</option>
+                <option value="ANNUAL">Anual</option>
+              </select>
+              <input
+                type="number"
+                min={0}
+                max={365}
+                value={freeDays}
+                onChange={(e) => setFreeDays(Number(e.target.value))}
+                title="Días gratis / cortesía"
+                placeholder="Días gratis"
+                className="input-dark rounded-xl px-2.5 py-2 text-xs"
+              />
+            </div>
+
+            <button type="submit" className="btn-gold w-full py-2.5 rounded-full text-sm">
+              Aprovisionar barbería
             </button>
+
+            {onboardingPkg && (
+              <div className="pt-4 border-t border-white/[0.1] space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-emerald-300">
+                    ¡Listo! Copia y envía al cliente:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(buildClientCopyText(onboardingPkg));
+                      setFeedback("Paquete completo de bienvenida copiado al portapapeles.");
+                    }}
+                    className="btn-apple-white px-3 py-1 rounded-full text-[11px] flex items-center gap-1"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copiar todo
+                  </button>
+                </div>
+                <pre className="whitespace-pre-wrap font-mono text-[11px] text-[#f5f5f7] bg-black/70 border border-white/[0.1] rounded-xl p-3 select-all">
+                  {buildClientCopyText(onboardingPkg)}
+                </pre>
+              </div>
+            )}
           </form>
         </div>
       )}
@@ -691,46 +916,133 @@ export function AdminDashboardClient({
 
       {/* TAB: USERS & ROLES */}
       {tab === "users" && (
-        <section className="surface-card rounded-xl p-6">
-          <h2 className="font-serif text-2xl font-semibold mb-4">Usuarios y Roles del Sistema</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="text-[#a19d94] border-b border-white/[0.08]">
-                <tr>
-                  <th className="py-2.5 px-3">Usuario</th>
-                  <th className="py-2.5 px-3">Rol</th>
-                  <th className="py-2.5 px-3">Barbería</th>
-                  <th className="py-2.5 px-3">Estado</th>
-                  <th className="py-2.5 px-3">Acción</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06]">
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td className="py-3 px-3">
-                      <div className="font-medium text-[#f4f1ea]">{u.fullName}</div>
-                      <div className="text-[#a19d94]">{u.email}</div>
-                    </td>
-                    <td className="py-3 px-3 font-semibold text-[#c9a45c]">{u.role}</td>
-                    <td className="py-3 px-3 text-[#a19d94]">{u.tenantName ?? "Plataforma"}</td>
-                    <td className="py-3 px-3">{u.isActive ? "Activo" : "Inactivo"}</td>
-                    <td className="py-3 px-3">
-                      {u.role !== "SUPER_ADMIN" && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleUser(u.id, !u.isActive)}
-                          className="btn-ghost px-2.5 py-1 rounded text-xs"
-                        >
-                          {u.isActive ? "Desactivar" : "Activar"}
-                        </button>
-                      )}
-                    </td>
+        <div className="space-y-6">
+          <form onSubmit={handleCreateStaffOperator} className="pb-6 border-b border-white/[0.1] space-y-3">
+            <div>
+              <h3 className="text-base font-semibold">Crear nuevo operador Staff Vorantheus</h3>
+              <p className="text-xs text-[#86868b] mt-0.5">
+                Asigna permisos granulares (Soporte, Facturación, Ventas, Auditoría o Admin) con 2FA obligatorio.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+              <input
+                required
+                value={opName}
+                onChange={(e) => setOpName(e.target.value)}
+                placeholder="Nombre del operador"
+                className="input-dark rounded-xl px-3 py-2 text-xs"
+              />
+              <input
+                type="email"
+                required
+                value={opEmail}
+                onChange={(e) => setOpEmail(e.target.value)}
+                placeholder="operador@vorantheus.com"
+                className="input-dark rounded-xl px-3 py-2 text-xs"
+              />
+              <select
+                value={opRole}
+                onChange={(e) =>
+                  setOpRole(
+                    e.target.value as "ADMIN" | "SUPPORT" | "BILLING" | "SALES" | "AUDITOR",
+                  )
+                }
+                className="input-dark rounded-xl px-3 py-2 text-xs"
+              >
+                <option value="SUPPORT">SUPPORT (Soporte)</option>
+                <option value="BILLING">BILLING (Facturación)</option>
+                <option value="SALES">SALES (Ventas/Vouchers)</option>
+                <option value="AUDITOR">AUDITOR (Solo lectura)</option>
+                <option value="ADMIN">ADMIN (General)</option>
+              </select>
+              <div className="flex gap-1.5">
+                <input
+                  value={opPassword}
+                  onChange={(e) => setOpPassword(e.target.value)}
+                  placeholder="Contraseña"
+                  className="input-dark flex-1 rounded-xl px-3 py-2 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setOpPassword(generateStrongQuickPassword("Staff"))}
+                  className="btn-ghost px-2.5 py-2 rounded-xl text-xs"
+                  title="Generar clave"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[#d4b06a]" />
+                </button>
+              </div>
+              <button type="submit" className="btn-apple-white rounded-full text-xs py-2">
+                Crear operador
+              </button>
+            </div>
+
+            {operatorPkg && (
+              <div className="border-y border-emerald-500/30 bg-emerald-500/[0.06] py-3 px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="font-mono text-[11px] space-y-0.5">
+                  <p className="text-emerald-300 font-sans font-semibold">
+                    Operador {operatorPkg.fullName} ({operatorPkg.staffRole}) listo:
+                  </p>
+                  <p>Correo: {operatorPkg.email} · Clave: {operatorPkg.password}</p>
+                  <p>Secreto 2FA (Base32): {operatorPkg.totpSecret}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(
+                      `Portal Staff: ${operatorPkg.staffLoginUrl}\nRol: ${operatorPkg.staffRole}\nCorreo: ${operatorPkg.email}\nContraseña: ${operatorPkg.password}\nClave 2FA (Google Authenticator): ${operatorPkg.totpSecret}`,
+                    );
+                    setFeedback("Credenciales del operador copiadas.");
+                  }}
+                  className="btn-ghost px-3 py-1.5 rounded-full text-[11px] flex items-center gap-1 shrink-0"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copiar credenciales
+                </button>
+              </div>
+            )}
+          </form>
+
+          <section className="surface-card rounded-xl p-6">
+            <h2 className="font-serif text-2xl font-semibold mb-4">Usuarios y Roles del Sistema</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[#a19d94] border-b border-white/[0.08]">
+                  <tr>
+                    <th className="py-2.5 px-3">Usuario</th>
+                    <th className="py-2.5 px-3">Rol</th>
+                    <th className="py-2.5 px-3">Barbería</th>
+                    <th className="py-2.5 px-3">Estado</th>
+                    <th className="py-2.5 px-3">Acción</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {users.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-3 px-3">
+                        <div className="font-medium text-[#f4f1ea]">{u.fullName}</div>
+                        <div className="text-[#a19d94]">{u.email}</div>
+                      </td>
+                      <td className="py-3 px-3 font-semibold text-[#c9a45c]">{u.role}</td>
+                      <td className="py-3 px-3 text-[#a19d94]">{u.tenantName ?? "Plataforma"}</td>
+                      <td className="py-3 px-3">{u.isActive ? "Activo" : "Inactivo"}</td>
+                      <td className="py-3 px-3">
+                        {u.role !== "SUPER_ADMIN" && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleUser(u.id, !u.isActive)}
+                            className="btn-ghost px-2.5 py-1 rounded text-xs"
+                          >
+                            {u.isActive ? "Desactivar" : "Activar"}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
       )}
 
       {/* TAB: GLOBAL SETTINGS */}
