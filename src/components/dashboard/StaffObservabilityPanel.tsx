@@ -1,0 +1,206 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+
+interface ObservabilityPayload {
+  metrics: {
+    dbLatencyMs: number;
+    openAlertsCount: number;
+    webhooksProcessedCount: number;
+    activeLockoutsCount: number;
+    activeSessionsCount: number;
+    churnRiskCount: number;
+  };
+  churnRisks: { tenantId: string; tenantName: string; reason: string; deadline: string }[];
+  recentWebhooks: { id: string; provider: string; eventType: string; eventId: string; processedAt: string }[];
+  events: {
+    id: string;
+    category: string;
+    severity: string;
+    source: string;
+    message: string;
+    status: string;
+    createdAt: string;
+  }[];
+}
+
+export function StaffObservabilityPanel() {
+  const [data, setData] = useState<ObservabilityPayload | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/observability");
+      if (res.ok) setData(await res.json());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function resolveEvent(id: string) {
+    await fetch("/api/admin/observability", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status: "RESOLVED" }),
+    });
+    await load();
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="pb-4 border-b border-white/[0.1] flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold tracking-[-0.025em] flex items-center gap-2">
+            <Activity className="h-5 w-5 text-[#d4b06a]" />
+            Observabilidad, Webhooks y Detección de Churn
+          </h2>
+          <p className="text-xs text-[#86868b] mt-1">
+            Latencia en vivo de PostgreSQL, bloqueos de fuerza bruta, webhooks y barberías en riesgo.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => load()}
+          className="btn-ghost px-3.5 py-1.5 rounded-full text-xs flex items-center gap-1.5"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+          Actualizar
+        </button>
+      </div>
+
+      {data && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-6 border-y border-white/[0.1] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.1] text-xs">
+            <div className="py-4 lg:px-3 first:lg:pl-0">
+              <p className="text-[#86868b]">Latencia DB</p>
+              <p className="text-xl font-semibold text-emerald-400 tabular-nums mt-1">
+                {data.metrics.dbLatencyMs} ms
+              </p>
+            </div>
+            <div className="py-4 lg:px-3">
+              <p className="text-[#86868b]">Alertas abiertas</p>
+              <p className="text-xl font-semibold tabular-nums mt-1">
+                {data.metrics.openAlertsCount}
+              </p>
+            </div>
+            <div className="py-4 lg:px-3">
+              <p className="text-[#86868b]">Webhooks proc.</p>
+              <p className="text-xl font-semibold tabular-nums mt-1">
+                {data.metrics.webhooksProcessedCount}
+              </p>
+            </div>
+            <div className="py-4 lg:px-3">
+              <p className="text-[#86868b]">IPs bloqueadas</p>
+              <p className="text-xl font-semibold text-amber-300 tabular-nums mt-1">
+                {data.metrics.activeLockoutsCount}
+              </p>
+            </div>
+            <div className="py-4 lg:px-3">
+              <p className="text-[#86868b]">Sesiones activas</p>
+              <p className="text-xl font-semibold tabular-nums mt-1">
+                {data.metrics.activeSessionsCount}
+              </p>
+            </div>
+            <div className="py-4 lg:px-3 last:lg:pr-0">
+              <p className="text-[#86868b]">Riesgo Churn</p>
+              <p className="text-xl font-semibold text-[#d4b06a] tabular-nums mt-1">
+                {data.metrics.churnRiskCount}
+              </p>
+            </div>
+          </div>
+
+          {/* Churn Risk Detector */}
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-400" />
+              Retención: Barberías con riesgo de cancelación o fin de prueba
+            </h3>
+            <div className="border-y border-white/[0.1] divide-y divide-white/[0.08] text-xs">
+              {data.churnRisks.length === 0 ? (
+                <p className="py-5 text-[#86868b]">Sin barberías en riesgo de churn actualmente.</p>
+              ) : (
+                data.churnRisks.map((c) => (
+                  <div key={c.tenantId} className="py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="font-medium text-[#f5f5f7]">{c.tenantName}</p>
+                      <p className="text-[11px] text-amber-300">{c.reason}</p>
+                    </div>
+                    <span className="text-[11px] text-[#86868b] tabular-nums">
+                      Límite: {new Date(c.deadline).toLocaleDateString("es-MX")}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          {/* Recent Webhooks */}
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold">Webhooks recientes (idempotencia verificada)</h3>
+            <div className="border-y border-white/[0.1] divide-y divide-white/[0.08] text-xs">
+              {data.recentWebhooks.length === 0 ? (
+                <p className="py-5 text-[#86868b]">Aún no se han recibido webhooks de pago.</p>
+              ) : (
+                data.recentWebhooks.map((w) => (
+                  <div key={w.id} className="py-3 flex items-center justify-between gap-3">
+                    <span className="font-mono text-[11px] text-[#f5f5f7]">
+                      [{w.provider}] {w.eventType} · {w.eventId}
+                    </span>
+                    <span className="text-[11px] text-[#86868b]">
+                      {new Date(w.processedAt).toLocaleString("es-MX")}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          {/* System Events Feed */}
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold">Registro de eventos y alertas de seguridad</h3>
+            <div className="border-y border-white/[0.1] divide-y divide-white/[0.08] text-xs">
+              {data.events.length === 0 ? (
+                <p className="py-5 text-[#86868b] flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  Sin errores ni alertas pendientes.
+                </p>
+              ) : (
+                data.events.map((ev) => (
+                  <div key={ev.id} className="py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="font-medium text-[#f5f5f7]">
+                        <span className="text-[#d4b06a] font-mono mr-2">[{ev.category}]</span>
+                        {ev.message}
+                      </p>
+                      <p className="text-[11px] text-[#86868b]">
+                        {ev.source} · {ev.severity} · {new Date(ev.createdAt).toLocaleString("es-MX")}
+                      </p>
+                    </div>
+                    {ev.status !== "RESOLVED" ? (
+                      <button
+                        type="button"
+                        onClick={() => resolveEvent(ev.id)}
+                        className="btn-ghost px-3 py-1 rounded-full text-[11px]"
+                      >
+                        Resolver
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-emerald-400">Resuelta</span>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

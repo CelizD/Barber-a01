@@ -74,3 +74,33 @@ export async function DELETE(request: Request) {
   });
   return NextResponse.json({ ok: true, revokedCount: 1 });
 }
+
+const trustSchema = z.object({
+  id: z.string().uuid(),
+  isTrusted: z.boolean(),
+});
+
+export async function PATCH(request: Request) {
+  const auth = await requireStaffPermission("security:sessions");
+  if ("error" in auth) return auth.error;
+
+  const body = await request.json();
+  const parsed = trustSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+  }
+
+  await db
+    .update(userSessions)
+    .set({ isTrusted: parsed.data.isTrusted })
+    .where(eq(userSessions.id, parsed.data.id));
+
+  await recordAuditLog({
+    actorUserId: auth.session.sub,
+    action: parsed.data.isTrusted ? "STAFF_DEVICE_TRUSTED" : "STAFF_DEVICE_UNTRUSTED",
+    entityType: "user_session",
+    entityId: parsed.data.id,
+  });
+
+  return NextResponse.json({ ok: true });
+}

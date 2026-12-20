@@ -9,6 +9,7 @@ import {
   BookOpen,
   Building2,
   CreditCard,
+  Database,
   Eye,
   FileSpreadsheet,
   Gift,
@@ -36,6 +37,9 @@ import { StaffSupportPanel } from "./StaffSupportPanel";
 import { StaffTemplatesPanel } from "./StaffTemplatesPanel";
 import { StaffAffiliatesPanel } from "./StaffAffiliatesPanel";
 import { StaffReportsPanel } from "./StaffReportsPanel";
+import { StaffObservabilityPanel } from "./StaffObservabilityPanel";
+import { StaffApiKeysPanel } from "./StaffApiKeysPanel";
+import { StaffBackupsReleasesPanel } from "./StaffBackupsReleasesPanel";
 import { useDashboardMobileNav } from "./DashboardShell";
 
 interface TenantRow {
@@ -122,7 +126,10 @@ type AdminTab =
   | "support"
   | "kb"
   | "templates"
+  | "observability"
+  | "backups"
   | "infrastructure"
+  | "api_keys"
   | "users"
   | "security_2fa"
   | "sessions"
@@ -196,12 +203,15 @@ export function AdminDashboardClient({
         {
           title: "05. Infraestructura",
           items: [
+            { id: "observability", label: "Monitoreo y Churn", icon: <Activity className="h-4 w-4" /> },
+            { id: "backups", label: "Backups y Versiones", icon: <Database className="h-4 w-4" /> },
             { id: "infrastructure", label: "Servicios y Anuncios", icon: <Server className="h-4 w-4" /> },
           ],
         },
         {
           title: "06. Configuración",
           items: [
+            { id: "api_keys", label: "API Keys", icon: <KeyRound className="h-4 w-4" /> },
             { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           ],
         },
@@ -470,6 +480,11 @@ export function AdminDashboardClient({
         />
       )}
       {tab === "templates" && <StaffTemplatesPanel />}
+      {tab === "observability" && <StaffObservabilityPanel />}
+      {tab === "backups" && <StaffBackupsReleasesPanel />}
+      {tab === "api_keys" && (
+        <StaffApiKeysPanel tenants={tenants.map((t) => ({ id: t.id, name: t.name }))} />
+      )}
       {tab === "feature_flags" && <StaffFeatureFlagsPanel />}
       {tab === "infrastructure" && <StaffInfrastructurePanel />}
       {tab === "sessions" && <AdminTwoFactorPanel initialView="sessions" />}
