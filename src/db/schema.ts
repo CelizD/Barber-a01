@@ -486,3 +486,87 @@ export const payrollPayouts = pgTable(
   (t) => [index("payroll_payouts_tenant_barber_idx").on(t.tenantId, t.barberId, t.periodEnd)],
 );
 
+// ============================================================================
+// Phase 3: Marketing, Loyalty & Off-Peak Promotions
+// ============================================================================
+
+export type LoyaltyTxType = "EARN" | "REDEEM" | "BONUS";
+export type CampaignType = "REACTIVATION" | "OFF_PEAK" | "LOYALTY_BLAST";
+export type CampaignChannel = "EMAIL" | "WHATSAPP" | "BOTH";
+
+export const loyaltyRewards = pgTable(
+  "loyalty_rewards",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 140 }).notNull(),
+    description: text("description"),
+    pointsRequired: integer("points_required").notNull(),
+    discountPercent: smallint("discount_percent").notNull().default(100),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("loyalty_rewards_tenant_idx").on(t.tenantId, t.isActive)],
+);
+
+export const loyaltyTransactions = pgTable(
+  "loyalty_transactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    rewardId: uuid("reward_id").references(() => loyaltyRewards.id, { onDelete: "set null" }),
+    type: varchar("type", { length: 16 }).$type<LoyaltyTxType>().notNull(),
+    pointsDelta: integer("points_delta").notNull(),
+    reason: varchar("reason", { length: 180 }).notNull(),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("loyalty_tx_tenant_client_idx").on(t.tenantId, t.clientId, t.createdAt)],
+);
+
+export const offPeakPromotions = pgTable(
+  "off_peak_promotions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 140 }).notNull(),
+    code: varchar("code", { length: 40 }).notNull(),
+    discountPercent: smallint("discount_percent").notNull(),
+    daysOfWeekJson: jsonb("days_of_week_json").$type<number[]>().notNull().default([1, 2, 3]),
+    startTime: varchar("start_time", { length: 5 }).notNull().default("10:00"),
+    endTime: varchar("end_time", { length: 5 }).notNull().default("14:00"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("off_peak_promotions_tenant_idx").on(t.tenantId, t.isActive)],
+);
+
+export const marketingCampaigns = pgTable(
+  "marketing_campaigns",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 160 }).notNull(),
+    type: varchar("type", { length: 24 }).$type<CampaignType>().notNull(),
+    channel: varchar("channel", { length: 16 }).$type<CampaignChannel>().notNull().default("BOTH"),
+    messageBody: text("message_body").notNull(),
+    recipientsCount: integer("recipients_count").notNull().default(0),
+    status: varchar("status", { length: 24 }).notNull().default("SENT"),
+    sentByUserId: uuid("sent_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("marketing_campaigns_tenant_idx").on(t.tenantId, t.sentAt)],
+);
+
+
