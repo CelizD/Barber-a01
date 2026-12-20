@@ -74,7 +74,7 @@ describe("Staff Subdomain Isolation (staff.barber.vorantheus.com)", () => {
     ).toEqual({ action: "allow", isStaff: false });
   });
 
-  it("rejects non-SUPER_ADMIN login attempts on staff.barber.vorantheus.com with 403", async () => {
+  it("rejects non-SUPER_ADMIN login attempts on staff.barber.vorantheus.com with a generic 401", async () => {
     const req = new Request("https://staff.barber.vorantheus.com/api/auth/login", {
       method: "POST",
       headers: {
@@ -88,6 +88,6 @@ describe("Staff Subdomain Isolation (staff.barber.vorantheus.com)", () => {
     });
 
     const res = await loginPost(req);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
   });
 });
