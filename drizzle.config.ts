@@ -6,6 +6,7 @@ export default defineConfig({
   dialect: "postgresql",
   dbCredentials: {
     url:
+      process.env.DIRECT_URL ??
       process.env.DATABASE_URL ??
       "postgresql://vorantheus:vorantheus_dev_password@localhost:5432/vorantheus_barber",
   },

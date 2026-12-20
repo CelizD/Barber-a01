@@ -2,12 +2,26 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
 
-const DATABASE_URL =
+const MIGRATION_URL =
+  process.env.DIRECT_URL ??
   process.env.DATABASE_URL ??
   "postgresql://vorantheus:vorantheus_dev_password@localhost:5432/vorantheus_barber";
 
+function shouldUseSsl(url: string): boolean {
+  if (process.env.DATABASE_SSL === "true") return true;
+  if (process.env.DATABASE_SSL === "false") return false;
+  return (
+    url.includes("supabase.co") ||
+    url.includes("supabase.com") ||
+    url.includes("sslmode=require")
+  );
+}
+
 async function runMigrations() {
-  const pool = new Pool({ connectionString: DATABASE_URL });
+  const pool = new Pool({
+    connectionString: MIGRATION_URL,
+    ssl: shouldUseSsl(MIGRATION_URL) ? { rejectUnauthorized: false } : undefined,
+  });
   const client = await pool.connect();
 
   try {
