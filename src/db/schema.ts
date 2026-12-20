@@ -705,6 +705,51 @@ export const membershipUsageLogs = pgTable(
   (t) => [index("membership_usage_logs_membership_idx").on(t.membershipId, t.createdAt)],
 );
 
+// ============================================================================
+// Module 14: Virtual Walk-In Queue (No-Appointment Reception & Auto-Assign)
+// ============================================================================
+
+export type WalkInStatus =
+  | "WAITING"
+  | "CALLED"
+  | "IN_CHAIR"
+  | "COMPLETED"
+  | "NO_SHOW"
+  | "CANCELLED";
+
+export const walkinQueueEntries = pgTable(
+  "walkin_queue_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    ticketCode: varchar("ticket_code", { length: 16 }).notNull(),
+    clientName: varchar("client_name", { length: 140 }).notNull(),
+    clientPhone: varchar("client_phone", { length: 32 }).notNull(),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "restrict" }),
+    preferredBarberId: uuid("preferred_barber_id").references(() => barbers.id, {
+      onDelete: "set null",
+    }),
+    assignedBarberId: uuid("assigned_barber_id").references(() => barbers.id, {
+      onDelete: "set null",
+    }),
+    status: varchar("status", { length: 20 }).$type<WalkInStatus>().notNull().default("WAITING"),
+    estimatedWaitMinutes: integer("estimated_wait_minutes").notNull().default(0),
+    joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+    calledAt: timestamp("called_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    notes: text("notes"),
+  },
+  (t) => [
+    index("walkin_queue_tenant_status_idx").on(t.tenantId, t.status, t.joinedAt),
+  ],
+);
+
+
 
 
 

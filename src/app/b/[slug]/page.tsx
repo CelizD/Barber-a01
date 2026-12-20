@@ -61,9 +61,17 @@ export default async function PublicBarbershopPage(props: {
             </span>
             <span className="font-serif text-lg font-semibold tracking-wide">{tenant.name}</span>
           </Link>
-          <Link href="/login" className="text-xs text-[#a19d94] hover:text-[#f4f1ea]">
-            Acceso equipo
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href={`/b/${tenant.slug}/walkin`}
+              className="btn-ghost px-3 py-1.5 rounded-md text-xs text-[#dfbe7a]"
+            >
+              Fila Walk-in (sin cita)
+            </Link>
+            <Link href="/login" className="text-xs text-[#a19d94] hover:text-[#f4f1ea]">
+              Acceso equipo
+            </Link>
+          </div>
         </div>
       </header>
 
