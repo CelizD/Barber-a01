@@ -1,13 +1,12 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
-import { MapPin, Phone, Scissors, Star } from "lucide-react";
+import { MapPin, Phone, Star } from "lucide-react";
 import { db } from "@/db";
 import { barbers, services, tenants } from "@/db/schema";
 import { getBarberRankings } from "@/modules/reviews/service";
 import { listTenantPortfolio } from "@/modules/portfolio/service";
 import { PublicBookingFlow } from "@/components/booking/PublicBookingFlow";
-import { PwaControls } from "@/components/pwa/PwaControls";
+import { PublicStorefrontHeader } from "@/components/booking/PublicStorefrontHeader";
 
 export const dynamic = "force-dynamic";
 
@@ -56,28 +55,7 @@ export default async function PublicBarbershopPage(props: {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-white/[0.08] bg-[#09090b]/90 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            <span className="h-8 w-8 rounded-md bg-[#c9a45c]/15 border border-[#c9a45c]/35 flex items-center justify-center text-[#c9a45c]">
-              <Scissors className="h-4 w-4" />
-            </span>
-            <span className="font-serif text-lg font-semibold tracking-wide">{tenant.name}</span>
-          </Link>
-          <div className="flex items-center gap-2.5">
-            <PwaControls tenantSlug={tenant.slug} compact />
-            <Link
-              href={`/b/${tenant.slug}/walkin`}
-              className="btn-ghost px-3 py-1.5 rounded-md text-xs text-[#dfbe7a]"
-            >
-              Fila Walk-in (sin cita)
-            </Link>
-            <Link href="/login" className="text-xs text-[#a19d94] hover:text-[#f4f1ea]">
-              Acceso equipo
-            </Link>
-          </div>
-        </div>
-      </header>
+      <PublicStorefrontHeader tenantName={tenant.name} tenantSlug={tenant.slug} />
 
       <main className="max-w-6xl mx-auto w-full px-6 py-10 flex-1">
         <div className="mb-10 pb-8 border-b border-white/[0.08] flex flex-col md:flex-row md:items-end justify-between gap-6">
