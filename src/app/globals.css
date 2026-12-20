@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #09090b;
+  --bg-surface: #111115;
+  --bg-elevated: #17171d;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-gold: rgba(201, 164, 92, 0.35);
+  --ink-primary: #f4f1ea;
+  --ink-secondary: #a19d94;
+  --gold-accent: #c9a45c;
+  --gold-bright: #dfbe7a;
+}
+
+@theme inline {
+  --font-sans: var(--font-jakarta), system-ui, sans-serif;
+  --font-serif: var(--font-cormorant), Georgia, serif;
+}
+
+html,
+body {
+  background-color: var(--bg-obsidian);
+  color: var(--ink-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: rgba(201, 164, 92, 0.28);
+  color: #f4f1ea;
+}
+
+.surface-card {
+  background: linear-gradient(180deg, rgba(23, 23, 29, 0.92) 0%, rgba(17, 17, 21, 0.96) 100%);
+  border: 1px solid var(--border-hairline);
+}
+
+.btn-gold {
+  background-color: var(--gold-accent);
+  color: #09090b;
+  font-weight: 600;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.btn-gold:hover {
+  background-color: var(--gold-bright);
+}
+
+.btn-gold:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-ghost {
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-primary);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.btn-ghost:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.input-dark {
+  background-color: #0d0d11;
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-primary);
+  transition: border-color 150ms ease;
+}
+
+.input-dark:focus {
+  outline: none;
+  border-color: var(--gold-accent);
+}

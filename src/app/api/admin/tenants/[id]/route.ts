@@ -1,0 +1,47 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { tenants } from "@/db/schema";
+import { requireRole } from "@/lib/auth/session";
+import { recordAuditLog } from "@/lib/audit";
+
+const statusSchema = z.object({
+  status: z.enum(["ACTIVE", "SUSPENDED", "DELETED"]),
+});
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireRole(["SUPER_ADMIN"]);
+  if ("error" in auth) return auth.error;
+
+  const { id } = await context.params;
+  const body = await request.json();
+  const parsed = statusSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Estado inválido" }, { status: 400 });
+  }
+
+  const [updated] = await db
+    .update(tenants)
+    .set({ status: parsed.data.status, updatedAt: new Date() })
+    .where(eq(tenants.id, id))
+    .returning();
+
+  if (!updated) {
+    return NextResponse.json({ error: "Barbería no encontrada" }, { status: 404 });
+  }
+
+  await recordAuditLog({
+    tenantId: updated.id,
+    actorUserId: auth.session.sub,
+    action: `TENANT_${parsed.data.status}`,
+    entityType: "tenant",
+    entityId: updated.id,
+    metadata: { slug: updated.slug },
+  });
+
+  return NextResponse.json({ tenant: updated });
+}

@@ -1,0 +1,80 @@
+import { redirect } from "next/navigation";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { appointments, barbers, clients, services, tenants } from "@/db/schema";
+import { getSession } from "@/lib/auth/session";
+import { getBarberRankings, listTenantReviews } from "@/modules/reviews/service";
+import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { OwnerDashboardClient } from "@/components/dashboard/OwnerDashboardClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function OwnerDashboardPage() {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (session.role !== "OWNER" || !session.tenantId) redirect("/dashboard");
+
+  const [tenant] = await db
+    .select()
+    .from(tenants)
+    .where(eq(tenants.id, session.tenantId))
+    .limit(1);
+
+  if (!tenant) redirect("/login");
+
+  const [apptRows, barberRows, clientRows, rankings, reviewRows] = await Promise.all([
+    db
+      .select({
+        id: appointments.id,
+        startsAt: appointments.startsAt,
+        status: appointments.status,
+        priceCents: appointments.priceCents,
+        tipCents: appointments.tipCents,
+        reviewToken: appointments.reviewToken,
+        barberName: barbers.displayName,
+        clientName: clients.fullName,
+        clientPhone: clients.phone,
+        clientFrequent: clients.isFrequent,
+        serviceName: services.name,
+      })
+      .from(appointments)
+      .innerJoin(barbers, eq(appointments.barberId, barbers.id))
+      .innerJoin(clients, eq(appointments.clientId, clients.id))
+      .innerJoin(services, eq(appointments.serviceId, services.id))
+      .where(eq(appointments.tenantId, tenant.id))
+      .orderBy(desc(appointments.startsAt))
+      .limit(50),
+    db.select().from(barbers).where(eq(barbers.tenantId, tenant.id)),
+    db
+      .select()
+      .from(clients)
+      .where(eq(clients.tenantId, tenant.id))
+      .orderBy(desc(clients.visitsCount)),
+    getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
+    listTenantReviews(tenant.id),
+  ]);
+
+  return (
+    <DashboardShell
+      title={tenant.name}
+      roleLabel="Dueño de Barbería"
+      userName={session.fullName}
+      publicSlug={tenant.slug}
+    >
+      <OwnerDashboardClient
+        tenant={tenant}
+        initialAppointments={apptRows.map((a) => ({
+          ...a,
+          startsAt: a.startsAt.toISOString(),
+        }))}
+        initialBarbers={barberRows}
+        initialClients={clientRows}
+        initialRankings={rankings}
+        initialReviews={reviewRows.map((r) => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
+        }))}
+      />
+    </DashboardShell>
+  );
+}
