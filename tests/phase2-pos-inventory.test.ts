@@ -1,0 +1,138 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  barbers,
+  cashRegisterCloses,
+  inventoryMovements,
+  inventoryProducts,
+  posSaleItems,
+  posSales,
+  tenants,
+  users,
+} from "@/db/schema";
+import {
+  createInventoryProduct,
+  InventoryError,
+  listInventory,
+} from "@/modules/inventory/service";
+import {
+  closeCashRegister,
+  computeCommissionCents,
+  createPosSale,
+} from "@/modules/pos/service";
+import { getPayrollReport } from "@/modules/payroll/service";
+
+describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", () => {
+  const createdSaleIds: string[] = [];
+  const createdProductIds: string[] = [];
+  const createdCloseIds: string[] = [];
+
+  afterAll(async () => {
+    for (const id of createdSaleIds) {
+      await db.delete(posSaleItems).where(eq(posSaleItems.saleId, id));
+      await db.delete(inventoryMovements).where(eq(inventoryMovements.saleId, id));
+      await db.delete(posSales).where(eq(posSales.id, id));
+    }
+    for (const id of createdProductIds) {
+      await db.delete(inventoryMovements).where(eq(inventoryMovements.productId, id));
+      await db.delete(inventoryProducts).where(eq(inventoryProducts.id, id));
+    }
+    for (const id of createdCloseIds) {
+      await db.delete(cashRegisterCloses).where(eq(cashRegisterCloses.id, id));
+    }
+  });
+
+  it("computes barber commission accurately", () => {
+    expect(computeCommissionCents(68000, 45)).toBe(30600);
+    expect(computeCommissionCents(50000, 40)).toBe(20000);
+  });
+
+  it("deducts inventory stock automatically on POS sale, triggers low-stock alert, and reflects in payroll", async () => {
+    const [tenant] = await db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.slug, "vorantheus-club"))
+      .limit(1);
+    const [owner] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.tenantId, tenant.id), eq(users.role, "OWNER")))
+      .limit(1);
+    const [barber] = await db
+      .select()
+      .from(barbers)
+      .where(eq(barbers.tenantId, tenant.id))
+      .limit(1);
+
+    const product = await createInventoryProduct({
+      tenantId: tenant.id,
+      actorUserId: owner.id,
+      sku: "TEST-WAX-99",
+      name: "Cera Prueba Integración",
+      category: "Styling",
+      priceCents: 30000,
+      costCents: 10000,
+      stockQuantity: 4,
+      lowStockThreshold: 2,
+    });
+    createdProductIds.push(product.id);
+
+    const sale = await createPosSale({
+      tenantId: tenant.id,
+      cashierUserId: owner.id,
+      barberId: barber.id,
+      serviceSubtotalCents: 50000,
+      items: [{ productId: product.id, quantity: 2 }],
+      tipCents: 10000,
+      paymentMethod: "PAYMENT_LINK",
+      notes: "Prueba Fase 2",
+    });
+    createdSaleIds.push(sale.id);
+
+    expect(sale.paymentLinkUrl).toContain("/pay/sandbox/lnk_");
+    expect(sale.serviceSubtotalCents).toBe(50000);
+    expect(sale.productsSubtotalCents).toBe(60000);
+    expect(sale.tipCents).toBe(10000);
+    expect(sale.totalCents).toBe(120000);
+    expect(sale.commissionCents).toBe(computeCommissionCents(50000, barber.commissionRate));
+
+    // Stock dropped from 4 to 2 => triggers lowStockThreshold <= 2
+    const inv = await listInventory(tenant.id);
+    const refreshed = inv.products.find((p) => p.id === product.id);
+    expect(refreshed?.stockQuantity).toBe(2);
+    expect(refreshed?.isLowStock).toBe(true);
+
+    // Selling more than available stock must fail with InventoryError
+    await expect(
+      createPosSale({
+        tenantId: tenant.id,
+        cashierUserId: owner.id,
+        barberId: barber.id,
+        serviceSubtotalCents: 0,
+        items: [{ productId: product.id, quantity: 5 }],
+        paymentMethod: "CASH",
+      }),
+    ).rejects.toBeInstanceOf(InventoryError);
+
+    // Payroll report includes this barber's commission and tip
+    const payroll = await getPayrollReport({
+      tenantId: tenant.id,
+      period: "month",
+      barberId: barber.id,
+    });
+    expect(payroll.rows).toHaveLength(1);
+    expect(payroll.rows[0].commissionCents).toBeGreaterThanOrEqual(sale.commissionCents);
+    expect(payroll.rows[0].tipsCents).toBeGreaterThanOrEqual(10000);
+
+    // Cash register close calculates discrepancy accurately
+    const closed = await closeCashRegister({
+      tenantId: tenant.id,
+      closedByUserId: owner.id,
+      countedCashCents: 0,
+      notes: "Cierre de prueba automatizada",
+    });
+    createdCloseIds.push(closed.id);
+    expect(closed.discrepancyCents).toBe(0 - closed.cashTotalCents);
+  });
+});

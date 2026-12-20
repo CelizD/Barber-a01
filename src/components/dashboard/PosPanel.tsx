@@ -1,0 +1,450 @@
+"use client";
+
+import { useState } from "react";
+import { Banknote, CreditCard, Link2, Receipt, Vault } from "lucide-react";
+import { formatCurrency } from "@/lib/format";
+import type { DailyCashSummary } from "@/modules/pos/service";
+import type { ProductWithAlert } from "@/modules/inventory/service";
+
+interface SaleRow {
+  id: string;
+  paymentMethod: string;
+  paymentLinkUrl: string | null;
+  serviceSubtotalCents: number;
+  productsSubtotalCents: number;
+  tipCents: number;
+  totalCents: number;
+  commissionCents: number;
+  notes: string | null;
+  createdAt: string;
+  barberName: string | null;
+  clientName: string | null;
+}
+
+interface ChargeableAppointment {
+  id: string;
+  clientName: string;
+  serviceName: string;
+  barberName: string;
+  priceCents: number;
+  status: string;
+}
+
+interface Props {
+  currency: string;
+  locale: string;
+  initialSummary: DailyCashSummary;
+  initialSales: SaleRow[];
+  appointments: ChargeableAppointment[];
+  barbers: { id: string; displayName: string }[];
+  products: ProductWithAlert[];
+  onDataChanged: () => void;
+}
+
+export function PosPanel({
+  currency,
+  locale,
+  initialSummary,
+  initialSales,
+  appointments,
+  barbers,
+  products,
+  onDataChanged,
+}: Props) {
+  const [summary, setSummary] = useState(initialSummary);
+  const [sales, setSales] = useState(initialSales);
+
+  const chargeableAppointments = appointments.filter(
+    (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
+  );
+
+  const [appointmentId, setAppointmentId] = useState<string>("");
+  const [barberId, setBarberId] = useState<string>(barbers[0]?.id ?? "");
+  const [serviceAmount, setServiceAmount] = useState<string>("0");
+  const [selectedProductId, setSelectedProductId] = useState<string>("");
+  const [productQty, setProductQty] = useState<number>(1);
+  const [tipAmount, setTipAmount] = useState<string>("0");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "PAYMENT_LINK">("CARD");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [lastLink, setLastLink] = useState<string | null>(null);
+
+  // Cash close state
+  const [countedCash, setCountedCash] = useState<string>(
+    String(Math.round(initialSummary.cashTotalCents / 100)),
+  );
+  const [closeNotes, setCloseNotes] = useState("");
+  const [closing, setClosing] = useState(false);
+
+  function handleAppointmentChange(id: string) {
+    setAppointmentId(id);
+    const appt = chargeableAppointments.find((a) => a.id === id);
+    if (appt) {
+      setServiceAmount(String(Math.round(appt.priceCents / 100)));
+    }
+  }
+
+  async function handleCheckout(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    setLastLink(null);
+
+    try {
+      const serviceSubtotalCents = Math.round(Number(serviceAmount || 0) * 100);
+      const tipCents = Math.round(Number(tipAmount || 0) * 100);
+      const items = selectedProductId
+        ? [{ productId: selectedProductId, quantity: Math.max(1, productQty) }]
+        : [];
+
+      const res = await fetch("/api/pos/sales", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          appointmentId: appointmentId || null,
+          barberId: appointmentId ? null : barberId || null,
+          serviceSubtotalCents,
+          items,
+          tipCents,
+          paymentMethod,
+          notes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback(data.error ?? "Error al registrar cobro");
+        return;
+      }
+
+      setSummary(data.summary);
+      setCountedCash(String(Math.round(data.summary.cashTotalCents / 100)));
+      if (data.sale.paymentLinkUrl) {
+        setLastLink(data.sale.paymentLinkUrl);
+      }
+
+      const listRes = await fetch("/api/pos/sales");
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        setSales(listData.sales ?? []);
+      }
+
+      setAppointmentId("");
+      setSelectedProductId("");
+      setProductQty(1);
+      setTipAmount("0");
+      setNotes("");
+      setFeedback("Cobro registrado, comisión calculada e inventario actualizado.");
+      onDataChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCashClose(e: React.FormEvent) {
+    e.preventDefault();
+    setClosing(true);
+    setFeedback(null);
+    try {
+      const countedCashCents = Math.round(Number(countedCash || 0) * 100);
+      const res = await fetch("/api/pos/close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ countedCashCents, notes: closeNotes }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback(data.error ?? "No se pudo cerrar la caja");
+        return;
+      }
+      setSummary(data.summary);
+      setCountedCash("0");
+      setCloseNotes("");
+      const diff = formatCurrency(data.close.discrepancyCents, currency, locale);
+      setFeedback(`Cierre de caja registrado (${data.close.salesCount} ventas · diferencia: ${diff}).`);
+    } finally {
+      setClosing(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Shift summary cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Total turno ({summary.salesCount})</p>
+          <p className="font-serif text-2xl font-semibold text-[#c9a45c] mt-1">
+            {formatCurrency(summary.grandTotalCents, currency, locale)}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Efectivo</p>
+          <p className="font-serif text-2xl font-semibold mt-1">
+            {formatCurrency(summary.cashTotalCents, currency, locale)}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Tarjeta</p>
+          <p className="font-serif text-2xl font-semibold mt-1">
+            {formatCurrency(summary.cardTotalCents, currency, locale)}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Enlace de pago</p>
+          <p className="font-serif text-2xl font-semibold mt-1">
+            {formatCurrency(summary.paymentLinkTotalCents, currency, locale)}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Propinas digitales</p>
+          <p className="font-serif text-2xl font-semibold text-[#dfbe7a] mt-1">
+            {formatCurrency(summary.tipsTotalCents, currency, locale)}
+          </p>
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a] space-y-1">
+          <p>{feedback}</p>
+          {lastLink && (
+            <p className="font-mono text-[11px] break-all">Enlace sandbox generado: {lastLink}</p>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Checkout Form */}
+        <form onSubmit={handleCheckout} className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4">
+          <h2 className="font-serif text-2xl font-semibold flex items-center gap-2">
+            <Receipt className="h-5 w-5 text-[#c9a45c]" />
+            Cobrar cita o venta rápida
+          </h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs text-[#a19d94] mb-1">Cita pendiente (opcional)</label>
+              <select
+                value={appointmentId}
+                onChange={(e) => handleAppointmentChange(e.target.value)}
+                className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              >
+                <option value="">— Venta directa sin cita —</option>
+                {chargeableAppointments.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.clientName} · {a.serviceName} ({formatCurrency(a.priceCents, currency, locale)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!appointmentId && (
+              <div>
+                <label className="block text-xs text-[#a19d94] mb-1">Barbero asignado</label>
+                <select
+                  value={barberId}
+                  onChange={(e) => setBarberId(e.target.value)}
+                  className="input-dark w-full rounded-md px-3 py-2 text-sm"
+                >
+                  {barbers.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs text-[#a19d94] mb-1">Subtotal servicio ({currency})</label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={serviceAmount}
+                onChange={(e) => setServiceAmount(e.target.value)}
+                className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#a19d94] mb-1">Propina digital ({currency})</label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={tipAmount}
+                onChange={(e) => setTipAmount(e.target.value)}
+                className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2">
+              <label className="block text-xs text-[#a19d94] mb-1">
+                Agregar producto de inventario (descuento automático)
+              </label>
+              <select
+                value={selectedProductId}
+                onChange={(e) => setSelectedProductId(e.target.value)}
+                className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              >
+                <option value="">— Sin producto adicional —</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id} disabled={p.stockQuantity <= 0}>
+                    {p.name} ({formatCurrency(p.priceCents, currency, locale)} · Stock: {p.stockQuantity})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-[#a19d94] mb-1">Cantidad</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={productQty}
+                onChange={(e) => setProductQty(Number(e.target.value))}
+                className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-[#a19d94] mb-1.5">Método de pago</label>
+            <div className="grid grid-cols-3 gap-2.5">
+              {[
+                { id: "CASH", label: "Efectivo", icon: <Banknote className="h-4 w-4" /> },
+                { id: "CARD", label: "Tarjeta", icon: <CreditCard className="h-4 w-4" /> },
+                { id: "PAYMENT_LINK", label: "Enlace", icon: <Link2 className="h-4 w-4" /> },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPaymentMethod(m.id as "CASH" | "CARD" | "PAYMENT_LINK")}
+                  className={`py-2.5 px-3 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 border ${
+                    paymentMethod === m.id
+                      ? "bg-[#c9a45c] text-[#09090b] border-[#c9a45c] font-semibold"
+                      : "btn-ghost text-[#a19d94]"
+                  }`}
+                >
+                  {m.icon}
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Nota interna del cobro (opcional)"
+            className="input-dark w-full rounded-md px-3 py-2 text-sm"
+          />
+
+          <button type="submit" disabled={busy} className="btn-gold w-full py-2.5 rounded-md text-sm">
+            {busy ? "Registrando venta..." : "Confirmar cobro"}
+          </button>
+        </form>
+
+        {/* Cash Register Close */}
+        <form onSubmit={handleCashClose} className="lg:col-span-5 surface-card rounded-xl p-6 space-y-4 h-fit">
+          <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
+            <Vault className="h-5 w-5 text-[#c9a45c]" />
+            Cierre de Caja
+          </h3>
+          <p className="text-xs text-[#a19d94]">
+            Efectivo esperado en cajón:{" "}
+            <strong className="text-[#f4f1ea]">
+              {formatCurrency(summary.cashTotalCents, currency, locale)}
+            </strong>
+          </p>
+          <div>
+            <label className="block text-xs text-[#a19d94] mb-1">
+              Efectivo físico contado ({currency})
+            </label>
+            <input
+              type="number"
+              min={0}
+              required
+              value={countedCash}
+              onChange={(e) => setCountedCash(e.target.value)}
+              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+            />
+          </div>
+          <textarea
+            rows={2}
+            value={closeNotes}
+            onChange={(e) => setCloseNotes(e.target.value)}
+            placeholder="Observaciones del corte (opcional)"
+            className="input-dark w-full rounded-md px-3 py-2 text-xs"
+          />
+          <button
+            type="submit"
+            disabled={closing}
+            className="btn-ghost w-full py-2.5 rounded-md text-xs font-semibold border-[#c9a45c]/40 text-[#dfbe7a]"
+          >
+            {closing ? "Cerrando turno..." : "Ejecutar cierre de caja"}
+          </button>
+        </form>
+      </div>
+
+      {/* Recent Sales Table */}
+      <section className="surface-card rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-white/[0.08]">
+          <h3 className="font-serif text-xl font-semibold">Ventas Recientes</h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="text-[#a19d94] border-b border-white/[0.08]">
+              <tr>
+                <th className="py-3 px-4">Fecha</th>
+                <th className="py-3 px-4">Barbero / Cliente</th>
+                <th className="py-3 px-4">Método</th>
+                <th className="py-3 px-4">Servicio + Prod.</th>
+                <th className="py-3 px-4">Propina</th>
+                <th className="py-3 px-4">Comisión</th>
+                <th className="py-3 px-4">Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {sales.map((s) => (
+                <tr key={s.id}>
+                  <td className="py-3 px-4 text-[#a19d94]">
+                    {new Date(s.createdAt).toLocaleString(locale)}
+                  </td>
+                  <td className="py-3 px-4">
+                    <div className="text-[#f4f1ea]">{s.barberName ?? "Venta directa"}</div>
+                    <div className="text-[#a19d94]">{s.clientName ?? "Mostrador"}</div>
+                  </td>
+                  <td className="py-3 px-4">
+                    <span className="px-2 py-0.5 rounded bg-white/[0.05] border border-white/10">
+                      {s.paymentMethod}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4">
+                    {formatCurrency(
+                      s.serviceSubtotalCents + s.productsSubtotalCents,
+                      currency,
+                      locale,
+                    )}
+                  </td>
+                  <td className="py-3 px-4 text-[#dfbe7a]">
+                    {formatCurrency(s.tipCents, currency, locale)}
+                  </td>
+                  <td className="py-3 px-4 text-[#a19d94]">
+                    {formatCurrency(s.commissionCents, currency, locale)}
+                  </td>
+                  <td className="py-3 px-4 font-semibold text-[#c9a45c]">
+                    {formatCurrency(s.totalCents, currency, locale)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

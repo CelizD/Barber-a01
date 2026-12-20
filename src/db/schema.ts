@@ -329,3 +329,160 @@ export const auditLogs = pgTable(
   },
   (t) => [index("audit_logs_created_idx").on(t.createdAt)],
 );
+
+// ============================================================================
+// Phase 2: POS / Caja, Commissions & Payroll, Inventory
+// ============================================================================
+
+export type PaymentMethod = "CASH" | "CARD" | "PAYMENT_LINK";
+export type PaymentStatus = "PAID" | "PENDING_LINK" | "REFUNDED";
+export type InventoryMovementType = "SALE" | "RESTOCK" | "ADJUSTMENT";
+export type PayrollStatus = "PENDING" | "PAID";
+
+export const inventoryProducts = pgTable(
+  "inventory_products",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    sku: varchar("sku", { length: 48 }),
+    name: varchar("name", { length: 140 }).notNull(),
+    category: varchar("category", { length: 60 }).notNull().default("Grooming"),
+    priceCents: integer("price_cents").notNull(),
+    costCents: integer("cost_cents").notNull().default(0),
+    stockQuantity: integer("stock_quantity").notNull().default(0),
+    lowStockThreshold: integer("low_stock_threshold").notNull().default(5),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("inventory_products_tenant_idx").on(t.tenantId, t.isActive)],
+);
+
+export const posSales = pgTable(
+  "pos_sales",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, {
+      onDelete: "set null",
+    }),
+    barberId: uuid("barber_id").references(() => barbers.id, { onDelete: "set null" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    paymentMethod: varchar("payment_method", { length: 24 }).$type<PaymentMethod>().notNull(),
+    paymentStatus: varchar("payment_status", { length: 24 })
+      .$type<PaymentStatus>()
+      .notNull()
+      .default("PAID"),
+    paymentLinkUrl: text("payment_link_url"),
+    serviceSubtotalCents: integer("service_subtotal_cents").notNull().default(0),
+    productsSubtotalCents: integer("products_subtotal_cents").notNull().default(0),
+    tipCents: integer("tip_cents").notNull().default(0),
+    totalCents: integer("total_cents").notNull(),
+    commissionRateSnapshot: smallint("commission_rate_snapshot").notNull().default(0),
+    commissionCents: integer("commission_cents").notNull().default(0),
+    notes: text("notes"),
+    cashierUserId: uuid("cashier_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("pos_sales_tenant_created_idx").on(t.tenantId, t.createdAt),
+    index("pos_sales_barber_created_idx").on(t.barberId, t.createdAt),
+  ],
+);
+
+export const posSaleItems = pgTable(
+  "pos_sale_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    saleId: uuid("sale_id")
+      .notNull()
+      .references(() => posSales.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => inventoryProducts.id, { onDelete: "restrict" }),
+    productNameSnapshot: varchar("product_name_snapshot", { length: 140 }).notNull(),
+    quantity: integer("quantity").notNull(),
+    unitPriceCents: integer("unit_price_cents").notNull(),
+    lineTotalCents: integer("line_total_cents").notNull(),
+  },
+  (t) => [index("pos_sale_items_sale_idx").on(t.saleId)],
+);
+
+export const inventoryMovements = pgTable(
+  "inventory_movements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => inventoryProducts.id, { onDelete: "cascade" }),
+    saleId: uuid("sale_id").references(() => posSales.id, { onDelete: "set null" }),
+    type: varchar("type", { length: 24 }).$type<InventoryMovementType>().notNull(),
+    quantityDelta: integer("quantity_delta").notNull(),
+    stockAfter: integer("stock_after").notNull(),
+    reason: varchar("reason", { length: 180 }),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("inventory_movements_product_idx").on(t.productId, t.createdAt)],
+);
+
+export const cashRegisterCloses = pgTable(
+  "cash_register_closes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    closedByUserId: uuid("closed_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
+    salesCount: integer("sales_count").notNull().default(0),
+    cashTotalCents: integer("cash_total_cents").notNull().default(0),
+    cardTotalCents: integer("card_total_cents").notNull().default(0),
+    paymentLinkTotalCents: integer("payment_link_total_cents").notNull().default(0),
+    tipsTotalCents: integer("tips_total_cents").notNull().default(0),
+    grandTotalCents: integer("grand_total_cents").notNull().default(0),
+    countedCashCents: integer("counted_cash_cents").notNull().default(0),
+    discrepancyCents: integer("discrepancy_cents").notNull().default(0),
+    notes: text("notes"),
+  },
+  (t) => [index("cash_register_closes_tenant_idx").on(t.tenantId, t.closedAt)],
+);
+
+export const payrollPayouts = pgTable(
+  "payroll_payouts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "cascade" }),
+    periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+    periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    servicesCount: integer("services_count").notNull().default(0),
+    grossRevenueCents: integer("gross_revenue_cents").notNull().default(0),
+    commissionCents: integer("commission_cents").notNull().default(0),
+    tipsCents: integer("tips_cents").notNull().default(0),
+    totalPayoutCents: integer("total_payout_cents").notNull().default(0),
+    status: varchar("status", { length: 16 }).$type<PayrollStatus>().notNull().default("PAID"),
+    paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("payroll_payouts_tenant_barber_idx").on(t.tenantId, t.barberId, t.periodEnd)],
+);
+
