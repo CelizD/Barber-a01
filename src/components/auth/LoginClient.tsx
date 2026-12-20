@@ -177,28 +177,30 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
               {busy ? "Verificando..." : isStaffHost ? "Continuar a 2FA" : "Continuar"}
             </button>
 
-            {!isStaffHost && (
-              <div className="pt-5 border-t border-white/[0.08]">
-                <p className="text-[11px] font-medium text-[#86868b] mb-3 text-center">
-                  Accesos demo rápidos
-                </p>
-                <div className="flex flex-wrap justify-center gap-2">
-                  {DEMO_ACCOUNTS.map((acc) => (
-                    <button
-                      key={acc.email}
-                      type="button"
-                      onClick={() => {
-                        setEmail(acc.email);
-                        setPassword(acc.password);
-                      }}
-                      className="btn-ghost px-3 py-1.5 rounded-full text-xs"
-                    >
-                      {acc.label}
-                    </button>
-                  ))}
+            {!isStaffHost &&
+              (process.env.NODE_ENV !== "production" ||
+                process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true") && (
+                <div className="pt-5 border-t border-white/[0.08]">
+                  <p className="text-[11px] font-medium text-[#86868b] mb-3 text-center">
+                    Accesos demo (entorno local)
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {DEMO_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        onClick={() => {
+                          setEmail(acc.email);
+                          setPassword(acc.password);
+                        }}
+                        className="btn-ghost px-3 py-1.5 rounded-full text-xs"
+                      >
+                        {acc.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
           </form>
         ) : (
           <form onSubmit={handleVerify2FA} className="space-y-5">
@@ -211,25 +213,24 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
                 Código de verificación
               </h1>
               <p className="text-xs sm:text-sm text-[#86868b] mt-1.5">
-                Ingresa el código de 6 dígitos de tu app autenticadora.
+                Ingresa tu código TOTP de 6 dígitos o un código de recuperación de un solo uso.
               </p>
             </div>
 
             <div>
               <label htmlFor="totp-code" className="block text-xs font-medium text-[#86868b] mb-1.5">
-                Código TOTP
+                Código TOTP o de recuperación
               </label>
               <div className="relative">
                 <KeyRound className="h-4 w-4 text-[#86868b] absolute left-3.5 top-3.5" />
                 <input
                   id="totp-code"
-                  inputMode="numeric"
-                  maxLength={6}
+                  maxLength={16}
                   required
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="123456"
-                  className="input-dark w-full rounded-xl pl-10 pr-4 py-3 text-base text-center font-semibold tracking-[0.35em] tabular-nums"
+                  placeholder="123456 o XXXX-XXXX"
+                  className="input-dark w-full rounded-xl pl-10 pr-4 py-3 text-base text-center font-semibold tracking-[0.22em] tabular-nums"
                 />
               </div>
             </div>

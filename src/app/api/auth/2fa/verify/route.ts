@@ -7,13 +7,15 @@ import {
   attachSessionCookie,
   CHALLENGE_COOKIE_NAME,
   getTwoFactorChallenge,
+  recordUserSession,
 } from "@/lib/auth/session";
 import { verifyTotpCode } from "@/lib/auth/totp";
-import { signSessionToken } from "@/lib/auth/jwt";
+import { consumeRecoveryCode } from "@/lib/auth/recovery-codes";
+import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
 import { recordAuditLog } from "@/lib/audit";
 
 const verifySchema = z.object({
-  code: z.string().min(6).max(8),
+  code: z.string().min(6).max(16),
 });
 
 export async function POST(request: Request) {
@@ -37,9 +39,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Usuario no válido para 2FA" }, { status: 401 });
     }
 
-    const valid = verifyTotpCode(user.totpSecret, user.email, parsed.data.code);
-    if (!valid) {
-      return NextResponse.json({ error: "Código TOTP incorrecto" }, { status: 401 });
+    let usedRecoveryCode = false;
+    const validTotp = verifyTotpCode(user.totpSecret, user.email, parsed.data.code);
+    if (!validTotp) {
+      usedRecoveryCode = await consumeRecoveryCode(user.id, parsed.data.code);
+      if (!usedRecoveryCode) {
+        return NextResponse.json({ error: "Código TOTP o de recuperación incorrecto" }, { status: 401 });
+      }
     }
 
     const token = await signSessionToken({
@@ -51,16 +57,36 @@ export async function POST(request: Request) {
       twoFactorVerified: true,
     });
 
+    const decoded = await verifySessionToken(token);
+    if (decoded?.jti) {
+      await recordUserSession({
+        jti: decoded.jti,
+        userId: user.id,
+        request,
+        exp: decoded.exp,
+      });
+    }
+
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip")?.trim() ||
+      null;
+    await db
+      .update(users)
+      .set({ lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date() })
+      .where(eq(users.id, user.id));
+
     await recordAuditLog({
       actorUserId: user.id,
-      action: "AUTH_2FA_VERIFIED",
+      action: usedRecoveryCode ? "AUTH_2FA_RECOVERY_CODE_USED" : "AUTH_2FA_VERIFIED",
       entityType: "user",
       entityId: user.id,
-      metadata: { role: user.role },
+      metadata: { role: user.role, ip },
     });
 
     const res = NextResponse.json({
       status: "AUTHENTICATED",
+      usedRecoveryCode,
       user: {
         id: user.id,
         email: user.email,

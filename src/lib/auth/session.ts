@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { revokedSessions, type UserRole } from "@/db/schema";
+import { revokedSessions, userSessions, type UserRole } from "@/db/schema";
 import {
   verifySessionToken,
   verifyTwoFactorChallenge,
@@ -38,6 +38,71 @@ export async function revokeSessionToken(params: {
       expiresAt,
     })
     .onConflictDoNothing();
+  await db
+    .update(userSessions)
+    .set({ revokedAt: new Date() })
+    .where(eq(userSessions.jti, params.jti));
+}
+
+export async function recordUserSession(params: {
+  jti: string;
+  userId: string;
+  request?: Request;
+  exp?: number;
+}): Promise<void> {
+  const ip =
+    params.request?.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    params.request?.headers.get("x-real-ip")?.trim() ||
+    null;
+  const userAgent = params.request?.headers.get("user-agent")?.slice(0, 400) || null;
+  const expiresAt = params.exp
+    ? new Date(params.exp * 1000)
+    : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+  await db
+    .insert(userSessions)
+    .values({
+      jti: params.jti,
+      userId: params.userId,
+      ipAddress: ip,
+      userAgent,
+      expiresAt,
+    })
+    .onConflictDoNothing();
+}
+
+export async function revokeAllUserSessions(
+  userId: string,
+  exceptJti?: string | null,
+): Promise<number> {
+  const active = await db
+    .select()
+    .from(userSessions)
+    .where(
+      exceptJti
+        ? and(
+            eq(userSessions.userId, userId),
+            isNull(userSessions.revokedAt),
+            ne(userSessions.jti, exceptJti),
+          )
+        : and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)),
+    );
+
+  if (active.length === 0) return 0;
+
+  const now = new Date();
+  for (const s of active) {
+    await db
+      .insert(revokedSessions)
+      .values({ jti: s.jti, userId, expiresAt: s.expiresAt })
+      .onConflictDoNothing();
+    await db
+      .update(userSessions)
+      .set({ revokedAt: now })
+      .where(eq(userSessions.id, s.id));
+  }
+
+  return active.length;
 }
 
 export async function getSession(): Promise<SessionPayload | null> {

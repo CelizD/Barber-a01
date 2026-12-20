@@ -25,6 +25,11 @@ export type DepositStatus = "NOT_REQUIRED" | "PENDING" | "PAID";
 export type ModerationStatus = "PUBLISHED" | "HIDDEN" | "FLAGGED";
 export type NotificationChannel = "EMAIL" | "WHATSAPP";
 
+export type StaffRole = "SUPER_ADMIN" | "ADMIN" | "SUPPORT" | "BILLING" | "SALES" | "AUDITOR";
+export type BillingCycle = "MONTHLY" | "SEMIANNUAL" | "ANNUAL";
+export type VoucherType = "FREE_MONTHS" | "PERCENT_DISCOUNT" | "FIXED_CREDIT";
+export type AnnouncementSeverity = "INFO" | "WARNING" | "CRITICAL";
+
 export const saasPlans = pgTable("saas_plans", {
   id: uuid("id").defaultRandom().primaryKey(),
   code: varchar("code", { length: 40 }).notNull().unique(),
@@ -34,6 +39,10 @@ export const saasPlans = pgTable("saas_plans", {
   maxBarbers: integer("max_barbers").notNull().default(5),
   maxBranches: integer("max_branches").notNull().default(1),
   featuresJson: jsonb("features_json").$type<string[]>().notNull().default([]),
+  featureFlagsJson: jsonb("feature_flags_json")
+    .$type<Record<string, boolean>>()
+    .notNull()
+    .default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -44,6 +53,9 @@ export const globalSettings = pgTable("global_settings", {
   defaultTimezone: varchar("default_timezone", { length: 64 })
     .notNull()
     .default("America/Mexico_City"),
+  maintenanceMode: boolean("maintenance_mode").notNull().default(false),
+  maintenanceMessage: text("maintenance_message"),
+  defaultTrialDays: integer("default_trial_days").notNull().default(7),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -92,9 +104,12 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     fullName: varchar("full_name", { length: 140 }).notNull(),
     role: varchar("role", { length: 24 }).$type<UserRole>().notNull(),
+    staffRole: varchar("staff_role", { length: 24 }).$type<StaffRole>(),
     isActive: boolean("is_active").notNull().default(true),
     totpEnabled: boolean("totp_enabled").notNull().default(false),
     totpSecret: text("totp_secret"),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    lastLoginIp: varchar("last_login_ip", { length: 64 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -591,6 +606,13 @@ export const saasSubscriptions = pgTable(
       .$type<SubscriptionStatus>()
       .notNull()
       .default("ACTIVE"),
+    billingCycle: varchar("billing_cycle", { length: 20 })
+      .$type<BillingCycle>()
+      .notNull()
+      .default("MONTHLY"),
+    trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
+    effectivePriceCents: integer("effective_price_cents").notNull().default(0),
+    appliedVoucherId: uuid("applied_voucher_id"),
     currentPeriodStart: timestamp("current_period_start", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -1029,6 +1051,103 @@ export const authLoginAttempts = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("auth_login_attempts_locked_idx").on(t.lockedUntil)],
+);
+
+// ============================================================================
+// Staff OS v2.0 Phase 1: Recovery Codes, Sessions, SaaS Vouchers & Announcements
+// ============================================================================
+
+export const userRecoveryCodes = pgTable(
+  "user_recovery_codes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("user_recovery_codes_user_idx").on(t.userId)],
+);
+
+export const userSessions = pgTable(
+  "user_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jti: varchar("jti", { length: 96 }).notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    ipAddress: varchar("ip_address", { length: 64 }),
+    userAgent: text("user_agent"),
+    isTrusted: boolean("is_trusted").notNull().default(false),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("user_sessions_user_idx").on(t.userId, t.revokedAt)],
+);
+
+export const saasVouchers = pgTable(
+  "saas_vouchers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    code: varchar("code", { length: 64 }).notNull().unique(),
+    campaignName: varchar("campaign_name", { length: 120 }),
+    type: varchar("type", { length: 24 }).$type<VoucherType>().notNull().default("FREE_MONTHS"),
+    freeMonths: integer("free_months").notNull().default(1),
+    discountPercent: smallint("discount_percent").notNull().default(0),
+    fixedCreditCents: integer("fixed_credit_cents").notNull().default(0),
+    planCode: varchar("plan_code", { length: 40 }),
+    targetTenantId: uuid("target_tenant_id").references(() => tenants.id, { onDelete: "set null" }),
+    maxRedemptions: integer("max_redemptions").notNull().default(1),
+    maxPerTenant: integer("max_per_tenant").notNull().default(1),
+    redemptionsCount: integer("redemptions_count").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    isActive: boolean("is_active").notNull().default(true),
+    recipientLabel: varchar("recipient_label", { length: 160 }),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_vouchers_active_idx").on(t.isActive, t.createdAt)],
+);
+
+export const saasVoucherRedemptions = pgTable(
+  "saas_voucher_redemptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    voucherId: uuid("voucher_id")
+      .notNull()
+      .references(() => saasVouchers.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_voucher_redemptions_voucher_tenant_idx").on(t.voucherId, t.tenantId)],
+);
+
+export const saasAnnouncements = pgTable(
+  "saas_announcements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: varchar("title", { length: 160 }).notNull(),
+    body: text("body").notNull(),
+    severity: varchar("severity", { length: 16 })
+      .$type<AnnouncementSeverity>()
+      .notNull()
+      .default("INFO"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_announcements_active_idx").on(t.isActive, t.createdAt)],
 );
 
 

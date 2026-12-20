@@ -4,8 +4,8 @@ import { z } from "zod";
 import { db } from "@/db";
 import { tenants, users } from "@/db/schema";
 import { verifyPassword } from "@/lib/auth/password";
-import { signSessionToken, signTwoFactorChallenge } from "@/lib/auth/jwt";
-import { attachChallengeCookie, attachSessionCookie } from "@/lib/auth/session";
+import { signSessionToken, signTwoFactorChallenge, verifySessionToken } from "@/lib/auth/jwt";
+import { attachChallengeCookie, attachSessionCookie, recordUserSession } from "@/lib/auth/session";
 import {
   buildLoginRateLimitKey,
   checkLoginRateLimit,
@@ -96,13 +96,32 @@ export async function POST(request: Request) {
       twoFactorVerified: user.role !== "SUPER_ADMIN",
     });
 
+    const decoded = await verifySessionToken(token);
+    if (decoded?.jti) {
+      await recordUserSession({
+        jti: decoded.jti,
+        userId: user.id,
+        request,
+        exp: decoded.exp,
+      });
+    }
+
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip")?.trim() ||
+      null;
+    await db
+      .update(users)
+      .set({ lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date() })
+      .where(eq(users.id, user.id));
+
     await recordAuditLog({
       tenantId: user.tenantId,
       actorUserId: user.id,
       action: "AUTH_LOGIN",
       entityType: "user",
       entityId: user.id,
-      metadata: { role: user.role },
+      metadata: { role: user.role, ip },
     });
 
     const res = NextResponse.json({
