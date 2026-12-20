@@ -12,6 +12,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Gift,
   Megaphone,
   Package,
   QrCode,
@@ -33,6 +34,11 @@ import type { BusinessReport } from "@/modules/analytics/service";
 import type { ClientMembershipItem, MembershipPlanItem } from "@/modules/memberships/service";
 import type { WalkInEntryItem } from "@/modules/walkin/service";
 import type { WaitlistRow } from "@/modules/waitlist/service";
+import type {
+  GiftCardItem,
+  GiftCardRedemptionItem,
+  PackagePlanItem,
+} from "@/modules/giftcards/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
@@ -44,6 +50,7 @@ import { BarbersPanel, type BarberItem } from "./BarbersPanel";
 import { MembershipsPanel } from "./MembershipsPanel";
 import { WalkInPanel } from "./WalkInPanel";
 import { WaitlistPanel } from "./WaitlistPanel";
+import { GiftCardsPanel } from "./GiftCardsPanel";
 
 interface AppointmentRow {
   id: string;
@@ -177,6 +184,11 @@ interface Props {
     qrDataUrl: string;
   };
   initialWaitlist: WaitlistRow[];
+  initialGiftCardsOverview: {
+    plans: PackagePlanItem[];
+    cards: GiftCardItem[];
+    recentRedemptions: GiftCardRedemptionItem[];
+  };
 }
 
 type Tab =
@@ -187,6 +199,7 @@ type Tab =
   | "payroll"
   | "inventory"
   | "memberships"
+  | "giftcards"
   | "marketing"
   | "reports"
   | "barbers"
@@ -215,6 +228,7 @@ export function OwnerDashboardClient({
   initialMembershipsOverview,
   initialWalkInQueue,
   initialWaitlist,
+  initialGiftCardsOverview,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -340,6 +354,7 @@ export function OwnerDashboardClient({
       icon: <Package className="h-4 w-4" />,
     },
     { id: "memberships", label: "Club VIP", icon: <Crown className="h-4 w-4" /> },
+    { id: "giftcards", label: "Gift Cards & Paquetes", icon: <Gift className="h-4 w-4" /> },
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
     { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
@@ -870,6 +885,16 @@ export function OwnerDashboardClient({
 
       {/* TAB: SMART WAITLIST */}
       {tab === "waitlist" && <WaitlistPanel initialEntries={initialWaitlist} />}
+
+      {/* TAB: GIFT CARDS & PREPAID PACKAGES */}
+      {tab === "giftcards" && (
+        <GiftCardsPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          services={initialServices}
+          initialOverview={initialGiftCardsOverview}
+        />
+      )}
     </div>
   );
 }

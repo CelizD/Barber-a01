@@ -7,6 +7,7 @@ import {
   branches,
   cashRegisterCloses,
   clients,
+  giftCardRedemptions,
   inventoryMovements,
   inventoryProducts,
   posSaleItems,
@@ -16,6 +17,7 @@ import {
 import { recordAuditLog } from "@/lib/audit";
 import { InventoryError } from "@/modules/inventory/service";
 import { createCheckoutLink } from "@/lib/integrations/payments";
+import { redeemGiftCardInTx } from "@/modules/giftcards/service";
 
 export class PosError extends Error {
   constructor(message: string) {
@@ -44,6 +46,7 @@ export async function createPosSale(params: {
   items?: SaleLineInput[];
   tipCents?: number;
   paymentMethod: PaymentMethod;
+  voucherCode?: string | null;
   notes?: string | null;
 }) {
   const tipCents = Math.max(0, params.tipCents ?? 0);
@@ -53,6 +56,7 @@ export async function createPosSale(params: {
     let resolvedBarberId = params.barberId ?? null;
     let resolvedClientId = params.clientId ?? null;
     let resolvedBranchId: string | null = null;
+    let resolvedServiceId: string | null = null;
     let serviceSubtotalCents = Math.max(0, params.serviceSubtotalCents ?? 0);
 
     // 1. If charging from an appointment, load it and mark COMPLETED
@@ -75,6 +79,7 @@ export async function createPosSale(params: {
       resolvedBarberId = appt.barberId;
       resolvedClientId = appt.clientId;
       resolvedBranchId = appt.branchId;
+      resolvedServiceId = appt.serviceId;
       if (params.serviceSubtotalCents === undefined) {
         serviceSubtotalCents = appt.priceCents;
       }
@@ -175,15 +180,41 @@ export async function createPosSale(params: {
       });
     }
 
-    const totalCents = serviceSubtotalCents + productsSubtotalCents + tipCents;
-    if (totalCents <= 0) {
+    const grossTotalCents = serviceSubtotalCents + productsSubtotalCents + tipCents;
+    if (grossTotalCents <= 0) {
       throw new PosError("El monto total de la venta debe ser mayor a cero");
     }
 
+    // 3b. Redeem Gift Card or Prepaid Package if provided
+    let voucherDiscountCents = 0;
+    let voucherRedemptionId: string | null = null;
+    let voucherNoteSuffix = "";
+    if (params.voucherCode && params.voucherCode.trim().length > 0) {
+      const targetForVoucher =
+        serviceSubtotalCents > 0 ? serviceSubtotalCents + productsSubtotalCents : grossTotalCents;
+      const redeemed = await redeemGiftCardInTx(tx, {
+        tenantId: params.tenantId,
+        code: params.voucherCode,
+        targetAmountCents: targetForVoucher,
+        serviceId: resolvedServiceId,
+        channel: "POS",
+        appointmentId: params.appointmentId ?? null,
+        actorUserId: params.cashierUserId,
+        notes: params.notes?.trim() || "Canje en Caja POS",
+      });
+      voucherDiscountCents = redeemed.discountCents;
+      voucherRedemptionId = redeemed.redemptionId;
+      voucherNoteSuffix =
+        redeemed.type === "PREPAID_PACKAGE"
+          ? `[Paquete ${redeemed.code}: -1 uso]`
+          : `[Gift Card ${redeemed.code}: -$${(redeemed.discountCents / 100).toFixed(2)}]`;
+    }
+
+    const totalCents = Math.max(0, grossTotalCents - voucherDiscountCents);
     const commissionCents = computeCommissionCents(serviceSubtotalCents, commissionRate);
 
     const checkoutLink =
-      params.paymentMethod === "PAYMENT_LINK"
+      params.paymentMethod === "PAYMENT_LINK" && totalCents > 0
         ? await createCheckoutLink({
             amountCents: totalCents,
             currency: "MXN",
@@ -193,6 +224,8 @@ export async function createPosSale(params: {
           })
         : null;
     const paymentLinkUrl = checkoutLink?.url ?? null;
+
+    const mergedNotes = [params.notes?.trim(), voucherNoteSuffix].filter(Boolean).join(" · ") || null;
 
     const [sale] = await tx
       .insert(posSales)
@@ -211,10 +244,17 @@ export async function createPosSale(params: {
         totalCents,
         commissionRateSnapshot: commissionRate,
         commissionCents,
-        notes: params.notes?.trim() || null,
+        notes: mergedNotes,
         cashierUserId: params.cashierUserId,
       })
       .returning();
+
+    if (voucherRedemptionId) {
+      await tx
+        .update(giftCardRedemptions)
+        .set({ posSaleId: sale.id })
+        .where(eq(giftCardRedemptions.id, voucherRedemptionId));
+    }
 
     // 4. Insert line items and automatically deduct inventory stock
     for (const line of preparedItems) {

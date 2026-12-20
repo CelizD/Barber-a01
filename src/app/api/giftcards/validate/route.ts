@@ -1,0 +1,41 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireRole } from "@/lib/auth/session";
+import { GiftCardError, validateGiftCardByTenantId } from "@/modules/giftcards/service";
+
+const validateSchema = z.object({
+  code: z.string().min(3).max(32),
+  targetAmountCents: z.number().int().min(0).default(0),
+  serviceId: z.string().uuid().optional().nullable(),
+});
+
+export async function POST(request: Request) {
+  const auth = await requireRole(["OWNER", "BARBER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
+  }
+
+  try {
+    const body = await request.json();
+    const parsed = validateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Código inválido" }, { status: 400 });
+    }
+
+    const result = await validateGiftCardByTenantId({
+      tenantId: auth.session.tenantId,
+      code: parsed.data.code,
+      targetAmountCents: parsed.data.targetAmountCents,
+      serviceId: parsed.data.serviceId ?? null,
+    });
+
+    return NextResponse.json({ validation: result });
+  } catch (err) {
+    if (err instanceof GiftCardError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    console.error("[api/giftcards/validate POST] error:", err);
+    return NextResponse.json({ error: "No fue posible validar el código" }, { status: 500 });
+  }
+}

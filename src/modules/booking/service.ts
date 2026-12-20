@@ -7,6 +7,7 @@ import {
   barberServices,
   branches,
   clients,
+  giftCardRedemptions,
   services,
   tenants,
   timeBlocks,
@@ -16,6 +17,7 @@ import { normalizePhone } from "@/lib/format";
 import { sendBookingConfirmationNotifications } from "@/lib/integrations/notifications";
 import { recordAuditLog } from "@/lib/audit";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
+import { redeemGiftCardInTx } from "@/modules/giftcards/service";
 
 export class BookingConflictError extends Error {
   constructor(message = "El horario seleccionado ya no está disponible") {
@@ -49,6 +51,7 @@ export async function createPublicBooking(params: {
   clientName: string;
   clientPhone: string;
   clientEmail?: string | null;
+  voucherCode?: string | null;
   notes?: string | null;
 }) {
   const [tenant] = await db
@@ -192,6 +195,43 @@ export async function createPublicBooking(params: {
         clientRecord = created;
       }
 
+      let effectivePriceCents = priceCents;
+      let effectiveDepositCents = depositCents;
+      let effectiveDepositStatus: "NOT_REQUIRED" | "PENDING" | "PAID" = depositStatus;
+      let effectiveStatus: AppointmentStatus = tenant.depositRequired ? "PENDING" : "CONFIRMED";
+      let voucherRedemptionId: string | null = null;
+      let voucherSummaryNote = "";
+      let voucherDiscountCents = 0;
+
+      if (params.voucherCode && params.voucherCode.trim().length > 0) {
+        const redeemed = await redeemGiftCardInTx(tx, {
+          tenantId: tenant.id,
+          code: params.voucherCode,
+          targetAmountCents: priceCents,
+          serviceId: service.id,
+          channel: "BOOKING",
+          notes: `Canje en reserva online (${service.name})`,
+        });
+        voucherRedemptionId = redeemed.redemptionId;
+        voucherDiscountCents = redeemed.discountCents;
+        effectivePriceCents = Math.max(0, priceCents - redeemed.discountCents);
+        if (effectivePriceCents === 0) {
+          effectiveDepositCents = 0;
+          effectiveDepositStatus = "PAID";
+          effectiveStatus = "CONFIRMED";
+        } else if (tenant.depositRequired) {
+          effectiveDepositCents = Math.round((effectivePriceCents * tenant.depositPercent) / 100);
+          effectiveDepositStatus = effectiveDepositCents > 0 ? "PENDING" : "NOT_REQUIRED";
+        }
+        voucherSummaryNote =
+          redeemed.type === "PREPAID_PACKAGE"
+            ? `[Paquete ${redeemed.code}: 1 uso canjeado]`
+            : `[Gift Card ${redeemed.code}: -$${(redeemed.discountCents / 100).toFixed(2)}]`;
+      }
+
+      const mergedNotes =
+        [params.notes?.trim(), voucherSummaryNote].filter(Boolean).join(" · ") || null;
+
       const [appointment] = await tx
         .insert(appointments)
         .values({
@@ -202,18 +242,25 @@ export async function createPublicBooking(params: {
           serviceId: service.id,
           startsAt,
           endsAt,
-          status: tenant.depositRequired ? "PENDING" : "CONFIRMED",
-          priceCents,
+          status: effectiveStatus,
+          priceCents: effectivePriceCents,
           tipCents: 0,
-          depositCents,
-          depositStatus,
+          depositCents: effectiveDepositCents,
+          depositStatus: effectiveDepositStatus,
           manageToken: generateToken("mng"),
           reviewToken: generateToken("rev"),
-          notes: params.notes?.trim() || null,
+          notes: mergedNotes,
         })
         .returning();
 
-      return { appointment, client: clientRecord };
+      if (voucherRedemptionId) {
+        await tx
+          .update(giftCardRedemptions)
+          .set({ appointmentId: appointment.id })
+          .where(eq(giftCardRedemptions.id, voucherRedemptionId));
+      }
+
+      return { appointment, client: clientRecord, voucherDiscountCents };
     });
 
     const appUrl = process.env.APP_URL ?? "http://localhost:3000";
