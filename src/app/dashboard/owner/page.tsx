@@ -14,6 +14,7 @@ import { getMembershipsOverview } from "@/modules/memberships/service";
 import { getTenantWalkInQueue, getWalkInReceptionQr } from "@/modules/walkin/service";
 import { listTenantWaitlist } from "@/modules/waitlist/service";
 import { listGiftCardOverview } from "@/modules/giftcards/service";
+import { listTenantPortfolio } from "@/modules/portfolio/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { OwnerDashboardClient } from "@/components/dashboard/OwnerDashboardClient";
 
@@ -52,6 +53,7 @@ export default async function OwnerDashboardPage() {
     walkInQr,
     waitlistRows,
     giftCardsOverview,
+    portfolioItems,
   ] = await Promise.all([
     db
       .select({
@@ -96,6 +98,7 @@ export default async function OwnerDashboardPage() {
     getWalkInReceptionQr(tenant.slug),
     listTenantWaitlist(tenant.id),
     listGiftCardOverview(tenant.id),
+    listTenantPortfolio({ tenantId: tenant.id }),
   ]);
 
   return (
@@ -138,6 +141,7 @@ export default async function OwnerDashboardPage() {
         initialWalkInQueue={{ ...walkInQueue, ...walkInQr }}
         initialWaitlist={waitlistRows}
         initialGiftCardsOverview={giftCardsOverview}
+        initialPortfolioItems={portfolioItems}
       />
     </DashboardShell>
   );

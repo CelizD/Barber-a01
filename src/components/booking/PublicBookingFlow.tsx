@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Calendar, CheckCircle2, Clock, Scissors, Star, UserCheck } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { PublicWaitlistCard } from "./PublicWaitlistCard";
+import { PublicPortfolioGallery } from "./PublicPortfolioGallery";
+import type { PortfolioItemView } from "@/modules/portfolio/service";
 
 interface PublicService {
   id: string;
@@ -43,6 +45,7 @@ interface Props {
   };
   services: PublicService[];
   barbers: PublicBarber[];
+  portfolioItems?: PortfolioItemView[];
 }
 
 function getDefaultDateYmd(): string {
@@ -54,7 +57,7 @@ function getDefaultDateYmd(): string {
   return tomorrow.toISOString().slice(0, 10);
 }
 
-export function PublicBookingFlow({ tenant, services, barbers }: Props) {
+export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = [] }: Props) {
   const [selectedServiceId, setSelectedServiceId] = useState<string>(services[0]?.id ?? "");
   const [selectedBarberId, setSelectedBarberId] = useState<string>(barbers[0]?.id ?? "");
   const [selectedDate, setSelectedDate] = useState<string>(getDefaultDateYmd());
@@ -261,7 +264,8 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+    <>
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
       <div className="lg:col-span-7 space-y-8">
         {/* Step 1: Service */}
         <section>
@@ -589,6 +593,20 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
           </button>
         </div>
       </aside>
-    </form>
+      </form>
+
+      {portfolioItems.length > 0 && (
+        <PublicPortfolioGallery
+          items={portfolioItems}
+          onSelectStyle={(barberId, serviceId) => {
+            setSelectedBarberId(barberId);
+            if (serviceId && services.some((s) => s.id === serviceId)) {
+              setSelectedServiceId(serviceId);
+            }
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      )}
+    </>
   );
 }

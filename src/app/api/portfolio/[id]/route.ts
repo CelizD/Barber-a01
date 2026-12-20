@@ -1,0 +1,97 @@
+import { NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { barbers } from "@/db/schema";
+import { requireRole } from "@/lib/auth/session";
+import {
+  deletePortfolioItem,
+  listTenantPortfolio,
+  PortfolioError,
+  togglePortfolioFeatured,
+} from "@/modules/portfolio/service";
+
+const patchSchema = z.object({
+  isFeatured: z.boolean(),
+});
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
+  }
+
+  try {
+    const { id } = await context.params;
+    const body = await request.json();
+    const parsed = patchSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+    }
+
+    await togglePortfolioFeatured({
+      tenantId: auth.session.tenantId,
+      itemId: id,
+      isFeatured: parsed.data.isFeatured,
+    });
+    const items = await listTenantPortfolio({ tenantId: auth.session.tenantId });
+    return NextResponse.json({ items });
+  } catch (err) {
+    if (err instanceof PortfolioError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    console.error("[api/portfolio/[id] PATCH] error:", err);
+    return NextResponse.json({ error: "No fue posible actualizar la foto" }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireRole(["OWNER", "BARBER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
+  }
+
+  try {
+    const { id } = await context.params;
+    let barberIdRestriction: string | null = null;
+    if (auth.session.role === "BARBER") {
+      const [ownBarber] = await db
+        .select({ id: barbers.id })
+        .from(barbers)
+        .where(
+          and(
+            eq(barbers.tenantId, auth.session.tenantId),
+            eq(barbers.userId, auth.session.sub),
+          ),
+        )
+        .limit(1);
+      if (!ownBarber) {
+        return NextResponse.json({ error: "Perfil de barbero no encontrado" }, { status: 404 });
+      }
+      barberIdRestriction = ownBarber.id;
+    }
+
+    await deletePortfolioItem({
+      tenantId: auth.session.tenantId,
+      itemId: id,
+      barberIdRestriction,
+      actorUserId: auth.session.sub,
+    });
+    const items = await listTenantPortfolio({ tenantId: auth.session.tenantId });
+    return NextResponse.json({ items });
+  } catch (err) {
+    if (err instanceof PortfolioError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    console.error("[api/portfolio/[id] DELETE] error:", err);
+    return NextResponse.json({ error: "No fue posible eliminar la foto" }, { status: 500 });
+  }
+}

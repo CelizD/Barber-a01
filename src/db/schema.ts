@@ -869,6 +869,34 @@ export const giftCardRedemptions = pgTable(
   (t) => [index("gift_card_redemptions_card_idx").on(t.giftCardId, t.createdAt)],
 );
 
+// ============================================================================
+// Module 17: Barber Portfolio / Haircut Gallery
+// ============================================================================
+
+export const barberPortfolioItems = pgTable(
+  "barber_portfolio_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id").references(() => services.id, { onDelete: "set null" }),
+    title: varchar("title", { length: 140 }).notNull(),
+    caption: text("caption"),
+    imageUrl: text("image_url").notNull(),
+    styleTag: varchar("style_tag", { length: 60 }),
+    isFeatured: boolean("is_featured").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("barber_portfolio_tenant_barber_idx").on(t.tenantId, t.barberId, t.createdAt),
+  ],
+);
+
+
 
 
 
