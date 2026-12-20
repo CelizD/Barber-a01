@@ -4,6 +4,11 @@ import {
   isStaffHostname,
   verifyStaffBasicAuth,
 } from "@/lib/security/hosts";
+import {
+  createStaffGateToken,
+  verifyStaffGateCredentials,
+  verifyStaffGateToken,
+} from "@/lib/security/staff-gate";
 import { POST as loginPost } from "@/app/api/auth/login/route";
 
 describe("Staff Subdomain Isolation (staff.barber.vorantheus.com)", () => {
@@ -37,10 +42,22 @@ describe("Staff Subdomain Isolation (staff.barber.vorantheus.com)", () => {
       authorized: false,
     });
     const validHeader = `Basic ${btoa("daniel:s3cr3t")}`;
-    expect(verifyStaffBasicAuth(validHeader, "daniel", "s3cr3t")).toEqual({
+    expect(verifyStaffBasicAuth(validHeader, "daniel", "s3cr3t\n")).toEqual({
       required: true,
       authorized: true,
     });
+  });
+
+  it("validates custom Staff Gate credentials with trimming and signed HMAC cookie tokens", async () => {
+    const cfg = { user: " daniel ", pass: "s3cr3t-pass\r\n" };
+    expect(verifyStaffGateCredentials("daniel", "s3cr3t-pass", cfg)).toBe(true);
+    expect(verifyStaffGateCredentials("daniel", "wrong", cfg)).toBe(false);
+
+    const token = await createStaffGateToken(cfg);
+    expect(token).toBeTruthy();
+    expect(await verifyStaffGateToken(token, cfg)).toBe(true);
+    expect(await verifyStaffGateToken(`${token}tampered`, cfg)).toBe(false);
+    expect(await verifyStaffGateToken(null, cfg)).toBe(false);
   });
 
   it("isolates routes on staff.barber.vorantheus.com to admin/auth only", () => {

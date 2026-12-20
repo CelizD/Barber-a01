@@ -38,25 +38,25 @@ export function verifyStaffBasicAuth(
   const user =
     expectedUser !== undefined ? expectedUser?.trim() : process.env.STAFF_BASIC_USER?.trim();
   const pass =
-    expectedPass !== undefined ? expectedPass : process.env.STAFF_BASIC_PASS;
+    expectedPass !== undefined ? expectedPass?.trim() : process.env.STAFF_BASIC_PASS?.trim();
 
   if (!user || !pass) {
     return { required: false, authorized: true };
   }
 
-  if (!authorizationHeader || !authorizationHeader.startsWith("Basic ")) {
+  if (!authorizationHeader || !/^basic\s+/i.test(authorizationHeader)) {
     return { required: true, authorized: false };
   }
 
   try {
-    const encoded = authorizationHeader.slice("Basic ".length).trim();
+    const encoded = authorizationHeader.replace(/^basic\s+/i, "").trim();
     const decoded = atob(encoded);
     const separatorIdx = decoded.indexOf(":");
     if (separatorIdx === -1) {
       return { required: true, authorized: false };
     }
-    const providedUser = decoded.slice(0, separatorIdx);
-    const providedPass = decoded.slice(separatorIdx + 1);
+    const providedUser = decoded.slice(0, separatorIdx).trim();
+    const providedPass = decoded.slice(separatorIdx + 1).trim();
     const userMatch = constantTimeEquals(providedUser, user);
     const passMatch = constantTimeEquals(providedPass, pass);
     return { required: true, authorized: userMatch && passMatch };
@@ -73,6 +73,8 @@ export type HostPolicyDecision =
 const STAFF_ALLOWED_PREFIXES = [
   "/dashboard/admin",
   "/login",
+  "/staff-gate",
+  "/api/staff/gate",
   "/api/admin",
   "/api/auth",
   "/api/health",
