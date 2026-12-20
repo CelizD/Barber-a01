@@ -19,6 +19,7 @@ interface PublicBarber {
   displayName: string;
   specialty: string;
   bio: string | null;
+  avatarUrl?: string | null;
   averageRating: number;
   reviewsCount: number;
 }
@@ -284,12 +285,21 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="h-9 w-9 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-[#c9a45c] text-xs font-semibold">
-                      {barber.displayName
-                        .split(" ")
-                        .map((p) => p[0])
-                        .join("")
-                        .slice(0, 2)}
+                    <span className="h-9 w-9 rounded-full overflow-hidden bg-white/[0.06] border border-white/10 flex items-center justify-center text-[#c9a45c] text-xs font-semibold">
+                      {barber.avatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={barber.avatarUrl}
+                          alt={barber.displayName}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        barber.displayName
+                          .split(" ")
+                          .map((p) => p[0])
+                          .join("")
+                          .slice(0, 2)
+                      )}
                     </span>
                     {tenant.publicRankingsEnabled && barber.reviewsCount > 0 && (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-[#dfbe7a]">

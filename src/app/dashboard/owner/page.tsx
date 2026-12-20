@@ -42,6 +42,7 @@ export default async function OwnerDashboardPage() {
     marketingOverview,
     businessReport,
     branchData,
+    serviceRows,
   ] = await Promise.all([
     db
       .select({
@@ -80,6 +81,7 @@ export default async function OwnerDashboardPage() {
     getMarketingOverview(tenant.id),
     getBusinessReports({ tenantId: tenant.id, period: "month" }),
     listTenantBranches(tenant.id),
+    db.select().from(services).where(eq(services.tenantId, tenant.id)),
   ]);
 
   return (
@@ -97,6 +99,7 @@ export default async function OwnerDashboardPage() {
           startsAt: a.startsAt.toISOString(),
         }))}
         initialBarbers={barberRows}
+        initialServices={serviceRows}
         initialClients={clientRows}
         initialRankings={rankings}
         initialReviews={reviewRows.map((r) => ({

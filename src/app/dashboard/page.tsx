@@ -17,6 +17,7 @@ export default async function DashboardIndexPage() {
     case "BARBER":
       redirect("/dashboard/barber");
     case "CLIENT":
+      redirect("/dashboard/client");
     default:
       redirect("/b/vorantheus-club");
   }

@@ -10,10 +10,12 @@ import {
   Headphones,
   Plus,
   ShieldAlert,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { GlobalSaasMetrics } from "@/modules/admin/service";
+import { AdminTwoFactorPanel } from "./AdminTwoFactorPanel";
 
 interface TenantRow {
   id: string;
@@ -88,7 +90,7 @@ interface Props {
   initialAuditLogs: AuditRow[];
 }
 
-type AdminTab = "tenants" | "billing" | "users" | "settings" | "audit";
+type AdminTab = "tenants" | "billing" | "users" | "security_2fa" | "settings" | "audit";
 
 export function AdminDashboardClient({
   metrics,
@@ -274,6 +276,7 @@ export function AdminDashboardClient({
           { id: "tenants", label: "Barberías / Soporte", icon: <Building2 className="h-4 w-4" /> },
           { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
           { id: "users", label: "Usuarios y Roles", icon: <Users className="h-4 w-4" /> },
+          { id: "security_2fa", label: "Seguridad 2FA (QR)", icon: <ShieldCheck className="h-4 w-4" /> },
           { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           { id: "audit", label: "Auditoría", icon: <ShieldAlert className="h-4 w-4" /> },
         ].map((t) => (
@@ -561,6 +564,9 @@ export function AdminDashboardClient({
           </button>
         </form>
       )}
+
+      {/* TAB: SECURITY 2FA QR */}
+      {tab === "security_2fa" && <AdminTwoFactorPanel />}
 
       {/* TAB: AUDIT LOGS */}
       {tab === "audit" && (
