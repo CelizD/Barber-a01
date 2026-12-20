@@ -5,6 +5,8 @@ import { db } from "@/db";
 import {
   branches,
   globalSettings,
+  saasAffiliateReferrals,
+  saasAffiliates,
   saasPlans,
   saasSubscriptions,
   saasVoucherRedemptions,
@@ -39,6 +41,7 @@ const signupSchema = z.object({
   planCode: z.string().min(1).max(40).default("pro"),
   billingCycle: z.enum(["MONTHLY", "SEMIANNUAL", "ANNUAL"]).default("MONTHLY"),
   voucherCode: z.string().max(64).optional(),
+  referralCode: z.string().max(48).optional(),
 });
 
 export async function POST(request: Request) {
@@ -161,6 +164,27 @@ export async function POST(request: Request) {
           .update(saasVouchers)
           .set({ redemptionsCount: sql`${saasVouchers.redemptionsCount} + 1` })
           .where(eq(saasVouchers.id, validVoucherId));
+      }
+
+      if (parsed.data.referralCode?.trim()) {
+        const refCode = parsed.data.referralCode.trim().toUpperCase();
+        const [affiliate] = await tx
+          .select()
+          .from(saasAffiliates)
+          .where(eq(saasAffiliates.referralCode, refCode))
+          .limit(1);
+        if (affiliate && affiliate.isActive) {
+          const commissionCents = Math.round(
+            effectivePriceCents * (affiliate.commissionPercent / 100),
+          );
+          await tx.insert(saasAffiliateReferrals).values({
+            affiliateId: affiliate.id,
+            tenantId: tenant.id,
+            subscriptionAmountCents: effectivePriceCents,
+            commissionCents,
+            status: "PENDING",
+          });
+        }
       }
 
       return { tenant, owner };

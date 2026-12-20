@@ -1,0 +1,148 @@
+import { NextResponse } from "next/server";
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { saasSupportTickets, saasTicketMessages } from "@/db/schema";
+import { requireRole } from "@/lib/auth/session";
+
+const createOwnerTicketSchema = z.object({
+  subject: z.string().min(3).max(180),
+  message: z.string().min(3).max(4000),
+  category: z.enum(["BILLING", "TECHNICAL", "ACCOUNT", "FEATURE", "OTHER"]).default("TECHNICAL"),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
+  attachmentUrl: z.string().url().optional().or(z.literal("")),
+});
+
+const patchOwnerTicketSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("reply"),
+    ticketId: z.string().uuid(),
+    body: z.string().min(1).max(4000),
+    attachmentUrl: z.string().url().optional().or(z.literal("")),
+  }),
+  z.object({
+    action: z.literal("rate"),
+    ticketId: z.string().uuid(),
+    rating: z.number().int().min(1).max(5),
+    comment: z.string().max(1000).optional(),
+  }),
+]);
+
+export async function GET() {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
+  }
+
+  const tickets = await db
+    .select()
+    .from(saasSupportTickets)
+    .where(eq(saasSupportTickets.tenantId, auth.session.tenantId))
+    .orderBy(desc(saasSupportTickets.updatedAt))
+    .limit(50);
+
+  return NextResponse.json({
+    tickets: tickets.map((t) => ({
+      ...t,
+      createdAt: t.createdAt.toISOString(),
+      updatedAt: t.updatedAt.toISOString(),
+    })),
+  });
+}
+
+export async function POST(request: Request) {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
+  }
+
+  const body = await request.json();
+  const parsed = createOwnerTicketSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos del ticket inválidos" }, { status: 400 });
+  }
+
+  const tenantId = auth.session.tenantId;
+  const ticket = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(saasSupportTickets)
+      .values({
+        tenantId,
+        createdByUserId: auth.session.sub,
+        category: parsed.data.category,
+        priority: parsed.data.priority,
+        status: "OPEN",
+        subject: parsed.data.subject.trim(),
+      })
+      .returning();
+
+    await tx.insert(saasTicketMessages).values({
+      ticketId: created.id,
+      senderUserId: auth.session.sub,
+      senderRole: "OWNER",
+      body: parsed.data.message.trim(),
+      attachmentUrl: parsed.data.attachmentUrl || null,
+    });
+
+    return created;
+  });
+
+  return NextResponse.json({ ok: true, ticket }, { status: 201 });
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
+  }
+
+  const body = await request.json();
+  const parsed = patchOwnerTicketSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Acción inválida" }, { status: 400 });
+  }
+
+  const [ticket] = await db
+    .select()
+    .from(saasSupportTickets)
+    .where(
+      and(
+        eq(saasSupportTickets.id, parsed.data.ticketId),
+        eq(saasSupportTickets.tenantId, auth.session.tenantId),
+      ),
+    )
+    .limit(1);
+
+  if (!ticket) {
+    return NextResponse.json({ error: "Ticket no encontrado" }, { status: 404 });
+  }
+
+  if (parsed.data.action === "reply") {
+    await db.insert(saasTicketMessages).values({
+      ticketId: ticket.id,
+      senderUserId: auth.session.sub,
+      senderRole: "OWNER",
+      body: parsed.data.body.trim(),
+      attachmentUrl: parsed.data.attachmentUrl || null,
+    });
+    await db
+      .update(saasSupportTickets)
+      .set({ updatedAt: new Date() })
+      .where(eq(saasSupportTickets.id, ticket.id));
+    return NextResponse.json({ ok: true });
+  }
+
+  await db
+    .update(saasSupportTickets)
+    .set({
+      satisfactionRating: parsed.data.rating,
+      satisfactionComment: parsed.data.comment?.trim() || null,
+      updatedAt: new Date(),
+    })
+    .where(eq(saasSupportTickets.id, ticket.id));
+
+  return NextResponse.json({ ok: true });
+}
