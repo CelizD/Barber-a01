@@ -20,6 +20,14 @@ export function LoginClient() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
+    try {
+      return (await res.json()) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -30,9 +38,13 @@ export function LoginClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        setError(data.error ?? "No fue posible iniciar sesión");
+        setError(
+          typeof data.error === "string"
+            ? data.error
+            : `No fue posible iniciar sesión (HTTP ${res.status})`,
+        );
         return;
       }
 
@@ -43,6 +55,8 @@ export function LoginClient() {
 
       router.push("/dashboard");
       router.refresh();
+    } catch {
+      setError("Error de conexión con el servidor de autenticación.");
     } finally {
       setBusy(false);
     }
@@ -58,13 +72,19 @@ export function LoginClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code: totpCode }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        setError(data.error ?? "Código 2FA incorrecto");
+        setError(
+          typeof data.error === "string"
+            ? data.error
+            : `Código 2FA incorrecto (HTTP ${res.status})`,
+        );
         return;
       }
       router.push("/dashboard/admin");
       router.refresh();
+    } catch {
+      setError("Error de conexión al verificar el código 2FA.");
     } finally {
       setBusy(false);
     }

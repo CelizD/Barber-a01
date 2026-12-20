@@ -25,11 +25,17 @@ export async function getTwoFactorChallenge(): Promise<TwoFactorChallengePayload
   return verifyTwoFactorChallenge(token);
 }
 
+function shouldUseSecureCookies(): boolean {
+  if (process.env.COOKIE_SECURE === "true") return true;
+  if (process.env.COOKIE_SECURE === "false") return false;
+  return (process.env.APP_URL ?? "").startsWith("https://");
+}
+
 export function attachSessionCookie(response: NextResponse, token: string): void {
   response.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   });
@@ -54,7 +60,7 @@ export function attachChallengeCookie(response: NextResponse, token: string): vo
   response.cookies.set(CHALLENGE_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
     path: "/",
     maxAge: 60 * 10,
   });

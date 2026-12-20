@@ -78,11 +78,11 @@ export default function HomePage() {
           <div className="max-w-6xl mx-auto px-6 py-16">
             <div className="mb-10">
               <h2 className="font-serif text-3xl font-semibold tracking-tight">
-                Arquitectura modular — Fase 1 activa
+                Plataforma completa — 12 módulos integrados
               </h2>
               <p className="text-sm text-[#a19d94] mt-2">
-                Cuatro roles aislados por barbería y preparados para escalar a multi-sucursal, caja,
-                nómina e inventario.
+                Cuatro roles aislados por barbería con agenda 24/7, caja POS, nómina, inventario,
+                fidelización, reportes ejecutivos, facturación SaaS y soporte multi-sucursal.
               </p>
             </div>
 
@@ -101,55 +101,55 @@ export default function HomePage() {
               <article className="surface-card rounded-lg p-6">
                 <Users className="h-5 w-5 text-[#c9a45c] mb-4" />
                 <h3 className="text-base font-semibold text-[#f4f1ea]">
-                  CRM con reconocimiento automático
+                  CRM, Puntos y Reactivación
                 </h3>
                 <p className="mt-2 text-sm text-[#a19d94] leading-relaxed">
-                  Identifica clientes recurrentes al reservar por teléfono o correo, registra notas,
-                  preferencias e historial de visitas.
+                  Reconocimiento automático de clientes recurrentes, programa de puntos y canje,
+                  promociones de horas valle y campañas por Email y WhatsApp.
                 </p>
               </article>
 
               <article className="surface-card rounded-lg p-6">
                 <Star className="h-5 w-5 text-[#c9a45c] mb-4" />
                 <h3 className="text-base font-semibold text-[#f4f1ea]">
-                  Calificaciones y ranking de barberos
+                  Calificaciones, Ranking y Reportes
                 </h3>
                 <p className="mt-2 text-sm text-[#a19d94] leading-relaxed">
-                  Reseñas de 1 a 5 estrellas post-cita, ranking filtrable por semana, mes o histórico
-                  y moderación controlada por el dueño.
+                  Reseñas 1–5 estrellas con moderación, ranking por periodo, ventas día/semana/mes,
+                  tasa de no-shows y servicios más vendidos.
                 </p>
               </article>
 
               <article className="surface-card rounded-lg p-6">
                 <Scissors className="h-5 w-5 text-[#c9a45c] mb-4" />
                 <h3 className="text-base font-semibold text-[#f4f1ea]">
-                  Perfiles y agenda por barbero
+                  Caja POS, Nómina e Inventario
                 </h3>
                 <p className="mt-2 text-sm text-[#a19d94] leading-relaxed">
-                  Especialidades, servicios asignados, porcentaje de comisión configurable, días
-                  libres y estado activo/inactivo.
+                  Cobro desde cita con efectivo, tarjeta o enlace, propinas digitales, cierre de
+                  caja, comisiones automáticas y descuento de stock con alertas.
                 </p>
               </article>
 
               <article className="surface-card rounded-lg p-6">
                 <Building2 className="h-5 w-5 text-[#c9a45c] mb-4" />
                 <h3 className="text-base font-semibold text-[#f4f1ea]">
-                  Multi-tenant listo para multi-sucursal
+                  Multi-Tenant y Multi-Sucursal
                 </h3>
                 <p className="mt-2 text-sm text-[#a19d94] leading-relaxed">
-                  Aislamiento por barbería con URL pública propia, planes SaaS, suspensión de cuentas
-                  y esquema preparado para sucursales.
+                  Aislamiento por barbería con URL pública propia, planes y facturación SaaS,
+                  métricas globales (MRR/GMV) y límites de sucursales por plan.
                 </p>
               </article>
 
               <article className="surface-card rounded-lg p-6">
                 <ShieldCheck className="h-5 w-5 text-[#c9a45c] mb-4" />
                 <h3 className="text-base font-semibold text-[#f4f1ea]">
-                  Seguridad JWT, RBAC y 2FA Admin
+                  Seguridad JWT, 2FA y Soporte Asistido
                 </h3>
                 <p className="mt-2 text-sm text-[#a19d94] leading-relaxed">
-                  Sesiones HttpOnly, permisos estrictos por rol, autenticación TOTP obligatoria para
-                  Super Admin y bitácora de auditoría.
+                  Sesiones HttpOnly, RBAC estricto, 2FA TOTP para Super Admin, acceso asistido
+                  auditado, cifrado AES-256-GCM y backups cifrados.
                 </p>
               </article>
             </div>
