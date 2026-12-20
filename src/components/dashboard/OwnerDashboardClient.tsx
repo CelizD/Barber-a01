@@ -8,14 +8,23 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Package,
   Plus,
+  Receipt,
   Scissors,
   Settings,
   Star,
   Users,
+  Wallet,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { BarberRankingRow, RankingPeriod, RankingSortBy } from "@/modules/reviews/service";
+import type { DailyCashSummary } from "@/modules/pos/service";
+import type { BarberPayrollRow } from "@/modules/payroll/service";
+import type { ProductWithAlert } from "@/modules/inventory/service";
+import { PosPanel } from "./PosPanel";
+import { PayrollPanel } from "./PayrollPanel";
+import { InventoryPanel } from "./InventoryPanel";
 
 interface AppointmentRow {
   id: string;
@@ -60,6 +69,32 @@ interface ReviewRow {
   clientName: string;
 }
 
+interface SaleRow {
+  id: string;
+  paymentMethod: string;
+  paymentLinkUrl: string | null;
+  serviceSubtotalCents: number;
+  productsSubtotalCents: number;
+  tipCents: number;
+  totalCents: number;
+  commissionCents: number;
+  notes: string | null;
+  createdAt: string;
+  barberName: string | null;
+  clientName: string | null;
+}
+
+interface PayoutRow {
+  id: string;
+  barberName: string;
+  servicesCount: number;
+  commissionCents: number;
+  tipsCents: number;
+  totalPayoutCents: number;
+  status: string;
+  paidAt: string;
+}
+
 interface Props {
   tenant: {
     id: string;
@@ -76,9 +111,22 @@ interface Props {
   initialClients: ClientRow[];
   initialRankings: BarberRankingRow[];
   initialReviews: ReviewRow[];
+  initialCashSummary: DailyCashSummary;
+  initialSales: SaleRow[];
+  initialPayrollRows: BarberPayrollRow[];
+  initialPayouts: PayoutRow[];
+  initialProducts: ProductWithAlert[];
 }
 
-type Tab = "agenda" | "barbers" | "clients" | "rankings" | "settings";
+type Tab =
+  | "agenda"
+  | "pos"
+  | "payroll"
+  | "inventory"
+  | "barbers"
+  | "clients"
+  | "rankings"
+  | "settings";
 
 export function OwnerDashboardClient({
   tenant: initialTenant,
@@ -87,6 +135,11 @@ export function OwnerDashboardClient({
   initialClients,
   initialRankings,
   initialReviews,
+  initialCashSummary,
+  initialSales,
+  initialPayrollRows,
+  initialPayouts,
+  initialProducts,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -95,6 +148,7 @@ export function OwnerDashboardClient({
   const [clients, setClients] = useState(initialClients);
   const [rankings, setRankings] = useState(initialRankings);
   const [reviews, setReviews] = useState(initialReviews);
+  const [products, setProducts] = useState(initialProducts);
 
   const [period, setPeriod] = useState<RankingPeriod>("all");
   const [sortBy, setSortBy] = useState<RankingSortBy>("rating");
@@ -207,8 +261,32 @@ export function OwnerDashboardClient({
     );
   });
 
+  const lowStockCount = products.filter((p) => p.isLowStock).length;
+
+  async function refreshInventoryAndAppointments() {
+    const [invRes, apptRes] = await Promise.all([
+      fetch("/api/inventory"),
+      fetch("/api/appointments"),
+    ]);
+    if (invRes.ok) {
+      const invData = await invRes.json();
+      setProducts(invData.products ?? []);
+    }
+    if (apptRes.ok) {
+      const apptData = await apptRes.json();
+      setAppointments(apptData.appointments ?? []);
+    }
+  }
+
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "agenda", label: "Agenda", icon: <Calendar className="h-4 w-4" /> },
+    { id: "pos", label: "Caja y Pagos", icon: <Receipt className="h-4 w-4" /> },
+    { id: "payroll", label: "Comisiones y Nómina", icon: <Wallet className="h-4 w-4" /> },
+    {
+      id: "inventory",
+      label: lowStockCount > 0 ? `Inventario (${lowStockCount} bajo)` : "Inventario",
+      icon: <Package className="h-4 w-4" />,
+    },
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
@@ -708,6 +786,40 @@ export function OwnerDashboardClient({
             Guardar configuración
           </button>
         </form>
+      )}
+
+      {/* TAB: POS / CAJA */}
+      {tab === "pos" && (
+        <PosPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          initialSummary={initialCashSummary}
+          initialSales={initialSales}
+          appointments={appointments}
+          barbers={barbers}
+          products={products}
+          onDataChanged={refreshInventoryAndAppointments}
+        />
+      )}
+
+      {/* TAB: PAYROLL / COMISIONES */}
+      {tab === "payroll" && (
+        <PayrollPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          initialRows={initialPayrollRows}
+          initialPayouts={initialPayouts}
+        />
+      )}
+
+      {/* TAB: INVENTORY */}
+      {tab === "inventory" && (
+        <InventoryPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          initialProducts={products}
+          onInventoryUpdated={setProducts}
+        />
       )}
     </div>
   );

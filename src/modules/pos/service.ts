@@ -1,0 +1,393 @@
+import { randomBytes } from "node:crypto";
+import { and, desc, eq, gte } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  appointments,
+  barbers,
+  branches,
+  cashRegisterCloses,
+  clients,
+  inventoryMovements,
+  inventoryProducts,
+  posSaleItems,
+  posSales,
+  type PaymentMethod,
+} from "@/db/schema";
+import { recordAuditLog } from "@/lib/audit";
+import { InventoryError } from "@/modules/inventory/service";
+
+export class PosError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PosError";
+  }
+}
+
+export interface SaleLineInput {
+  productId: string;
+  quantity: number;
+}
+
+export function computeCommissionCents(serviceSubtotalCents: number, commissionRate: number): number {
+  const clampedRate = Math.max(0, Math.min(100, commissionRate));
+  return Math.round((serviceSubtotalCents * clampedRate) / 100);
+}
+
+export async function createPosSale(params: {
+  tenantId: string;
+  cashierUserId: string;
+  appointmentId?: string | null;
+  barberId?: string | null;
+  clientId?: string | null;
+  serviceSubtotalCents?: number;
+  items?: SaleLineInput[];
+  tipCents?: number;
+  paymentMethod: PaymentMethod;
+  notes?: string | null;
+}) {
+  const tipCents = Math.max(0, params.tipCents ?? 0);
+  const items = (params.items ?? []).filter((i) => i.quantity > 0);
+
+  const result = await db.transaction(async (tx) => {
+    let resolvedBarberId = params.barberId ?? null;
+    let resolvedClientId = params.clientId ?? null;
+    let resolvedBranchId: string | null = null;
+    let serviceSubtotalCents = Math.max(0, params.serviceSubtotalCents ?? 0);
+
+    // 1. If charging from an appointment, load it and mark COMPLETED
+    if (params.appointmentId) {
+      const [appt] = await tx
+        .select()
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.id, params.appointmentId),
+            eq(appointments.tenantId, params.tenantId),
+          ),
+        )
+        .limit(1);
+
+      if (!appt) {
+        throw new PosError("Cita no encontrada para cobro");
+      }
+
+      resolvedBarberId = appt.barberId;
+      resolvedClientId = appt.clientId;
+      resolvedBranchId = appt.branchId;
+      if (params.serviceSubtotalCents === undefined) {
+        serviceSubtotalCents = appt.priceCents;
+      }
+
+      const becameCompleted = appt.status !== "COMPLETED";
+      await tx
+        .update(appointments)
+        .set({
+          status: "COMPLETED",
+          tipCents,
+          updatedAt: new Date(),
+        })
+        .where(eq(appointments.id, appt.id));
+
+      if (becameCompleted) {
+        const [client] = await tx
+          .select()
+          .from(clients)
+          .where(eq(clients.id, appt.clientId))
+          .limit(1);
+        if (client) {
+          const nextVisits = client.visitsCount + 1;
+          await tx
+            .update(clients)
+            .set({
+              visitsCount: nextVisits,
+              isFrequent: nextVisits >= 3,
+              lastVisitAt: new Date(),
+              updatedAt: new Date(),
+            })
+            .where(eq(clients.id, client.id));
+        }
+      }
+    }
+
+    if (!resolvedBranchId) {
+      const [primaryBranch] = await tx
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.tenantId, params.tenantId), eq(branches.isPrimary, true)))
+        .limit(1);
+      resolvedBranchId = primaryBranch?.id ?? null;
+    }
+
+    // 2. Resolve barber commission rate
+    let commissionRate = 0;
+    if (resolvedBarberId) {
+      const [barber] = await tx
+        .select({ commissionRate: barbers.commissionRate })
+        .from(barbers)
+        .where(and(eq(barbers.id, resolvedBarberId), eq(barbers.tenantId, params.tenantId)))
+        .limit(1);
+      commissionRate = barber?.commissionRate ?? 0;
+    }
+
+    // 3. Validate products and calculate product subtotal
+    const preparedItems: {
+      productId: string;
+      name: string;
+      quantity: number;
+      unitPriceCents: number;
+      lineTotalCents: number;
+      nextStock: number;
+    }[] = [];
+
+    let productsSubtotalCents = 0;
+    for (const item of items) {
+      const [prod] = await tx
+        .select()
+        .from(inventoryProducts)
+        .where(
+          and(
+            eq(inventoryProducts.id, item.productId),
+            eq(inventoryProducts.tenantId, params.tenantId),
+            eq(inventoryProducts.isActive, true),
+          ),
+        )
+        .limit(1);
+
+      if (!prod) {
+        throw new InventoryError("Uno de los productos seleccionados no existe");
+      }
+      if (prod.stockQuantity < item.quantity) {
+        throw new InventoryError(
+          `Stock insuficiente para "${prod.name}" (disponible: ${prod.stockQuantity})`,
+        );
+      }
+
+      const lineTotalCents = prod.priceCents * item.quantity;
+      productsSubtotalCents += lineTotalCents;
+      preparedItems.push({
+        productId: prod.id,
+        name: prod.name,
+        quantity: item.quantity,
+        unitPriceCents: prod.priceCents,
+        lineTotalCents,
+        nextStock: prod.stockQuantity - item.quantity,
+      });
+    }
+
+    const totalCents = serviceSubtotalCents + productsSubtotalCents + tipCents;
+    if (totalCents <= 0) {
+      throw new PosError("El monto total de la venta debe ser mayor a cero");
+    }
+
+    const commissionCents = computeCommissionCents(serviceSubtotalCents, commissionRate);
+
+    const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+    const paymentLinkUrl =
+      params.paymentMethod === "PAYMENT_LINK"
+        ? `${appUrl}/pay/sandbox/lnk_${randomBytes(10).toString("hex")}`
+        : null;
+
+    const [sale] = await tx
+      .insert(posSales)
+      .values({
+        tenantId: params.tenantId,
+        branchId: resolvedBranchId,
+        appointmentId: params.appointmentId ?? null,
+        barberId: resolvedBarberId,
+        clientId: resolvedClientId,
+        paymentMethod: params.paymentMethod,
+        paymentStatus: "PAID",
+        paymentLinkUrl,
+        serviceSubtotalCents,
+        productsSubtotalCents,
+        tipCents,
+        totalCents,
+        commissionRateSnapshot: commissionRate,
+        commissionCents,
+        notes: params.notes?.trim() || null,
+        cashierUserId: params.cashierUserId,
+      })
+      .returning();
+
+    // 4. Insert line items and automatically deduct inventory stock
+    for (const line of preparedItems) {
+      await tx.insert(posSaleItems).values({
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        productId: line.productId,
+        productNameSnapshot: line.name,
+        quantity: line.quantity,
+        unitPriceCents: line.unitPriceCents,
+        lineTotalCents: line.lineTotalCents,
+      });
+
+      await tx
+        .update(inventoryProducts)
+        .set({ stockQuantity: line.nextStock, updatedAt: new Date() })
+        .where(eq(inventoryProducts.id, line.productId));
+
+      await tx.insert(inventoryMovements).values({
+        tenantId: params.tenantId,
+        productId: line.productId,
+        saleId: sale.id,
+        type: "SALE",
+        quantityDelta: -line.quantity,
+        stockAfter: line.nextStock,
+        reason: `Venta POS #${sale.id.slice(0, 8)}`,
+        actorUserId: params.cashierUserId,
+      });
+    }
+
+    return sale;
+  });
+
+  await recordAuditLog({
+    tenantId: params.tenantId,
+    actorUserId: params.cashierUserId,
+    action: "POS_SALE_RECORDED",
+    entityType: "pos_sale",
+    entityId: result.id,
+    metadata: {
+      paymentMethod: result.paymentMethod,
+      totalCents: result.totalCents,
+      tipCents: result.tipCents,
+      commissionCents: result.commissionCents,
+    },
+  });
+
+  return result;
+}
+
+export interface DailyCashSummary {
+  openedAt: string;
+  salesCount: number;
+  cashTotalCents: number;
+  cardTotalCents: number;
+  paymentLinkTotalCents: number;
+  tipsTotalCents: number;
+  grandTotalCents: number;
+}
+
+export async function getCurrentShiftSummary(tenantId: string): Promise<DailyCashSummary> {
+  const [lastClose] = await db
+    .select({ closedAt: cashRegisterCloses.closedAt })
+    .from(cashRegisterCloses)
+    .where(eq(cashRegisterCloses.tenantId, tenantId))
+    .orderBy(desc(cashRegisterCloses.closedAt))
+    .limit(1);
+
+  const startOfToday = new Date();
+  startOfToday.setUTCHours(0, 0, 0, 0);
+  const openedAt = lastClose?.closedAt ?? startOfToday;
+
+  const sales = await db
+    .select()
+    .from(posSales)
+    .where(
+      and(
+        eq(posSales.tenantId, tenantId),
+        eq(posSales.paymentStatus, "PAID"),
+        gte(posSales.createdAt, openedAt),
+      ),
+    );
+
+  let cashTotalCents = 0;
+  let cardTotalCents = 0;
+  let paymentLinkTotalCents = 0;
+  let tipsTotalCents = 0;
+  let grandTotalCents = 0;
+
+  for (const s of sales) {
+    if (s.paymentMethod === "CASH") cashTotalCents += s.totalCents;
+    if (s.paymentMethod === "CARD") cardTotalCents += s.totalCents;
+    if (s.paymentMethod === "PAYMENT_LINK") paymentLinkTotalCents += s.totalCents;
+    tipsTotalCents += s.tipCents;
+    grandTotalCents += s.totalCents;
+  }
+
+  return {
+    openedAt: openedAt.toISOString(),
+    salesCount: sales.length,
+    cashTotalCents,
+    cardTotalCents,
+    paymentLinkTotalCents,
+    tipsTotalCents,
+    grandTotalCents,
+  };
+}
+
+export async function closeCashRegister(params: {
+  tenantId: string;
+  closedByUserId: string;
+  countedCashCents: number;
+  notes?: string | null;
+}) {
+  const summary = await getCurrentShiftSummary(params.tenantId);
+  const discrepancyCents = params.countedCashCents - summary.cashTotalCents;
+
+  const [primaryBranch] = await db
+    .select({ id: branches.id })
+    .from(branches)
+    .where(and(eq(branches.tenantId, params.tenantId), eq(branches.isPrimary, true)))
+    .limit(1);
+
+  const [closed] = await db
+    .insert(cashRegisterCloses)
+    .values({
+      tenantId: params.tenantId,
+      branchId: primaryBranch?.id ?? null,
+      closedByUserId: params.closedByUserId,
+      openedAt: new Date(summary.openedAt),
+      closedAt: new Date(),
+      salesCount: summary.salesCount,
+      cashTotalCents: summary.cashTotalCents,
+      cardTotalCents: summary.cardTotalCents,
+      paymentLinkTotalCents: summary.paymentLinkTotalCents,
+      tipsTotalCents: summary.tipsTotalCents,
+      grandTotalCents: summary.grandTotalCents,
+      countedCashCents: params.countedCashCents,
+      discrepancyCents,
+      notes: params.notes?.trim() || null,
+    })
+    .returning();
+
+  await recordAuditLog({
+    tenantId: params.tenantId,
+    actorUserId: params.closedByUserId,
+    action: "CASH_REGISTER_CLOSED",
+    entityType: "cash_register_close",
+    entityId: closed.id,
+    metadata: {
+      salesCount: closed.salesCount,
+      grandTotalCents: closed.grandTotalCents,
+      discrepancyCents: closed.discrepancyCents,
+    },
+  });
+
+  return closed;
+}
+
+export async function listRecentPosSales(tenantId: string) {
+  return db
+    .select({
+      id: posSales.id,
+      paymentMethod: posSales.paymentMethod,
+      paymentStatus: posSales.paymentStatus,
+      paymentLinkUrl: posSales.paymentLinkUrl,
+      serviceSubtotalCents: posSales.serviceSubtotalCents,
+      productsSubtotalCents: posSales.productsSubtotalCents,
+      tipCents: posSales.tipCents,
+      totalCents: posSales.totalCents,
+      commissionCents: posSales.commissionCents,
+      notes: posSales.notes,
+      createdAt: posSales.createdAt,
+      barberName: barbers.displayName,
+      clientName: clients.fullName,
+    })
+    .from(posSales)
+    .leftJoin(barbers, eq(posSales.barberId, barbers.id))
+    .leftJoin(clients, eq(posSales.clientId, clients.id))
+    .where(eq(posSales.tenantId, tenantId))
+    .orderBy(desc(posSales.createdAt))
+    .limit(50);
+}

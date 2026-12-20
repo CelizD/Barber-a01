@@ -4,6 +4,9 @@ import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
 import { getBarberRankings, listTenantReviews } from "@/modules/reviews/service";
+import { getCurrentShiftSummary, listRecentPosSales } from "@/modules/pos/service";
+import { getPayrollReport, listRecentPayouts } from "@/modules/payroll/service";
+import { listInventory } from "@/modules/inventory/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { OwnerDashboardClient } from "@/components/dashboard/OwnerDashboardClient";
 
@@ -22,7 +25,18 @@ export default async function OwnerDashboardPage() {
 
   if (!tenant) redirect("/login");
 
-  const [apptRows, barberRows, clientRows, rankings, reviewRows] = await Promise.all([
+  const [
+    apptRows,
+    barberRows,
+    clientRows,
+    rankings,
+    reviewRows,
+    cashSummary,
+    recentSales,
+    payrollReport,
+    recentPayouts,
+    inventoryData,
+  ] = await Promise.all([
     db
       .select({
         id: appointments.id,
@@ -52,6 +66,11 @@ export default async function OwnerDashboardPage() {
       .orderBy(desc(clients.visitsCount)),
     getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
     listTenantReviews(tenant.id),
+    getCurrentShiftSummary(tenant.id),
+    listRecentPosSales(tenant.id),
+    getPayrollReport({ tenantId: tenant.id, period: "month" }),
+    listRecentPayouts(tenant.id),
+    listInventory(tenant.id),
   ]);
 
   return (
@@ -74,6 +93,17 @@ export default async function OwnerDashboardPage() {
           ...r,
           createdAt: r.createdAt.toISOString(),
         }))}
+        initialCashSummary={cashSummary}
+        initialSales={recentSales.map((s) => ({
+          ...s,
+          createdAt: s.createdAt.toISOString(),
+        }))}
+        initialPayrollRows={payrollReport.rows}
+        initialPayouts={recentPayouts.map((p) => ({
+          ...p,
+          paidAt: p.paidAt.toISOString(),
+        }))}
+        initialProducts={inventoryData.products}
       />
     </DashboardShell>
   );
