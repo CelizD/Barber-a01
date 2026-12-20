@@ -12,6 +12,7 @@ import {
   Crown,
   Eye,
   EyeOff,
+  FileText,
   Flag,
   Gift,
   Megaphone,
@@ -41,6 +42,7 @@ import type {
   PackagePlanItem,
 } from "@/modules/giftcards/service";
 import type { PortfolioItemView } from "@/modules/portfolio/service";
+import type { FiscalProfileView, ReceiptListItem } from "@/modules/receipts/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
@@ -54,6 +56,7 @@ import { WalkInPanel } from "./WalkInPanel";
 import { WaitlistPanel } from "./WaitlistPanel";
 import { GiftCardsPanel } from "./GiftCardsPanel";
 import { PortfolioPanel } from "./PortfolioPanel";
+import { BillingReceiptsPanel } from "./BillingReceiptsPanel";
 
 interface AppointmentRow {
   id: string;
@@ -193,6 +196,8 @@ interface Props {
     recentRedemptions: GiftCardRedemptionItem[];
   };
   initialPortfolioItems: PortfolioItemView[];
+  initialFiscalProfile: FiscalProfileView | null;
+  initialReceipts: ReceiptListItem[];
 }
 
 type Tab =
@@ -200,6 +205,7 @@ type Tab =
   | "walkin"
   | "waitlist"
   | "pos"
+  | "receipts"
   | "payroll"
   | "inventory"
   | "memberships"
@@ -235,6 +241,8 @@ export function OwnerDashboardClient({
   initialWaitlist,
   initialGiftCardsOverview,
   initialPortfolioItems,
+  initialFiscalProfile,
+  initialReceipts,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -353,6 +361,7 @@ export function OwnerDashboardClient({
     { id: "walkin", label: "Fila Walk-in", icon: <QrCode className="h-4 w-4" /> },
     { id: "waitlist", label: "Lista de Espera", icon: <BellRing className="h-4 w-4" /> },
     { id: "pos", label: "Caja y Pagos", icon: <Receipt className="h-4 w-4" /> },
+    { id: "receipts", label: "Facturación & Tickets", icon: <FileText className="h-4 w-4" /> },
     { id: "payroll", label: "Comisiones y Nómina", icon: <Wallet className="h-4 w-4" /> },
     {
       id: "inventory",
@@ -909,6 +918,17 @@ export function OwnerDashboardClient({
           barbers={barbers}
           services={initialServices}
           initialItems={initialPortfolioItems}
+        />
+      )}
+
+      {/* TAB: CFDI 4.0 & THERMAL RECEIPTS */}
+      {tab === "receipts" && (
+        <BillingReceiptsPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          sales={initialSales}
+          initialFiscalProfile={initialFiscalProfile}
+          initialReceipts={initialReceipts}
         />
       )}
     </div>
