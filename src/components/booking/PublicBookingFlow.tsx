@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Calendar, CheckCircle2, Clock, Scissors, Star, UserCheck } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import { PublicWaitlistCard } from "./PublicWaitlistCard";
 
 interface PublicService {
   id: string;
@@ -361,6 +362,16 @@ export function PublicBookingFlow({ tenant, services, barbers }: Props) {
                 );
               })}
             </div>
+          )}
+
+          {selectedServiceId && (
+            <PublicWaitlistCard
+              tenantSlug={tenant.slug}
+              serviceId={selectedServiceId}
+              barberId={selectedBarberId}
+              desiredDate={selectedDate}
+              defaultOpen={!loadingSlots && slots.length === 0}
+            />
           )}
         </section>
       </div>
