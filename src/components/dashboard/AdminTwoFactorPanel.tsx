@@ -18,6 +18,7 @@ interface SessionItem {
   jti: string;
   ipAddress: string | null;
   userAgent: string | null;
+  isTrusted: boolean;
   isCurrent: boolean;
   revokedAt: string | null;
   createdAt: string;
@@ -146,6 +147,20 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "single", jti }),
+      });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleTrust(id: string, isTrusted: boolean) {
+    setBusy(true);
+    try {
+      await fetch("/api/admin/sessions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, isTrusted }),
       });
       await loadAll();
     } finally {
@@ -333,6 +348,11 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
                         Sesión actual
                       </span>
                     )}
+                    {s.isTrusted && !s.revokedAt && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d4b06a]/15 text-[#e6c88a]">
+                        Confiable
+                      </span>
+                    )}
                     {s.revokedAt && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-300">
                         Revocada
@@ -343,14 +363,25 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
                     {s.userAgent ?? "Navegador"} · {new Date(s.createdAt).toLocaleString("es-MX")}
                   </p>
                 </div>
-                {!s.isCurrent && !s.revokedAt && (
-                  <button
-                    type="button"
-                    onClick={() => handleRevokeSingle(s.jti)}
-                    className="btn-ghost px-3 py-1 rounded-full text-[11px] text-red-300 self-start sm:self-center"
-                  >
-                    Revocar
-                  </button>
+                {!s.revokedAt && (
+                  <div className="flex items-center gap-2 self-start sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTrust(s.id, !s.isTrusted)}
+                      className="btn-ghost px-3 py-1 rounded-full text-[11px]"
+                    >
+                      {s.isTrusted ? "Quitar confianza" : "Marcar confiable"}
+                    </button>
+                    {!s.isCurrent && (
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeSingle(s.jti)}
+                        className="btn-ghost px-3 py-1 rounded-full text-[11px] text-red-300"
+                      >
+                        Revocar
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             ))

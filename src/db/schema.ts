@@ -1273,6 +1273,95 @@ export const saasAffiliateReferrals = pgTable(
   (t) => [index("saas_affiliate_referrals_aff_idx").on(t.affiliateId, t.status)],
 );
 
+// ============================================================================
+// Staff OS v2.0 Phase 3: Observability, API Keys, Backups & Releases
+// ============================================================================
+
+export type SystemEventCategory =
+  | "API_ERROR"
+  | "WEBHOOK"
+  | "CRON"
+  | "SECURITY_ALERT"
+  | "AUTH_FAILURE";
+export type SystemEventSeverity = "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+export type SystemEventStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+
+export const saasSystemEvents = pgTable(
+  "saas_system_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    category: varchar("category", { length: 32 })
+      .$type<SystemEventCategory>()
+      .notNull()
+      .default("API_ERROR"),
+    severity: varchar("severity", { length: 16 })
+      .$type<SystemEventSeverity>()
+      .notNull()
+      .default("INFO"),
+    source: varchar("source", { length: 120 }).notNull(),
+    message: text("message").notNull(),
+    metadataJson: jsonb("metadata_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    status: varchar("status", { length: 20 })
+      .$type<SystemEventStatus>()
+      .notNull()
+      .default("OPEN"),
+    tenantId: uuid("tenant_id").references(() => tenants.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_system_events_status_idx").on(t.status, t.severity, t.createdAt)],
+);
+
+export const saasApiKeys = pgTable(
+  "saas_api_keys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 120 }).notNull(),
+    keyPrefix: varchar("key_prefix", { length: 32 }).notNull(),
+    keyHash: varchar("key_hash", { length: 128 }).notNull().unique(),
+    scopesJson: jsonb("scopes_json")
+      .$type<string[]>()
+      .notNull()
+      .default(["bookings:read", "clients:read"]),
+    rateLimitPerMin: integer("rate_limit_per_min").notNull().default(60),
+    isActive: boolean("is_active").notNull().default(true),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_api_keys_tenant_idx").on(t.tenantId, t.isActive)],
+);
+
+export const saasBackupSnapshots = pgTable("saas_backup_snapshots", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  label: varchar("label", { length: 140 }).notNull(),
+  type: varchar("type", { length: 20 }).notNull().default("MANUAL"),
+  status: varchar("status", { length: 20 }).notNull().default("COMPLETED"),
+  sizeKb: integer("size_kb").notNull().default(0),
+  tablesCount: integer("tables_count").notNull().default(0),
+  checksumSha256: varchar("checksum_sha256", { length: 128 }).notNull(),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const saasReleases = pgTable("saas_releases", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  version: varchar("version", { length: 32 }).notNull().unique(),
+  environment: varchar("environment", { length: 24 }).notNull().default("PRODUCTION"),
+  summary: text("summary").notNull(),
+  deployedBy: varchar("deployed_by", { length: 120 }).notNull().default("Vorantheus CI"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 
 
 
