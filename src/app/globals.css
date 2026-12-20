@@ -1,76 +1,203 @@
 @import "tailwindcss";
 
 :root {
-  --bg-obsidian: #09090b;
-  --bg-surface: #111115;
-  --bg-elevated: #17171d;
-  --border-hairline: rgba(255, 255, 255, 0.08);
-  --border-gold: rgba(201, 164, 92, 0.35);
-  --ink-primary: #f4f1ea;
-  --ink-secondary: #a19d94;
-  --gold-accent: #c9a45c;
-  --gold-bright: #dfbe7a;
+  --bg-obsidian: #000000;
+  --bg-surface: rgba(28, 28, 30, 0.72);
+  --bg-elevated: rgba(44, 44, 46, 0.78);
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-gold: rgba(212, 176, 106, 0.38);
+  --ink-primary: #f5f5f7;
+  --ink-secondary: #86868b;
+  --gold-accent: #d4b06a;
+  --gold-bright: #e6c88a;
+  --apple-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @theme inline {
-  --font-sans: var(--font-jakarta), system-ui, sans-serif;
-  --font-serif: var(--font-cormorant), Georgia, serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
-html,
+html {
+  background-color: #000000;
+  scroll-behavior: smooth;
+}
+
 body {
   background-color: var(--bg-obsidian);
+  background-image: radial-gradient(
+    ellipse 85% 55% at 50% -12%,
+    rgba(255, 255, 255, 0.065) 0%,
+    rgba(212, 176, 106, 0.03) 35%,
+    transparent 70%
+  );
+  background-attachment: fixed;
   color: var(--ink-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Display headings across all modules get crisp Apple SF Pro tracking & tabular numerals */
+.font-serif {
+  letter-spacing: -0.028em;
+  font-variant-numeric: tabular-nums;
 }
 
 ::selection {
-  background-color: rgba(201, 164, 92, 0.28);
-  color: #f4f1ea;
+  background-color: rgba(212, 176, 106, 0.3);
+  color: #f5f5f7;
 }
 
+/* Apple Pro Frosted Glass Surface */
 .surface-card {
-  background: linear-gradient(180deg, rgba(23, 23, 29, 0.92) 0%, rgba(17, 17, 21, 0.96) 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(32, 32, 36, 0.78) 0%,
+    rgba(20, 20, 23, 0.84) 100%
+  );
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
   border: 1px solid var(--border-hairline);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 14px 36px -14px rgba(0, 0, 0, 0.75);
+  transition:
+    border-color 220ms var(--apple-ease),
+    transform 220ms var(--apple-ease),
+    box-shadow 220ms var(--apple-ease);
 }
 
+.surface-card-hover:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 20px 44px -16px rgba(0, 0, 0, 0.85);
+}
+
+/* Apple Translucent Glass Bar */
+.apple-nav {
+  background: rgba(12, 12, 14, 0.72);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Primary Champagne Titanium CTA */
 .btn-gold {
-  background-color: var(--gold-accent);
+  background: linear-gradient(180deg, #e5c687 0%, #cca75f 100%);
   color: #09090b;
   font-weight: 600;
-  transition: background-color 150ms ease, transform 150ms ease;
+  letter-spacing: -0.01em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 4px 16px -4px rgba(212, 176, 106, 0.35);
+  transition:
+    filter 180ms var(--apple-ease),
+    transform 160ms var(--apple-ease),
+    box-shadow 180ms var(--apple-ease);
 }
 
 .btn-gold:hover {
-  background-color: var(--gold-bright);
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 8px 22px -6px rgba(212, 176, 106, 0.45);
+}
+
+.btn-gold:active {
+  transform: scale(0.98);
 }
 
 .btn-gold:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: not-allowed;
+  transform: none;
 }
 
+/* Apple Frosted Translucent Secondary Button */
 .btn-ghost {
-  background-color: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border-hairline);
+  background-color: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--ink-primary);
-  transition: background-color 150ms ease, border-color 150ms ease;
+  font-weight: 500;
+  transition:
+    background-color 180ms var(--apple-ease),
+    border-color 180ms var(--apple-ease),
+    transform 160ms var(--apple-ease);
 }
 
 .btn-ghost:hover {
-  background-color: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.16);
+  background-color: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
+.btn-ghost:active {
+  transform: scale(0.98);
+}
+
+/* Apple White Primary Pill (Keynote style) */
+.btn-apple-white {
+  background-color: #f5f5f7;
+  color: #000000;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition:
+    background-color 180ms var(--apple-ease),
+    transform 160ms var(--apple-ease);
+}
+
+.btn-apple-white:hover {
+  background-color: #ffffff;
+}
+
+.btn-apple-white:active {
+  transform: scale(0.98);
+}
+
+/* Apple macOS/iOS Translucent Input */
 .input-dark {
-  background-color: #0d0d11;
-  border: 1px solid var(--border-hairline);
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   color: var(--ink-primary);
-  transition: border-color 150ms ease;
+  transition:
+    border-color 180ms var(--apple-ease),
+    background-color 180ms var(--apple-ease),
+    box-shadow 180ms var(--apple-ease);
+}
+
+.input-dark::placeholder {
+  color: #6e6e73;
+}
+
+.input-dark:hover {
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .input-dark:focus {
   outline: none;
-  border-color: var(--gold-accent);
+  background-color: rgba(255, 255, 255, 0.075);
+  border-color: rgba(212, 176, 106, 0.75);
+  box-shadow: 0 0 0 3px rgba(212, 176, 106, 0.2);
+}
+
+/* Subtle Apple-style scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
 }

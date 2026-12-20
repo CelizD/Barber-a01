@@ -93,30 +93,32 @@ export function DashboardShell({
           </div>
         )}
 
-        <header className="border-b border-white/[0.08] bg-[#09090b]/95 backdrop-blur-md sticky top-0 z-30">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <header className="apple-nav sticky top-0 z-30">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <Link
                 href="/"
-                className="h-8 w-8 rounded-md bg-[#c9a45c]/15 border border-[#c9a45c]/35 flex items-center justify-center text-[#c9a45c] shrink-0"
+                className="h-9 w-9 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] shrink-0 transition-transform duration-200 hover:scale-105"
               >
                 <Scissors className="h-4 w-4" />
               </Link>
               <div className="truncate">
-                <p className="font-serif text-lg font-semibold leading-none truncate">{title}</p>
-                <p className="text-[11px] text-[#c9a45c] uppercase tracking-[0.14em] mt-1 truncate">
-                  {roleLabel} · {userName}
+                <p className="text-[15px] font-semibold tracking-[-0.02em] leading-none text-[#f5f5f7] truncate">
+                  {title}
+                </p>
+                <p className="text-[11px] text-[#86868b] mt-1 truncate">
+                  <span className="text-[#d4b06a] font-medium">{roleLabel}</span> · {userName}
                 </p>
               </div>
             </div>
 
             {/* Desktop actions */}
-            <div className="hidden lg:flex items-center gap-2.5 shrink-0">
+            <div className="hidden lg:flex items-center gap-2 shrink-0">
               <PwaControls tenantSlug={publicSlug} compact />
               {publicSlug && (
                 <Link
                   href={`/b/${publicSlug}`}
-                  className="btn-ghost px-3 py-1.5 rounded-md text-xs flex items-center gap-1.5"
+                  className="btn-ghost px-3.5 py-1.5 rounded-full text-xs flex items-center gap-1.5"
                 >
                   Portal público
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -125,7 +127,7 @@ export function DashboardShell({
               <button
                 type="button"
                 onClick={handleLogout}
-                className="btn-ghost px-3 py-1.5 rounded-md text-xs flex items-center gap-1.5 text-[#a19d94] hover:text-[#f4f1ea]"
+                className="btn-ghost px-3.5 py-1.5 rounded-full text-xs flex items-center gap-1.5 text-[#86868b] hover:text-[#f5f5f7]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Salir
@@ -137,9 +139,9 @@ export function DashboardShell({
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menú"
-              className="lg:hidden h-9 w-9 rounded-md border border-[#c9a45c]/40 bg-[#111115] flex items-center justify-center text-[#dfbe7a] hover:border-[#c9a45c]"
+              className="lg:hidden h-9 w-9 rounded-full border border-white/[0.14] bg-white/[0.06] flex items-center justify-center text-[#f5f5f7] hover:bg-white/[0.12] transition-colors"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" />
             </button>
           </div>
         </header>
@@ -147,25 +149,27 @@ export function DashboardShell({
         {/* Single Unified Mobile Drawer (Modules + PWA + Account) */}
         {mobileMenuOpen && (
           <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm lg:hidden flex justify-end"
+            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md lg:hidden flex justify-end"
             onClick={() => setMobileMenuOpen(false)}
           >
             <div
-              className="w-80 max-w-[85vw] h-full bg-[#0d0d11] border-l border-white/[0.08] flex flex-col shadow-2xl"
+              className="w-80 max-w-[85vw] h-full bg-[#111113]/95 backdrop-blur-2xl border-l border-white/[0.1] flex flex-col shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
                 <div className="min-w-0">
-                  <p className="font-serif text-lg font-semibold truncate">{title}</p>
-                  <p className="text-[11px] text-[#c9a45c] uppercase tracking-[0.14em] mt-0.5 truncate">
-                    {roleLabel} · {userName}
+                  <p className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f7] truncate">
+                    {title}
+                  </p>
+                  <p className="text-[11px] text-[#86868b] mt-0.5 truncate">
+                    <span className="text-[#d4b06a] font-medium">{roleLabel}</span> · {userName}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="Cerrar menú"
-                  className="h-8 w-8 rounded-md border border-white/15 flex items-center justify-center text-[#a19d94] hover:text-[#f4f1ea]"
+                  className="h-8 w-8 rounded-full border border-white/[0.14] bg-white/[0.06] flex items-center justify-center text-[#86868b] hover:text-[#f5f5f7]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -176,7 +180,7 @@ export function DashboardShell({
                 {mobileNav &&
                   mobileNav.groups.map((group) => (
                     <div key={group.title} className="space-y-1">
-                      <p className="px-2 text-[10px] uppercase tracking-[0.18em] text-[#a19d94] font-semibold">
+                      <p className="px-3 text-[11px] font-medium text-[#86868b]">
                         {group.title}
                       </p>
                       {group.items.map((item) => {
@@ -189,13 +193,13 @@ export function DashboardShell({
                               mobileNav.onSelect(item.id);
                               setMobileMenuOpen(false);
                             }}
-                            className={`w-full px-3 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition-colors text-left ${
+                            className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2.5 transition-all text-left ${
                               active
-                                ? "bg-[#c9a45c] text-[#09090b] font-semibold"
-                                : "text-[#f4f1ea] hover:bg-white/[0.05]"
+                                ? "bg-[#f5f5f7] text-black font-semibold shadow-sm"
+                                : "text-[#f5f5f7]/90 hover:bg-white/[0.07]"
                             }`}
                           >
-                            <span className={active ? "text-[#09090b]" : "text-[#c9a45c]"}>
+                            <span className={active ? "text-black" : "text-[#d4b06a]"}>
                               {item.icon}
                             </span>
                             <span className="truncate">{item.label}</span>
@@ -207,7 +211,7 @@ export function DashboardShell({
 
                 {/* PWA & Public Links */}
                 <div className="space-y-2.5 pt-3 border-t border-white/[0.08]">
-                  <p className="px-1 text-[10px] uppercase tracking-[0.18em] text-[#a19d94] font-semibold">
+                  <p className="px-1 text-[11px] font-medium text-[#86868b]">
                     App Móvil & Alertas
                   </p>
                   <PwaControls tenantSlug={publicSlug} />
@@ -215,24 +219,24 @@ export function DashboardShell({
 
                 {publicSlug && (
                   <div className="space-y-2 pt-3 border-t border-white/[0.08]">
-                    <p className="px-1 text-[10px] uppercase tracking-[0.18em] text-[#a19d94] font-semibold">
+                    <p className="px-1 text-[11px] font-medium text-[#86868b]">
                       Accesos Públicos
                     </p>
                     <Link
                       href={`/b/${publicSlug}`}
                       onClick={() => setMobileMenuOpen(false)}
-                      className="btn-ghost w-full px-3 py-2.5 rounded-md text-xs flex items-center justify-between text-[#f4f1ea]"
+                      className="btn-ghost w-full px-4 py-2.5 rounded-full text-xs flex items-center justify-between text-[#f5f5f7]"
                     >
                       <span>Portal público de reservas</span>
-                      <ExternalLink className="h-3.5 w-3.5 text-[#c9a45c]" />
+                      <ExternalLink className="h-3.5 w-3.5 text-[#d4b06a]" />
                     </Link>
                     <Link
                       href={`/b/${publicSlug}/walkin`}
                       onClick={() => setMobileMenuOpen(false)}
-                      className="btn-ghost w-full px-3 py-2.5 rounded-md text-xs flex items-center justify-between text-[#f4f1ea]"
+                      className="btn-ghost w-full px-4 py-2.5 rounded-full text-xs flex items-center justify-between text-[#f5f5f7]"
                     >
                       <span>Pantalla Fila Walk-in</span>
-                      <QrCode className="h-3.5 w-3.5 text-[#c9a45c]" />
+                      <QrCode className="h-3.5 w-3.5 text-[#d4b06a]" />
                     </Link>
                   </div>
                 )}
@@ -242,7 +246,7 @@ export function DashboardShell({
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="w-full py-2.5 px-3 rounded-md border border-red-500/30 bg-red-500/10 text-red-300 text-xs font-medium flex items-center justify-center gap-2 hover:bg-red-500/20"
+                  className="w-full py-2.5 px-4 rounded-full border border-red-500/25 bg-red-500/10 text-red-300 text-xs font-medium flex items-center justify-center gap-2 hover:bg-red-500/20 transition-colors"
                 >
                   <LogOut className="h-4 w-4" />
                   Cerrar sesión

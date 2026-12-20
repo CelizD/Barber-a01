@@ -57,28 +57,30 @@ export default async function PublicBarbershopPage(props: {
     <div className="min-h-screen flex flex-col">
       <PublicStorefrontHeader tenantName={tenant.name} tenantSlug={tenant.slug} />
 
-      <main className="max-w-6xl mx-auto w-full px-6 py-10 flex-1">
+      <main className="max-w-6xl mx-auto w-full px-5 sm:px-6 py-10 sm:py-14 flex-1">
         <div className="mb-10 pb-8 border-b border-white/[0.08] flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-[#c9a45c] font-semibold">
+            <p className="text-xs font-medium uppercase tracking-[0.2em] text-[#d4b06a]">
               Reserva Online 24/7
             </p>
-            <h1 className="font-serif text-4xl sm:text-5xl font-semibold tracking-tight mt-2">
+            <h1 className="text-3xl sm:text-5xl font-semibold tracking-[-0.035em] text-[#f5f5f7] mt-2">
               {tenant.name}
             </h1>
-            {tenant.tagline && <p className="text-sm text-[#a19d94] mt-2">{tenant.tagline}</p>}
+            {tenant.tagline && (
+              <p className="text-sm sm:text-base text-[#86868b] mt-2">{tenant.tagline}</p>
+            )}
           </div>
 
-          <div className="flex flex-wrap gap-4 text-xs text-[#a19d94]">
+          <div className="flex flex-wrap gap-2.5 text-xs text-[#86868b]">
             {tenant.address && (
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5 text-[#c9a45c]" />
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] border border-white/[0.09] px-3.5 py-1.5">
+                <MapPin className="h-3.5 w-3.5 text-[#d4b06a]" />
                 {tenant.address}
               </span>
             )}
             {tenant.phone && (
-              <span className="inline-flex items-center gap-1.5">
-                <Phone className="h-3.5 w-3.5 text-[#c9a45c]" />
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] border border-white/[0.09] px-3.5 py-1.5">
+                <Phone className="h-3.5 w-3.5 text-[#d4b06a]" />
                 {tenant.phone}
               </span>
             )}
@@ -102,23 +104,29 @@ export default async function PublicBarbershopPage(props: {
 
         {tenant.publicRankingsEnabled && rankings.length > 0 && (
           <section className="mt-16 pt-10 border-t border-white/[0.08]">
-            <h2 className="font-serif text-2xl font-semibold">Ranking de Maestros Barberos</h2>
-            <p className="text-xs text-[#a19d94] mt-1">
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7]">
+              Ranking de Maestros Barberos
+            </h2>
+            <p className="text-xs sm:text-sm text-[#86868b] mt-1.5">
               Basado en reseñas verificadas de clientes tras completar su cita.
             </p>
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
               {rankings.map((row, idx) => (
-                <div key={row.barberId} className="surface-card rounded-lg p-5">
+                <div key={row.barberId} className="surface-card surface-card-hover rounded-2xl p-6">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#c9a45c]">#{idx + 1}</span>
-                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-[#dfbe7a]">
-                      <Star className="h-4 w-4 fill-[#c9a45c] text-[#c9a45c]" />
+                    <span className="text-xs font-semibold text-[#d4b06a] tabular-nums">
+                      #{idx + 1}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-[#e6c88a] tabular-nums">
+                      <Star className="h-4 w-4 fill-[#d4b06a] text-[#d4b06a]" />
                       {row.averageRating > 0 ? row.averageRating.toFixed(1) : "Nuevo"}
                     </span>
                   </div>
-                  <p className="mt-2 font-medium text-[#f4f1ea]">{row.displayName}</p>
-                  <p className="text-xs text-[#a19d94] mt-0.5">{row.specialty}</p>
-                  <p className="text-xs text-[#a19d94] mt-3">
+                  <p className="mt-3 text-base font-semibold tracking-[-0.015em] text-[#f5f5f7]">
+                    {row.displayName}
+                  </p>
+                  <p className="text-xs text-[#86868b] mt-0.5">{row.specialty}</p>
+                  <p className="text-xs text-[#86868b] mt-3 tabular-nums">
                     {row.reviewsCount} reseñas · {row.servicesCount} servicios completados
                   </p>
                 </div>

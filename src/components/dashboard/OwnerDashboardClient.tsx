@@ -417,51 +417,57 @@ export function OwnerDashboardClient({
   return (
     <div className="space-y-6">
       {/* KPI summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="surface-card rounded-lg p-5">
-          <p className="text-xs text-[#a19d94]">Citas registradas</p>
-          <p className="font-serif text-3xl font-semibold mt-1">{appointments.length}</p>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Citas registradas</p>
+          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+            {appointments.length}
+          </p>
         </div>
-        <div className="surface-card rounded-lg p-5">
-          <p className="text-xs text-[#a19d94]">Barberos activos</p>
-          <p className="font-serif text-3xl font-semibold mt-1">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Barberos activos</p>
+          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
             {barbers.filter((b) => b.isActive).length}
           </p>
         </div>
-        <div className="surface-card rounded-lg p-5">
-          <p className="text-xs text-[#a19d94]">Clientes frecuentes</p>
-          <p className="font-serif text-3xl font-semibold text-[#c9a45c] mt-1">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Clientes frecuentes</p>
+          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1.5">
             {clients.filter((c) => c.isFrequent).length}
           </p>
         </div>
-        <div className="surface-card rounded-lg p-5">
-          <p className="text-xs text-[#a19d94]">Reseñas publicadas</p>
-          <p className="font-serif text-3xl font-semibold mt-1">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Reseñas publicadas</p>
+          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
             {reviews.filter((r) => r.moderationStatus === "PUBLISHED").length}
           </p>
         </div>
       </div>
 
       {statusMessage && (
-        <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a] flex items-center justify-between">
+        <div className="rounded-2xl border border-[#d4b06a]/30 bg-[#d4b06a]/10 px-4 py-3 text-xs text-[#e6c88a] flex items-center justify-between">
           <span>{statusMessage}</span>
-          <button type="button" onClick={() => setStatusMessage(null)} className="underline">
+          <button
+            type="button"
+            onClick={() => setStatusMessage(null)}
+            className="text-xs font-medium underline underline-offset-2"
+          >
             Cerrar
           </button>
         </div>
       )}
 
-      {/* Desktop Navigation Tabs */}
-      <div className="hidden lg:flex flex-wrap gap-2 border-b border-white/[0.08] pb-3">
+      {/* Desktop Navigation Tabs — Apple Pill Bar */}
+      <div className="hidden lg:flex flex-wrap gap-2 pb-4 border-b border-white/[0.08]">
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-md text-xs font-medium flex items-center gap-2 transition-colors ${
+            className={`px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 transition-all ${
               tab === t.id
-                ? "bg-[#c9a45c] text-[#09090b] font-semibold"
-                : "btn-ghost text-[#a19d94]"
+                ? "bg-[#f5f5f7] text-black font-semibold shadow-sm"
+                : "btn-ghost text-[#86868b] hover:text-[#f5f5f7]"
             }`}
           >
             {t.icon}
@@ -472,7 +478,7 @@ export function OwnerDashboardClient({
 
       {/* TAB: AGENDA */}
       {tab === "agenda" && (
-        <section className="surface-card rounded-xl overflow-hidden">
+        <section className="surface-card rounded-2xl overflow-hidden">
           <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
             <h2 className="font-serif text-xl font-semibold">Agenda Interna</h2>
             <span className="text-xs text-[#a19d94]">
