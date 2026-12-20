@@ -3,7 +3,7 @@ import { runUpcomingRemindersJob } from "@/modules/cron/reminders";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function handleReminders(request: Request) {
   const expectedSecret = process.env.CRON_SECRET;
   if (expectedSecret) {
     const authHeader = request.headers.get("authorization");
@@ -14,4 +14,12 @@ export async function POST(request: Request) {
 
   const result = await runUpcomingRemindersJob();
   return NextResponse.json({ ok: true, ...result });
+}
+
+export async function GET(request: Request) {
+  return handleReminders(request);
+}
+
+export async function POST(request: Request) {
+  return handleReminders(request);
 }
