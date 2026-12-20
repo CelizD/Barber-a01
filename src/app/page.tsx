@@ -25,6 +25,12 @@ export default function HomePage() {
 
           <nav className="flex items-center gap-2.5">
             <Link
+              href="/marketplace"
+              className="text-xs sm:text-sm text-[#86868b] hover:text-[#f5f5f7] transition-colors px-2 hidden sm:inline"
+            >
+              Marketplace
+            </Link>
+            <Link
               href="/b/vorantheus-club"
               className="btn-ghost px-4 py-1.5 rounded-full text-xs sm:text-sm"
             >

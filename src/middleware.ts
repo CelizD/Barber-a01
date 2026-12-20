@@ -45,6 +45,13 @@ export async function middleware(request: NextRequest) {
     return decision.isStaff ? applyStaffSecurityHeaders(res) : res;
   }
 
+  if (decision.action === "rewrite") {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = decision.destination;
+    const res = NextResponse.rewrite(rewriteUrl);
+    return decision.isStaff ? applyStaffSecurityHeaders(res) : res;
+  }
+
   if (decision.action === "redirect") {
     const target = decision.location.startsWith("http")
       ? decision.location
