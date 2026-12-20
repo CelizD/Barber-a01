@@ -12,7 +12,7 @@ const DEMO_ACCOUNTS = [
   { label: "Super Admin (2FA)", email: "admin@vorantheus.com", password: "Admin123!" },
 ];
 
-export function LoginClient() {
+export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -54,7 +54,7 @@ export function LoginClient() {
         return;
       }
 
-      router.push("/dashboard");
+      router.push(isStaffHost ? "/dashboard/admin" : "/dashboard");
       router.refresh();
     } catch {
       setError("Error de conexión con el servidor de autenticación.");
@@ -93,12 +93,20 @@ export function LoginClient() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12">
-      <Link href="/" className="flex items-center gap-2.5 mb-8">
+      <Link href={isStaffHost ? "/login" : "/"} className="flex items-center gap-2.5 mb-8">
         <span className="h-9 w-9 rounded-md bg-[#c9a45c]/15 border border-[#c9a45c]/35 flex items-center justify-center text-[#c9a45c]">
-          <Scissors className="h-4 w-4" />
+          {isStaffHost ? <ShieldCheck className="h-4 w-4" /> : <Scissors className="h-4 w-4" />}
         </span>
         <span className="font-serif text-2xl font-semibold tracking-wide">
-          VORANTHEUS <span className="text-[#c9a45c]">BARBER</span>
+          {isStaffHost ? (
+            <>
+              STAFF <span className="text-[#c9a45c]">BARBER</span>
+            </>
+          ) : (
+            <>
+              VORANTHEUS <span className="text-[#c9a45c]">BARBER</span>
+            </>
+          )}
         </span>
       </Link>
 
@@ -106,9 +114,19 @@ export function LoginClient() {
         {step === "credentials" ? (
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <h1 className="font-serif text-3xl font-semibold">Acceso SaaS</h1>
+              {isStaffHost && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#c9a45c]/40 bg-[#c9a45c]/10 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.18em] text-[#dfbe7a] font-semibold mb-2">
+                  <ShieldCheck className="h-3 w-3" />
+                  Portal Privado Staff · 2FA Obligatorio
+                </div>
+              )}
+              <h1 className="font-serif text-3xl font-semibold">
+                {isStaffHost ? "Administración Staff" : "Acceso SaaS"}
+              </h1>
               <p className="text-xs text-[#a19d94] mt-1">
-                Ingresa con tu cuenta de Dueño, Barbero o Administrador.
+                {isStaffHost
+                  ? "Acceso exclusivo para administradores de plataforma Vorantheus Barber."
+                  : "Ingresa con tu cuenta de Dueño, Barbero o Cliente."}
               </p>
             </div>
 
@@ -122,7 +140,7 @@ export function LoginClient() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@vorantheus.com"
+                placeholder={isStaffHost ? "admin@vorantheus.com" : "owner@vorantheus.com"}
                 className="input-dark w-full rounded-md px-3.5 py-2.5 text-sm"
               />
             </div>
@@ -154,29 +172,31 @@ export function LoginClient() {
               disabled={busy}
               className="btn-gold w-full py-2.5 rounded-md text-sm"
             >
-              {busy ? "Verificando..." : "Entrar al panel"}
+              {busy ? "Verificando..." : isStaffHost ? "Continuar a 2FA" : "Entrar al panel"}
             </button>
 
-            <div className="pt-4 border-t border-white/[0.08]">
-              <p className="text-[11px] uppercase tracking-[0.16em] text-[#a19d94] mb-2.5">
-                Accesos demo (entorno local)
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => {
-                      setEmail(acc.email);
-                      setPassword(acc.password);
-                    }}
-                    className="btn-ghost px-2.5 py-1.5 rounded text-xs"
-                  >
-                    {acc.label}
-                  </button>
-                ))}
+            {!isStaffHost && (
+              <div className="pt-4 border-t border-white/[0.08]">
+                <p className="text-[11px] uppercase tracking-[0.16em] text-[#a19d94] mb-2.5">
+                  Accesos demo (entorno local)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {DEMO_ACCOUNTS.map((acc) => (
+                    <button
+                      key={acc.email}
+                      type="button"
+                      onClick={() => {
+                        setEmail(acc.email);
+                        setPassword(acc.password);
+                      }}
+                      className="btn-ghost px-2.5 py-1.5 rounded text-xs"
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </form>
         ) : (
           <form onSubmit={handleVerify2FA} className="space-y-4">
