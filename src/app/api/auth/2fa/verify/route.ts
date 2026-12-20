@@ -42,11 +42,22 @@ export async function POST(request: Request) {
     let usedRecoveryCode = false;
     const validTotp = verifyTotpCode(user.totpSecret, user.email, parsed.data.code);
     if (!validTotp) {
-      usedRecoveryCode = await consumeRecoveryCode(user.id, parsed.data.code);
+      if (user.totpEnabled) {
+        usedRecoveryCode = await consumeRecoveryCode(user.id, parsed.data.code);
+      }
       if (!usedRecoveryCode) {
-        return NextResponse.json({ error: "Código TOTP o de recuperación incorrecto" }, { status: 401 });
+        return NextResponse.json(
+          {
+            error: user.totpEnabled
+              ? "Código TOTP o de recuperación incorrecto"
+              : "Código TOTP de 6 dígitos incorrecto. Escanea el QR e intenta de nuevo.",
+          },
+          { status: 401 },
+        );
       }
     }
+
+    const justEnrolled2FA = !user.totpEnabled;
 
     const token = await signSessionToken({
       sub: user.id,
@@ -73,12 +84,21 @@ export async function POST(request: Request) {
       null;
     await db
       .update(users)
-      .set({ lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date() })
+      .set({
+        totpEnabled: true,
+        lastLoginAt: new Date(),
+        lastLoginIp: ip,
+        updatedAt: new Date(),
+      })
       .where(eq(users.id, user.id));
 
     await recordAuditLog({
       actorUserId: user.id,
-      action: usedRecoveryCode ? "AUTH_2FA_RECOVERY_CODE_USED" : "AUTH_2FA_VERIFIED",
+      action: justEnrolled2FA
+        ? "AUTH_2FA_ENROLLED_AND_LOCKED"
+        : usedRecoveryCode
+          ? "AUTH_2FA_RECOVERY_CODE_USED"
+          : "AUTH_2FA_VERIFIED",
       entityType: "user",
       entityId: user.id,
       metadata: { role: user.role, ip },

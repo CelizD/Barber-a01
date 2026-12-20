@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { KeyRound, Scissors, ShieldCheck } from "lucide-react";
+import { Check, Copy, KeyRound, Scissors, ShieldCheck } from "lucide-react";
 
 const DEMO_ACCOUNTS = [
   { label: "Dueño", email: "owner@vorantheus.com", password: "Owner123!" },
@@ -17,6 +17,8 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [step, setStep] = useState<"credentials" | "2fa">("credentials");
+  const [setup2fa, setSetup2fa] = useState<{ qrDataUrl: string; secret: string } | null>(null);
+  const [copiedSecret, setCopiedSecret] = useState(false);
   const [totpCode, setTotpCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,7 +51,18 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
         return;
       }
 
+      if (
+        data.status === "SETUP_2FA" &&
+        typeof data.qrDataUrl === "string" &&
+        typeof data.secret === "string"
+      ) {
+        setSetup2fa({ qrDataUrl: data.qrDataUrl, secret: data.secret });
+        setStep("2fa");
+        return;
+      }
+
       if (data.status === "REQUIRES_2FA") {
+        setSetup2fa(null);
         setStep("2fa");
         return;
       }
@@ -141,7 +154,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={isStaffHost ? "admin@vorantheus.com" : "owner@vorantheus.com"}
+                  placeholder={isStaffHost ? "contactos@vorantheus.com" : "owner@vorantheus.com"}
                   className="input-dark w-full rounded-xl px-4 py-3 text-sm"
                 />
               </div>
@@ -207,19 +220,51 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
             <div className="text-center">
               <div className="inline-flex items-center gap-1.5 text-[#d4b06a] mb-2">
                 <ShieldCheck className="h-4 w-4" />
-                <span className="text-xs font-medium tracking-wide">Autenticación 2FA</span>
+                <span className="text-xs font-medium tracking-wide">
+                  {setup2fa ? "Configuración inicial 2FA" : "Autenticación 2FA"}
+                </span>
               </div>
               <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7]">
-                Código de verificación
+                {setup2fa ? "Vincula tu autenticador" : "Código de verificación"}
               </h1>
               <p className="text-xs sm:text-sm text-[#86868b] mt-1.5">
-                Ingresa tu código TOTP de 6 dígitos o un código de recuperación de un solo uso.
+                {setup2fa
+                  ? "Escanea este QR con Google Authenticator o Authy. Al confirmar el primer código, tu 2FA quedará bloqueado."
+                  : "Ingresa tu código TOTP de 6 dígitos o un código de recuperación de un solo uso."}
               </p>
             </div>
 
+            {setup2fa && (
+              <div className="flex flex-col items-center gap-3 py-4 border-y border-white/[0.1]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={setup2fa.qrDataUrl}
+                  alt="QR de configuración 2FA"
+                  className="h-44 w-44 rounded-2xl bg-white p-2"
+                />
+                <div className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2">
+                  <code className="text-[11px] font-mono text-[#e6c88a] truncate">
+                    {setup2fa.secret}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(setup2fa.secret);
+                      setCopiedSecret(true);
+                      setTimeout(() => setCopiedSecret(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#f5f5f7] hover:text-[#d4b06a] shrink-0"
+                  >
+                    {copiedSecret ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedSecret ? "Copiada" : "Copiar clave"}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div>
               <label htmlFor="totp-code" className="block text-xs font-medium text-[#86868b] mb-1.5">
-                Código TOTP o de recuperación
+                {setup2fa ? "Código TOTP de 6 dígitos" : "Código TOTP o de recuperación"}
               </label>
               <div className="relative">
                 <KeyRound className="h-4 w-4 text-[#86868b] absolute left-3.5 top-3.5" />
@@ -229,7 +274,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
                   required
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="123456 o XXXX-XXXX"
+                  placeholder={setup2fa ? "123456" : "123456 o XXXX-XXXX"}
                   className="input-dark w-full rounded-xl pl-10 pr-4 py-3 text-base text-center font-semibold tracking-[0.22em] tabular-nums"
                 />
               </div>
@@ -247,12 +292,19 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
               disabled={busy}
               className="btn-gold w-full py-3 rounded-full text-sm"
             >
-              {busy ? "Validando..." : "Verificar y acceder"}
+              {busy
+                ? "Validando..."
+                : setup2fa
+                  ? "Activar 2FA y acceder"
+                  : "Verificar y acceder"}
             </button>
 
             <button
               type="button"
-              onClick={() => setStep("credentials")}
+              onClick={() => {
+                setStep("credentials");
+                setSetup2fa(null);
+              }}
               className="btn-ghost w-full py-2.5 rounded-full text-xs"
             >
               Volver
