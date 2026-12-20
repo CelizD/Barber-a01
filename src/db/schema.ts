@@ -920,6 +920,74 @@ export const pushSubscriptions = pgTable(
   ],
 );
 
+// ============================================================================
+// Module 19: CFDI 4.0 (Mexico) & Thermal / PDF Receipts
+// ============================================================================
+
+export type ReceiptType = "TICKET" | "CFDI_4_0";
+export type ReceiptPacStatus =
+  | "TICKET_ONLY"
+  | "TIMBRADO_SANDBOX"
+  | "TIMBRADO_LIVE"
+  | "CANCELLED";
+
+export const tenantFiscalProfiles = pgTable("tenant_fiscal_profiles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .unique()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  rfc: varchar("rfc", { length: 13 }).notNull(),
+  razonSocial: varchar("razon_social", { length: 180 }).notNull(),
+  regimenFiscal: varchar("regimen_fiscal", { length: 8 }).notNull().default("626"),
+  postalCode: varchar("postal_code", { length: 10 }).notNull(),
+  serie: varchar("serie", { length: 12 }).notNull().default("VRN"),
+  nextFolio: integer("next_folio").notNull().default(1),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const saleReceipts = pgTable(
+  "sale_receipts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    posSaleId: uuid("pos_sale_id")
+      .notNull()
+      .references(() => posSales.id, { onDelete: "cascade" }),
+    receiptType: varchar("receipt_type", { length: 16 }).$type<ReceiptType>().notNull(),
+    folio: varchar("folio", { length: 32 }).notNull(),
+    cfdiUuid: varchar("cfdi_uuid", { length: 64 }),
+    pacStatus: varchar("pac_status", { length: 24 })
+      .$type<ReceiptPacStatus>()
+      .notNull()
+      .default("TICKET_ONLY"),
+    receptorRfc: varchar("receptor_rfc", { length: 13 }).notNull().default("XAXX010101000"),
+    receptorName: varchar("receptor_name", { length: 180 }).notNull().default("PUBLICO EN GENERAL"),
+    receptorRegimen: varchar("receptor_regimen", { length: 8 }).notNull().default("616"),
+    receptorUsoCfdi: varchar("receptor_uso_cfdi", { length: 8 }).notNull().default("S01"),
+    receptorPostalCode: varchar("receptor_postal_code", { length: 10 }),
+    receptorEmail: varchar("receptor_email", { length: 180 }),
+    receptorPhone: varchar("receptor_phone", { length: 32 }),
+    subtotalCents: integer("subtotal_cents").notNull().default(0),
+    ivaCents: integer("iva_cents").notNull().default(0),
+    tipCents: integer("tip_cents").notNull().default(0),
+    totalCents: integer("total_cents").notNull().default(0),
+    currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
+    xmlContent: text("xml_content"),
+    shareToken: varchar("share_token", { length: 64 }).notNull().unique(),
+    sentViaEmail: boolean("sent_via_email").notNull().default(false),
+    sentViaWhatsapp: boolean("sent_via_whatsapp").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("sale_receipts_tenant_created_idx").on(t.tenantId, t.createdAt),
+    index("sale_receipts_sale_idx").on(t.posSaleId),
+  ],
+);
+
+
 
 
 
