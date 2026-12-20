@@ -1,0 +1,182 @@
+"use client";
+
+import { useState } from "react";
+import { CalendarOff, Star } from "lucide-react";
+import { formatCurrency } from "@/lib/format";
+import type { BarberRankingRow } from "@/modules/reviews/service";
+
+interface Props {
+  barber: {
+    id: string;
+    displayName: string;
+    specialty: string;
+    commissionRate: number;
+  };
+  currency: string;
+  locale: string;
+  initialAppointments: {
+    id: string;
+    startsAt: string;
+    status: string;
+    priceCents: number;
+    tipCents: number;
+    clientName: string;
+    clientPhone: string;
+    serviceName: string;
+  }[];
+  ranking: BarberRankingRow | null;
+  rankPosition: number;
+}
+
+export function BarberDashboardClient({
+  barber,
+  currency,
+  locale,
+  initialAppointments,
+  ranking,
+  rankPosition,
+}: Props) {
+  const [appointments, setAppointments] = useState(initialAppointments);
+  const [blockDate, setBlockDate] = useState("");
+  const [blockReason, setBlockReason] = useState("Día libre personal");
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function updateStatus(id: string, status: string) {
+    const res = await fetch(`/api/appointments/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
+      setMessage(`Cita marcada como ${status}.`);
+    }
+  }
+
+  async function createAllDayBlock(e: React.FormEvent) {
+    e.preventDefault();
+    if (!blockDate) return;
+    const startsAt = new Date(`${blockDate}T00:00:00.000Z`).toISOString();
+    const endsAt = new Date(`${blockDate}T23:59:59.000Z`).toISOString();
+    const res = await fetch(`/api/barbers/${barber.id}/blocks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ startsAt, endsAt, reason: blockReason, isAllDay: true }),
+    });
+    if (res.ok) {
+      setBlockDate("");
+      setMessage("Bloqueo de agenda registrado correctamente.");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div className="surface-card rounded-lg p-5">
+          <p className="text-xs text-[#a19d94]">Posición en Ranking</p>
+          <p className="font-serif text-3xl font-semibold text-[#c9a45c] mt-1">
+            #{rankPosition || "—"}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-5">
+          <p className="text-xs text-[#a19d94]">Calificación Promedio</p>
+          <p className="font-serif text-3xl font-semibold mt-1 flex items-center gap-1.5">
+            <Star className="h-5 w-5 fill-[#c9a45c] text-[#c9a45c]" />
+            {ranking && ranking.averageRating > 0 ? ranking.averageRating.toFixed(2) : "—"}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-5">
+          <p className="text-xs text-[#a19d94]">Comisión Estimada ({barber.commissionRate}%)</p>
+          <p className="font-serif text-3xl font-semibold mt-1">
+            {formatCurrency(
+              Math.round(((ranking?.revenueCents ?? 0) * barber.commissionRate) / 100),
+              currency,
+              locale,
+            )}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-5">
+          <p className="text-xs text-[#a19d94]">Propinas Acumuladas</p>
+          <p className="font-serif text-3xl font-semibold text-[#dfbe7a] mt-1">
+            {formatCurrency(ranking?.tipsCents ?? 0, currency, locale)}
+          </p>
+        </div>
+      </div>
+
+      {message && (
+        <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a]">
+          {message}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-8 surface-card rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-white/[0.08]">
+            <h2 className="font-serif text-xl font-semibold">Mi Agenda Personal</h2>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {appointments.map((appt) => (
+              <div
+                key={appt.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-sm font-medium text-[#f4f1ea]">
+                    {appt.clientName} · <span className="text-[#c9a45c]">{appt.serviceName}</span>
+                  </p>
+                  <p className="text-xs text-[#a19d94] mt-0.5">
+                    {new Date(appt.startsAt).toLocaleString(locale)} · {appt.clientPhone}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs px-2 py-1 rounded bg-white/[0.05] border border-white/10">
+                    {appt.status}
+                  </span>
+                  {appt.status !== "COMPLETED" && appt.status !== "CANCELLED" && (
+                    <button
+                      type="button"
+                      onClick={() => updateStatus(appt.id, "COMPLETED")}
+                      className="btn-gold px-3 py-1 rounded text-xs"
+                    >
+                      Completar
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <form onSubmit={createAllDayBlock} className="lg:col-span-4 surface-card rounded-xl p-6 space-y-4 h-fit">
+          <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
+            <CalendarOff className="h-4 w-4 text-[#c9a45c]" />
+            Bloquear día libre
+          </h3>
+          <div>
+            <label className="block text-xs text-[#a19d94] mb-1">Fecha</label>
+            <input
+              type="date"
+              required
+              value={blockDate}
+              min={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setBlockDate(e.target.value)}
+              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-[#a19d94] mb-1">Motivo</label>
+            <input
+              required
+              value={blockReason}
+              onChange={(e) => setBlockReason(e.target.value)}
+              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+            />
+          </div>
+          <button type="submit" className="btn-gold w-full py-2.5 rounded-md text-sm">
+            Guardar bloqueo
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

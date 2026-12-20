@@ -1,0 +1,89 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { tenants, users } from "@/db/schema";
+import { verifyPassword } from "@/lib/auth/password";
+import { signSessionToken, signTwoFactorChallenge } from "@/lib/auth/jwt";
+import { attachChallengeCookie, attachSessionCookie } from "@/lib/auth/session";
+import { recordAuditLog } from "@/lib/audit";
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(6),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = loginSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Credenciales inválidas" }, { status: 400 });
+    }
+
+    const email = parsed.data.email.trim().toLowerCase();
+    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+
+    if (!user || !user.isActive || !verifyPassword(parsed.data.password, user.passwordHash)) {
+      return NextResponse.json({ error: "Correo o contraseña incorrectos" }, { status: 401 });
+    }
+
+    if (user.tenantId) {
+      const [tenant] = await db
+        .select()
+        .from(tenants)
+        .where(eq(tenants.id, user.tenantId))
+        .limit(1);
+      if (!tenant || tenant.status !== "ACTIVE") {
+        return NextResponse.json(
+          { error: "Esta barbería se encuentra suspendida o inactiva" },
+          { status: 403 },
+        );
+      }
+    }
+
+    if (user.role === "SUPER_ADMIN" && user.totpEnabled && user.totpSecret) {
+      const challenge = await signTwoFactorChallenge(user.id, user.email);
+      const res = NextResponse.json({
+        status: "REQUIRES_2FA",
+        email: user.email,
+      });
+      attachChallengeCookie(res, challenge);
+      return res;
+    }
+
+    const token = await signSessionToken({
+      sub: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      tenantId: user.tenantId,
+      twoFactorVerified: user.role !== "SUPER_ADMIN",
+    });
+
+    await recordAuditLog({
+      tenantId: user.tenantId,
+      actorUserId: user.id,
+      action: "AUTH_LOGIN",
+      entityType: "user",
+      entityId: user.id,
+      metadata: { role: user.role },
+    });
+
+    const res = NextResponse.json({
+      status: "AUTHENTICATED",
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        tenantId: user.tenantId,
+      },
+    });
+    attachSessionCookie(res, token);
+    return res;
+  } catch (err) {
+    console.error("[auth/login] error:", err);
+    return NextResponse.json({ error: "Error interno de autenticación" }, { status: 500 });
+  }
+}

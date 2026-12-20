@@ -1,0 +1,331 @@
+import {
+  pgTable,
+  uuid,
+  varchar,
+  text,
+  integer,
+  boolean,
+  timestamp,
+  smallint,
+  jsonb,
+  uniqueIndex,
+  index,
+} from "drizzle-orm/pg-core";
+
+export type UserRole = "SUPER_ADMIN" | "OWNER" | "BARBER" | "CLIENT";
+export type TenantStatus = "ACTIVE" | "SUSPENDED" | "DELETED";
+export type AppointmentStatus =
+  | "PENDING"
+  | "CONFIRMED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "NO_SHOW";
+export type DepositStatus = "NOT_REQUIRED" | "PENDING" | "PAID";
+export type ModerationStatus = "PUBLISHED" | "HIDDEN" | "FLAGGED";
+export type NotificationChannel = "EMAIL" | "WHATSAPP";
+
+export const saasPlans = pgTable("saas_plans", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: varchar("code", { length: 40 }).notNull().unique(),
+  name: varchar("name", { length: 100 }).notNull(),
+  priceCents: integer("price_cents").notNull().default(0),
+  currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
+  maxBarbers: integer("max_barbers").notNull().default(5),
+  maxBranches: integer("max_branches").notNull().default(1),
+  featuresJson: jsonb("features_json").$type<string[]>().notNull().default([]),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const globalSettings = pgTable("global_settings", {
+  id: varchar("id", { length: 32 }).primaryKey().default("default"),
+  defaultCurrency: varchar("default_currency", { length: 8 }).notNull().default("MXN"),
+  defaultLocale: varchar("default_locale", { length: 16 }).notNull().default("es-MX"),
+  defaultTimezone: varchar("default_timezone", { length: 64 })
+    .notNull()
+    .default("America/Mexico_City"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const tenants = pgTable("tenants", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  slug: varchar("slug", { length: 80 }).notNull().unique(),
+  name: varchar("name", { length: 140 }).notNull(),
+  tagline: varchar("tagline", { length: 220 }),
+  phone: varchar("phone", { length: 32 }),
+  address: text("address"),
+  status: varchar("status", { length: 20 }).$type<TenantStatus>().notNull().default("ACTIVE"),
+  planId: uuid("plan_id").references(() => saasPlans.id),
+  currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
+  locale: varchar("locale", { length: 16 }).notNull().default("es-MX"),
+  timezone: varchar("timezone", { length: 64 }).notNull().default("America/Mexico_City"),
+  publicRankingsEnabled: boolean("public_rankings_enabled").notNull().default(true),
+  depositRequired: boolean("deposit_required").notNull().default(false),
+  depositPercent: smallint("deposit_percent").notNull().default(20),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const branches = pgTable(
+  "branches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 140 }).notNull(),
+    address: text("address"),
+    phone: varchar("phone", { length: 32 }),
+    isPrimary: boolean("is_primary").notNull().default(true),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("branches_tenant_idx").on(t.tenantId)],
+);
+
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id").references(() => tenants.id, { onDelete: "cascade" }),
+    email: varchar("email", { length: 180 }).notNull().unique(),
+    passwordHash: text("password_hash").notNull(),
+    fullName: varchar("full_name", { length: 140 }).notNull(),
+    role: varchar("role", { length: 24 }).$type<UserRole>().notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    totpEnabled: boolean("totp_enabled").notNull().default(false),
+    totpSecret: text("totp_secret"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("users_tenant_role_idx").on(t.tenantId, t.role)],
+);
+
+export const barbers = pgTable(
+  "barbers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    displayName: varchar("display_name", { length: 120 }).notNull(),
+    avatarUrl: text("avatar_url"),
+    specialty: varchar("specialty", { length: 160 }).notNull().default("Corte clásico y fade"),
+    bio: text("bio"),
+    commissionRate: smallint("commission_rate").notNull().default(40),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("barbers_tenant_active_idx").on(t.tenantId, t.isActive)],
+);
+
+export const services = pgTable(
+  "services",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 140 }).notNull(),
+    description: text("description"),
+    category: varchar("category", { length: 60 }).notNull().default("Cortes"),
+    durationMinutes: smallint("duration_minutes").notNull().default(45),
+    priceCents: integer("price_cents").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("services_tenant_active_idx").on(t.tenantId, t.isActive)],
+);
+
+export const barberServices = pgTable(
+  "barber_services",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    customPriceCents: integer("custom_price_cents"),
+    customDurationMinutes: smallint("custom_duration_minutes"),
+  },
+  (t) => [uniqueIndex("barber_services_unique_idx").on(t.barberId, t.serviceId)],
+);
+
+export const barberSchedules = pgTable(
+  "barber_schedules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "cascade" }),
+    dayOfWeek: smallint("day_of_week").notNull(),
+    startTime: varchar("start_time", { length: 5 }).notNull(),
+    endTime: varchar("end_time", { length: 5 }).notNull(),
+    isWorking: boolean("is_working").notNull().default(true),
+  },
+  (t) => [uniqueIndex("barber_schedules_barber_day_idx").on(t.barberId, t.dayOfWeek)],
+);
+
+export const timeBlocks = pgTable(
+  "time_blocks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "cascade" }),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    reason: varchar("reason", { length: 180 }).notNull().default("Bloqueo de agenda"),
+    isAllDay: boolean("is_all_day").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("time_blocks_barber_range_idx").on(t.barberId, t.startsAt, t.endsAt)],
+);
+
+export const clients = pgTable(
+  "clients",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    fullName: varchar("full_name", { length: 140 }).notNull(),
+    phone: varchar("phone", { length: 32 }).notNull(),
+    email: varchar("email", { length: 180 }),
+    notes: text("notes"),
+    preferences: text("preferences"),
+    visitsCount: integer("visits_count").notNull().default(0),
+    isFrequent: boolean("is_frequent").notNull().default(false),
+    lastVisitAt: timestamp("last_visit_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("clients_tenant_phone_idx").on(t.tenantId, t.phone),
+    index("clients_tenant_email_idx").on(t.tenantId, t.email),
+  ],
+);
+
+export const appointments = pgTable(
+  "appointments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "restrict" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "restrict" }),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    status: varchar("status", { length: 24 })
+      .$type<AppointmentStatus>()
+      .notNull()
+      .default("CONFIRMED"),
+    priceCents: integer("price_cents").notNull(),
+    tipCents: integer("tip_cents").notNull().default(0),
+    depositCents: integer("deposit_cents").notNull().default(0),
+    depositStatus: varchar("deposit_status", { length: 20 })
+      .$type<DepositStatus>()
+      .notNull()
+      .default("NOT_REQUIRED"),
+    manageToken: varchar("manage_token", { length: 64 }).notNull().unique(),
+    reviewToken: varchar("review_token", { length: 64 }).notNull().unique(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("appointments_tenant_starts_idx").on(t.tenantId, t.startsAt),
+    index("appointments_barber_starts_idx").on(t.barberId, t.startsAt),
+  ],
+);
+
+export const reviews = pgTable(
+  "reviews",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    appointmentId: uuid("appointment_id")
+      .notNull()
+      .unique()
+      .references(() => appointments.id, { onDelete: "cascade" }),
+    barberId: uuid("barber_id")
+      .notNull()
+      .references(() => barbers.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    rating: smallint("rating").notNull(),
+    comment: text("comment"),
+    moderationStatus: varchar("moderation_status", { length: 20 })
+      .$type<ModerationStatus>()
+      .notNull()
+      .default("PUBLISHED"),
+    moderatedBy: uuid("moderated_by").references(() => users.id, { onDelete: "set null" }),
+    moderatedAt: timestamp("moderated_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("reviews_tenant_barber_status_idx").on(t.tenantId, t.barberId, t.moderationStatus),
+  ],
+);
+
+export const notificationLogs = pgTable(
+  "notification_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, {
+      onDelete: "set null",
+    }),
+    channel: varchar("channel", { length: 16 }).$type<NotificationChannel>().notNull(),
+    recipient: varchar("recipient", { length: 180 }).notNull(),
+    template: varchar("template", { length: 80 }).notNull(),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull().default({}),
+    status: varchar("status", { length: 24 }).notNull().default("SENT_SANDBOX"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("notification_logs_tenant_idx").on(t.tenantId, t.createdAt)],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id").references(() => tenants.id, { onDelete: "set null" }),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    action: varchar("action", { length: 80 }).notNull(),
+    entityType: varchar("entity_type", { length: 60 }).notNull(),
+    entityId: varchar("entity_id", { length: 80 }),
+    metadataJson: jsonb("metadata_json").$type<Record<string, unknown>>().notNull().default({}),
+    ipAddress: varchar("ip_address", { length: 64 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("audit_logs_created_idx").on(t.createdAt)],
+);

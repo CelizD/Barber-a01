@@ -1,0 +1,385 @@
+import { randomBytes } from "node:crypto";
+import { and, eq, gte, lte, or } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  appointments,
+  barbers,
+  barberServices,
+  branches,
+  clients,
+  services,
+  tenants,
+  timeBlocks,
+  type AppointmentStatus,
+} from "@/db/schema";
+import { normalizePhone } from "@/lib/format";
+import { sendBookingConfirmationNotifications } from "@/lib/integrations/notifications";
+import { recordAuditLog } from "@/lib/audit";
+
+export class BookingConflictError extends Error {
+  constructor(message = "El horario seleccionado ya no está disponible") {
+    super(message);
+    this.name = "BookingConflictError";
+  }
+}
+
+export class BookingValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BookingValidationError";
+  }
+}
+
+function generateToken(prefix: string): string {
+  return `${prefix}_${randomBytes(16).toString("hex")}`;
+}
+
+function isExclusionViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: string; cause?: { code?: string } };
+  return e.code === "23P01" || e.cause?.code === "23P01";
+}
+
+export async function createPublicBooking(params: {
+  tenantSlug: string;
+  barberId: string;
+  serviceId: string;
+  startsAtIso: string;
+  clientName: string;
+  clientPhone: string;
+  clientEmail?: string | null;
+  notes?: string | null;
+}) {
+  const [tenant] = await db
+    .select()
+    .from(tenants)
+    .where(and(eq(tenants.slug, params.tenantSlug), eq(tenants.status, "ACTIVE")))
+    .limit(1);
+
+  if (!tenant) {
+    throw new BookingValidationError("Barbería no encontrada o inactiva");
+  }
+
+  const [barber] = await db
+    .select()
+    .from(barbers)
+    .where(
+      and(
+        eq(barbers.id, params.barberId),
+        eq(barbers.tenantId, tenant.id),
+        eq(barbers.isActive, true),
+      ),
+    )
+    .limit(1);
+
+  if (!barber) {
+    throw new BookingValidationError("Barbero no disponible");
+  }
+
+  const [service] = await db
+    .select()
+    .from(services)
+    .where(
+      and(
+        eq(services.id, params.serviceId),
+        eq(services.tenantId, tenant.id),
+        eq(services.isActive, true),
+      ),
+    )
+    .limit(1);
+
+  if (!service) {
+    throw new BookingValidationError("Servicio no disponible");
+  }
+
+  const [customLink] = await db
+    .select()
+    .from(barberServices)
+    .where(and(eq(barberServices.barberId, barber.id), eq(barberServices.serviceId, service.id)))
+    .limit(1);
+
+  const durationMinutes = customLink?.customDurationMinutes ?? service.durationMinutes;
+  const priceCents = customLink?.customPriceCents ?? service.priceCents;
+
+  const startsAt = new Date(params.startsAtIso);
+  if (Number.isNaN(startsAt.getTime()) || startsAt.getTime() <= Date.now()) {
+    throw new BookingValidationError("La fecha y hora de la cita debe estar en el futuro");
+  }
+  const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
+
+  // Check time blocks
+  const overlappingBlocks = await db
+    .select({ id: timeBlocks.id })
+    .from(timeBlocks)
+    .where(
+      and(
+        eq(timeBlocks.tenantId, tenant.id),
+        eq(timeBlocks.barberId, barber.id),
+        lte(timeBlocks.startsAt, endsAt),
+        gte(timeBlocks.endsAt, startsAt),
+      ),
+    )
+    .limit(1);
+
+  if (overlappingBlocks.length > 0) {
+    throw new BookingConflictError("El barbero tiene un bloqueo en ese horario");
+  }
+
+  const phone = normalizePhone(params.clientPhone);
+  if (phone.length < 8) {
+    throw new BookingValidationError("Ingresa un teléfono válido");
+  }
+  const email = params.clientEmail?.trim().toLowerCase() || null;
+
+  // Resolve primary branch for multi-branch readiness
+  let branchId = barber.branchId;
+  if (!branchId) {
+    const [primaryBranch] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(and(eq(branches.tenantId, tenant.id), eq(branches.isPrimary, true)))
+      .limit(1);
+    branchId = primaryBranch?.id ?? null;
+  }
+
+  const depositCents = tenant.depositRequired
+    ? Math.round((priceCents * tenant.depositPercent) / 100)
+    : 0;
+  const depositStatus = tenant.depositRequired && depositCents > 0 ? "PENDING" : "NOT_REQUIRED";
+
+  let recognizedReturningClient = false;
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      // Automatic CRM recognition by phone or email within tenant
+      const existingClients = await tx
+        .select()
+        .from(clients)
+        .where(
+          and(
+            eq(clients.tenantId, tenant.id),
+            email ? or(eq(clients.phone, phone), eq(clients.email, email)) : eq(clients.phone, phone),
+          ),
+        )
+        .limit(1);
+
+      let clientRecord = existingClients[0];
+      if (clientRecord) {
+        recognizedReturningClient = true;
+        const [updated] = await tx
+          .update(clients)
+          .set({
+            fullName: params.clientName.trim() || clientRecord.fullName,
+            email: email ?? clientRecord.email,
+            updatedAt: new Date(),
+          })
+          .where(eq(clients.id, clientRecord.id))
+          .returning();
+        clientRecord = updated;
+      } else {
+        const [created] = await tx
+          .insert(clients)
+          .values({
+            tenantId: tenant.id,
+            fullName: params.clientName.trim(),
+            phone,
+            email,
+            visitsCount: 0,
+            isFrequent: false,
+          })
+          .returning();
+        clientRecord = created;
+      }
+
+      const [appointment] = await tx
+        .insert(appointments)
+        .values({
+          tenantId: tenant.id,
+          branchId,
+          barberId: barber.id,
+          clientId: clientRecord.id,
+          serviceId: service.id,
+          startsAt,
+          endsAt,
+          status: tenant.depositRequired ? "PENDING" : "CONFIRMED",
+          priceCents,
+          tipCents: 0,
+          depositCents,
+          depositStatus,
+          manageToken: generateToken("mng"),
+          reviewToken: generateToken("rev"),
+          notes: params.notes?.trim() || null,
+        })
+        .returning();
+
+      return { appointment, client: clientRecord };
+    });
+
+    const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+    const manageUrl = `${appUrl}/b/${tenant.slug}/booking/${result.appointment.manageToken}`;
+
+    await sendBookingConfirmationNotifications({
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      appointmentId: result.appointment.id,
+      clientName: result.client.fullName,
+      clientPhone: result.client.phone,
+      clientEmail: result.client.email,
+      barberName: barber.displayName,
+      serviceName: service.name,
+      startsAtIso: result.appointment.startsAt.toISOString(),
+      manageUrl,
+    });
+
+    return {
+      appointment: result.appointment,
+      client: result.client,
+      barber,
+      service,
+      tenant,
+      recognizedReturningClient,
+      manageUrl,
+    };
+  } catch (err) {
+    if (isExclusionViolation(err)) {
+      throw new BookingConflictError(
+        "Ese horario acaba de ser reservado por otro cliente. Por favor elige otro bloque.",
+      );
+    }
+    throw err;
+  }
+}
+
+export async function updateAppointmentStatus(params: {
+  tenantId: string;
+  appointmentId: string;
+  status: AppointmentStatus;
+  tipCents?: number;
+  actorUserId: string;
+}) {
+  const [existing] = await db
+    .select()
+    .from(appointments)
+    .where(and(eq(appointments.id, params.appointmentId), eq(appointments.tenantId, params.tenantId)))
+    .limit(1);
+
+  if (!existing) {
+    throw new BookingValidationError("Cita no encontrada");
+  }
+
+  const becameCompleted = existing.status !== "COMPLETED" && params.status === "COMPLETED";
+
+  const [updated] = await db.transaction(async (tx) => {
+    const [appt] = await tx
+      .update(appointments)
+      .set({
+        status: params.status,
+        tipCents: params.tipCents !== undefined ? params.tipCents : existing.tipCents,
+        updatedAt: new Date(),
+      })
+      .where(eq(appointments.id, existing.id))
+      .returning();
+
+    if (becameCompleted) {
+      const [client] = await tx
+        .select()
+        .from(clients)
+        .where(eq(clients.id, existing.clientId))
+        .limit(1);
+      if (client) {
+        const nextVisits = client.visitsCount + 1;
+        await tx
+          .update(clients)
+          .set({
+            visitsCount: nextVisits,
+            isFrequent: nextVisits >= 3,
+            lastVisitAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(clients.id, client.id));
+      }
+    }
+
+    return [appt];
+  });
+
+  await recordAuditLog({
+    tenantId: params.tenantId,
+    actorUserId: params.actorUserId,
+    action: "APPOINTMENT_STATUS_UPDATED",
+    entityType: "appointment",
+    entityId: updated.id,
+    metadata: { from: existing.status, to: params.status, tipCents: updated.tipCents },
+  });
+
+  return updated;
+}
+
+export async function rescheduleBookingByToken(params: {
+  manageToken: string;
+  newStartsAtIso: string;
+}) {
+  const [existing] = await db
+    .select()
+    .from(appointments)
+    .where(eq(appointments.manageToken, params.manageToken))
+    .limit(1);
+
+  if (!existing) {
+    throw new BookingValidationError("Enlace de cita inválido");
+  }
+  if (existing.status === "CANCELLED" || existing.status === "COMPLETED") {
+    throw new BookingValidationError("Esta cita ya no puede reprogramarse");
+  }
+
+  const durationMs = existing.endsAt.getTime() - existing.startsAt.getTime();
+  const newStart = new Date(params.newStartsAtIso);
+  if (Number.isNaN(newStart.getTime()) || newStart.getTime() <= Date.now()) {
+    throw new BookingValidationError("La nueva fecha debe estar en el futuro");
+  }
+  const newEnd = new Date(newStart.getTime() + durationMs);
+
+  try {
+    const [updated] = await db
+      .update(appointments)
+      .set({
+        startsAt: newStart,
+        endsAt: newEnd,
+        updatedAt: new Date(),
+      })
+      .where(eq(appointments.id, existing.id))
+      .returning();
+    return updated;
+  } catch (err) {
+    if (isExclusionViolation(err)) {
+      throw new BookingConflictError("El nuevo horario ya está ocupado");
+    }
+    throw err;
+  }
+}
+
+export async function cancelBookingByToken(manageToken: string) {
+  const [existing] = await db
+    .select()
+    .from(appointments)
+    .where(eq(appointments.manageToken, manageToken))
+    .limit(1);
+
+  if (!existing) {
+    throw new BookingValidationError("Enlace de cita inválido");
+  }
+  if (existing.status === "COMPLETED") {
+    throw new BookingValidationError("No se puede cancelar una cita completada");
+  }
+
+  const [updated] = await db
+    .update(appointments)
+    .set({
+      status: "CANCELLED",
+      updatedAt: new Date(),
+    })
+    .where(eq(appointments.id, existing.id))
+    .returning();
+
+  return updated;
+}
