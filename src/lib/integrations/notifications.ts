@@ -10,9 +10,108 @@ export interface NotificationMessage {
   payload: Record<string, unknown>;
 }
 
+function renderPlainText(template: string, payload: Record<string, unknown>): string {
+  const clientName = String(payload.clientName ?? "Cliente");
+  const tenantName = String(payload.tenantName ?? "Vorantheus Barber");
+  const serviceName = String(payload.serviceName ?? "tu servicio");
+  const barberName = String(payload.barberName ?? "tu barbero");
+  const startsAt = payload.startsAt ? String(payload.startsAt) : "";
+  const manageUrl = payload.manageUrl ? String(payload.manageUrl) : "";
+
+  if (template === "booking_reminder_24h") {
+    return `Hola ${clientName}, te recordamos tu cita en ${tenantName} (${serviceName} con ${barberName}) el ${startsAt}. Gestiona tu cita aquí: ${manageUrl}`;
+  }
+  if (template === "booking_confirmed") {
+    return `Hola ${clientName}, tu cita en ${tenantName} (${serviceName} con ${barberName}) está confirmada para ${startsAt}. Gestiona o reprograma aquí: ${manageUrl}`;
+  }
+  return String(payload.message ?? `Mensaje de ${tenantName}`);
+}
+
+async function sendViaResend(recipient: string, template: string, payload: Record<string, unknown>) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.RESEND_FROM_EMAIL ?? "Vorantheus Barber <no-reply@vorantheus.com>";
+  if (!apiKey) {
+    throw new Error("RESEND_API_KEY no configurado");
+  }
+
+  const subject =
+    template === "booking_reminder_24h"
+      ? `Recordatorio de tu cita en ${String(payload.tenantName ?? "Vorantheus Barber")}`
+      : template === "booking_confirmed"
+        ? `Cita confirmada en ${String(payload.tenantName ?? "Vorantheus Barber")}`
+        : String(payload.campaignName ?? "Novedades de tu barbería");
+
+  const text = renderPlainText(template, payload);
+  const html = `<div style="font-family:sans-serif;background:#09090b;color:#f4f1ea;padding:24px;border-radius:8px"><h2 style="color:#c9a45c;margin:0 0 12px">${subject}</h2><p style="line-height:1.6">${text}</p></div>`;
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ from, to: [recipient], subject, text, html }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Resend HTTP ${res.status}: ${errText}`);
+  }
+}
+
+async function sendViaWhatsAppCloud(
+  recipient: string,
+  template: string,
+  payload: Record<string, unknown>,
+) {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !phoneNumberId) {
+    throw new Error("WHATSAPP_ACCESS_TOKEN o WHATSAPP_PHONE_NUMBER_ID no configurado");
+  }
+
+  const normalizedTo = recipient.replace(/[^\d]/g, "");
+  const body = renderPlainText(template, payload);
+
+  const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: normalizedTo,
+      type: "text",
+      text: { body },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`WhatsApp Cloud HTTP ${res.status}: ${errText}`);
+  }
+}
+
 export async function dispatchNotification(msg: NotificationMessage): Promise<void> {
   const mode = process.env.NOTIFICATIONS_MODE ?? "sandbox";
-  const status = mode === "live" ? "SENT" : "SENT_SANDBOX";
+  let status = "SENT_SANDBOX";
+  let errorDetail: string | undefined;
+
+  if (mode === "live") {
+    try {
+      if (msg.channel === "EMAIL") {
+        await sendViaResend(msg.recipient, msg.template, msg.payload);
+      } else {
+        await sendViaWhatsAppCloud(msg.recipient, msg.template, msg.payload);
+      }
+      status = "SENT";
+    } catch (err) {
+      status = "FAILED";
+      errorDetail = err instanceof Error ? err.message : "Error desconocido";
+      console.error(`[notifications:${msg.channel}] failed:`, errorDetail);
+    }
+  }
 
   await db.insert(notificationLogs).values({
     tenantId: msg.tenantId,
@@ -20,7 +119,7 @@ export async function dispatchNotification(msg: NotificationMessage): Promise<vo
     channel: msg.channel,
     recipient: msg.recipient,
     template: msg.template,
-    payloadJson: msg.payload,
+    payloadJson: errorDetail ? { ...msg.payload, error: errorDetail } : msg.payload,
     status,
   });
 }
