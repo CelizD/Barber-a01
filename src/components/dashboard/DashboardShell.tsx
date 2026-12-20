@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ExternalLink, LogOut, Scissors, ShieldAlert } from "lucide-react";
+import { PwaControls } from "@/components/pwa/PwaControls";
 
 interface Props {
   title: string;
@@ -75,7 +76,8 @@ export function DashboardShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PwaControls tenantSlug={publicSlug} compact />
             {publicSlug && (
               <Link
                 href={`/b/${publicSlug}`}

@@ -7,6 +7,7 @@ import { barbers, services, tenants } from "@/db/schema";
 import { getBarberRankings } from "@/modules/reviews/service";
 import { listTenantPortfolio } from "@/modules/portfolio/service";
 import { PublicBookingFlow } from "@/components/booking/PublicBookingFlow";
+import { PwaControls } from "@/components/pwa/PwaControls";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +64,8 @@ export default async function PublicBarbershopPage(props: {
             </span>
             <span className="font-serif text-lg font-semibold tracking-wide">{tenant.name}</span>
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <PwaControls tenantSlug={tenant.slug} compact />
             <Link
               href={`/b/${tenant.slug}/walkin`}
               className="btn-ghost px-3 py-1.5 rounded-md text-xs text-[#dfbe7a]"
