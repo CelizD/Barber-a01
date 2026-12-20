@@ -8,6 +8,8 @@ export interface SessionPayload {
   role: UserRole;
   tenantId: string | null;
   twoFactorVerified: boolean;
+  impersonatedByAdminId?: string | null;
+  impersonatedByAdminEmail?: string | null;
 }
 
 export interface TwoFactorChallengePayload {
@@ -29,6 +31,8 @@ export async function signSessionToken(payload: SessionPayload): Promise<string>
     role: payload.role,
     tenantId: payload.tenantId,
     twoFactorVerified: payload.twoFactorVerified,
+    impersonatedByAdminId: payload.impersonatedByAdminId ?? null,
+    impersonatedByAdminEmail: payload.impersonatedByAdminEmail ?? null,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
@@ -50,6 +54,12 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       role: payload.role as UserRole,
       tenantId: typeof payload.tenantId === "string" ? payload.tenantId : null,
       twoFactorVerified: Boolean(payload.twoFactorVerified),
+      impersonatedByAdminId:
+        typeof payload.impersonatedByAdminId === "string" ? payload.impersonatedByAdminId : null,
+      impersonatedByAdminEmail:
+        typeof payload.impersonatedByAdminEmail === "string"
+          ? payload.impersonatedByAdminEmail
+          : null,
     };
   } catch {
     return null;

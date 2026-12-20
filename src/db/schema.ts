@@ -569,4 +569,57 @@ export const marketingCampaigns = pgTable(
   (t) => [index("marketing_campaigns_tenant_idx").on(t.tenantId, t.sentAt)],
 );
 
+// ============================================================================
+// Phase 4: SaaS Subscriptions & Billing
+// ============================================================================
+
+export type SubscriptionStatus = "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED";
+export type InvoiceStatus = "OPEN" | "PAID" | "VOID";
+
+export const saasSubscriptions = pgTable(
+  "saas_subscriptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .unique()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => saasPlans.id),
+    status: varchar("status", { length: 20 })
+      .$type<SubscriptionStatus>()
+      .notNull()
+      .default("ACTIVE"),
+    currentPeriodStart: timestamp("current_period_start", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_subscriptions_status_idx").on(t.status)],
+);
+
+export const saasInvoices = pgTable(
+  "saas_invoices",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    subscriptionId: uuid("subscription_id").references(() => saasSubscriptions.id, {
+      onDelete: "set null",
+    }),
+    invoiceNumber: varchar("invoice_number", { length: 48 }).notNull().unique(),
+    amountCents: integer("amount_cents").notNull(),
+    currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
+    status: varchar("status", { length: 16 }).$type<InvoiceStatus>().notNull().default("OPEN"),
+    periodLabel: varchar("period_label", { length: 64 }).notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+  },
+  (t) => [index("saas_invoices_tenant_issued_idx").on(t.tenantId, t.issuedAt)],
+);
+
+
 

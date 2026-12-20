@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx scripts/db-migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:backup": "tsx scripts/db-backup.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
