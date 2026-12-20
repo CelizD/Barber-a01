@@ -18,6 +18,7 @@ import { sendBookingConfirmationNotifications } from "@/lib/integrations/notific
 import { recordAuditLog } from "@/lib/audit";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
 import { redeemGiftCardInTx } from "@/modules/giftcards/service";
+import { notifyTenantStaffOnNewBooking } from "@/modules/push/service";
 
 export class BookingConflictError extends Error {
   constructor(message = "El horario seleccionado ya no está disponible") {
@@ -278,6 +279,14 @@ export async function createPublicBooking(params: {
       startsAtIso: result.appointment.startsAt.toISOString(),
       manageUrl,
     });
+
+    await notifyTenantStaffOnNewBooking({
+      tenantId: tenant.id,
+      clientName: result.client.fullName,
+      serviceName: service.name,
+      barberName: barber.displayName,
+      startsAtIso: result.appointment.startsAt.toISOString(),
+    }).catch(() => undefined);
 
     return {
       appointment: result.appointment,
