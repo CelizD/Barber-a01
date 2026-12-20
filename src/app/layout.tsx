@@ -1,23 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Cormorant_Garamond, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-const cormorant = Cormorant_Garamond({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-cormorant",
-  display: "swap",
-});
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-jakarta",
-  display: "swap",
-});
-
 export const viewport: Viewport = {
-  themeColor: "#09090b",
+  themeColor: "#000000",
 };
 
 export const metadata: Metadata = {
@@ -42,8 +27,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className={`${cormorant.variable} ${jakarta.variable}`}>
-      <body className="font-sans min-h-screen bg-[#09090b] text-[#f4f1ea] antialiased">
+    <html lang="es">
+      <body className="font-sans min-h-screen bg-black text-[#f5f5f7] antialiased selection:bg-[#d4b06a]/30 selection:text-[#f5f5f7]">
         {children}
       </body>
     </html>

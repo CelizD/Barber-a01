@@ -92,76 +92,78 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12">
-      <Link href={isStaffHost ? "/login" : "/"} className="flex items-center gap-2.5 mb-8">
-        <span className="h-9 w-9 rounded-md bg-[#c9a45c]/15 border border-[#c9a45c]/35 flex items-center justify-center text-[#c9a45c]">
-          {isStaffHost ? <ShieldCheck className="h-4 w-4" /> : <Scissors className="h-4 w-4" />}
+    <div className="min-h-screen flex flex-col items-center justify-center px-5 py-12">
+      <Link href={isStaffHost ? "/login" : "/"} className="flex flex-col items-center gap-3 mb-8 group">
+        <span className="h-12 w-12 rounded-2xl bg-white/[0.08] border border-white/[0.14] flex items-center justify-center text-[#d4b06a] shadow-lg transition-transform duration-200 group-hover:scale-105">
+          {isStaffHost ? <ShieldCheck className="h-5 w-5" /> : <Scissors className="h-5 w-5" />}
         </span>
-        <span className="font-serif text-2xl font-semibold tracking-wide">
+        <span className="text-lg font-semibold tracking-[-0.025em] text-[#f5f5f7]">
           {isStaffHost ? (
             <>
-              STAFF <span className="text-[#c9a45c]">BARBER</span>
+              Staff <span className="text-[#86868b] font-normal">Vorantheus</span>
             </>
           ) : (
             <>
-              VORANTHEUS <span className="text-[#c9a45c]">BARBER</span>
+              Vorantheus <span className="text-[#86868b] font-normal">Barber</span>
             </>
           )}
         </span>
       </Link>
 
-      <div className="surface-card rounded-xl p-8 w-full max-w-md">
+      <div className="surface-card rounded-3xl p-8 sm:p-9 w-full max-w-[420px]">
         {step === "credentials" ? (
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
+          <form onSubmit={handleLogin} className="space-y-5">
+            <div className="text-center">
               {isStaffHost && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#c9a45c]/40 bg-[#c9a45c]/10 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.18em] text-[#dfbe7a] font-semibold mb-2">
-                  <ShieldCheck className="h-3 w-3" />
-                  Portal Privado Staff · 2FA Obligatorio
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#d4b06a]/35 bg-[#d4b06a]/10 px-3 py-1 text-[11px] font-medium text-[#e6c88a] mb-3">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Portal Privado Staff · 2FA
                 </div>
               )}
-              <h1 className="font-serif text-3xl font-semibold">
-                {isStaffHost ? "Administración Staff" : "Acceso SaaS"}
+              <h1 className="text-2xl sm:text-[28px] font-semibold tracking-[-0.03em] text-[#f5f5f7]">
+                {isStaffHost ? "Administración Staff" : "Inicia sesión"}
               </h1>
-              <p className="text-xs text-[#a19d94] mt-1">
+              <p className="text-xs sm:text-sm text-[#86868b] mt-1.5">
                 {isStaffHost
-                  ? "Acceso exclusivo para administradores de plataforma Vorantheus Barber."
-                  : "Ingresa con tu cuenta de Dueño, Barbero o Cliente."}
+                  ? "Acceso exclusivo para administradores de Vorantheus."
+                  : "Accede a tu panel de Dueño, Barbero o Cliente."}
               </p>
             </div>
 
-            <div>
-              <label htmlFor="login-email" className="block text-xs text-[#a19d94] mb-1">
-                Correo electrónico
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={isStaffHost ? "admin@vorantheus.com" : "owner@vorantheus.com"}
-                className="input-dark w-full rounded-md px-3.5 py-2.5 text-sm"
-              />
-            </div>
+            <div className="space-y-3.5">
+              <div>
+                <label htmlFor="login-email" className="block text-xs font-medium text-[#86868b] mb-1.5">
+                  Correo electrónico
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={isStaffHost ? "admin@vorantheus.com" : "owner@vorantheus.com"}
+                  className="input-dark w-full rounded-xl px-4 py-3 text-sm"
+                />
+              </div>
 
-            <div>
-              <label htmlFor="login-password" className="block text-xs text-[#a19d94] mb-1">
-                Contraseña
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="input-dark w-full rounded-md px-3.5 py-2.5 text-sm"
-              />
+              <div>
+                <label htmlFor="login-password" className="block text-xs font-medium text-[#86868b] mb-1.5">
+                  Contraseña
+                </label>
+                <input
+                  id="login-password"
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="input-dark w-full rounded-xl px-4 py-3 text-sm"
+                />
+              </div>
             </div>
 
             {error && (
-              <div className="rounded-md bg-red-500/10 border border-red-500/30 px-3.5 py-2 text-xs text-red-300">
+              <div className="rounded-xl bg-red-500/10 border border-red-500/25 px-4 py-2.5 text-xs text-red-300">
                 {error}
               </div>
             )}
@@ -170,17 +172,17 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
               id="login-submit-btn"
               type="submit"
               disabled={busy}
-              className="btn-gold w-full py-2.5 rounded-md text-sm"
+              className="btn-gold w-full py-3 rounded-full text-sm"
             >
-              {busy ? "Verificando..." : isStaffHost ? "Continuar a 2FA" : "Entrar al panel"}
+              {busy ? "Verificando..." : isStaffHost ? "Continuar a 2FA" : "Continuar"}
             </button>
 
             {!isStaffHost && (
-              <div className="pt-4 border-t border-white/[0.08]">
-                <p className="text-[11px] uppercase tracking-[0.16em] text-[#a19d94] mb-2.5">
-                  Accesos demo (entorno local)
+              <div className="pt-5 border-t border-white/[0.08]">
+                <p className="text-[11px] font-medium text-[#86868b] mb-3 text-center">
+                  Accesos demo rápidos
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap justify-center gap-2">
                   {DEMO_ACCOUNTS.map((acc) => (
                     <button
                       key={acc.email}
@@ -189,7 +191,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
                         setEmail(acc.email);
                         setPassword(acc.password);
                       }}
-                      className="btn-ghost px-2.5 py-1.5 rounded text-xs"
+                      className="btn-ghost px-3 py-1.5 rounded-full text-xs"
                     >
                       {acc.label}
                     </button>
@@ -199,25 +201,26 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
             )}
           </form>
         ) : (
-          <form onSubmit={handleVerify2FA} className="space-y-4">
-            <div className="flex items-center gap-2 text-[#c9a45c]">
-              <ShieldCheck className="h-5 w-5" />
-              <span className="text-xs uppercase tracking-[0.18em] font-semibold">
-                Autenticación 2FA Admin
-              </span>
+          <form onSubmit={handleVerify2FA} className="space-y-5">
+            <div className="text-center">
+              <div className="inline-flex items-center gap-1.5 text-[#d4b06a] mb-2">
+                <ShieldCheck className="h-4 w-4" />
+                <span className="text-xs font-medium tracking-wide">Autenticación 2FA</span>
+              </div>
+              <h1 className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7]">
+                Código de verificación
+              </h1>
+              <p className="text-xs sm:text-sm text-[#86868b] mt-1.5">
+                Ingresa el código de 6 dígitos de tu app autenticadora.
+              </p>
             </div>
-            <h1 className="font-serif text-3xl font-semibold">Código TOTP requerido</h1>
-            <p className="text-xs text-[#a19d94]">
-              Ingresa el código de 6 dígitos de tu app autenticadora para completar el acceso como
-              Super Administrador.
-            </p>
 
             <div>
-              <label htmlFor="totp-code" className="block text-xs text-[#a19d94] mb-1">
-                Código de 6 dígitos
+              <label htmlFor="totp-code" className="block text-xs font-medium text-[#86868b] mb-1.5">
+                Código TOTP
               </label>
               <div className="relative">
-                <KeyRound className="h-4 w-4 text-[#a19d94] absolute left-3 top-3" />
+                <KeyRound className="h-4 w-4 text-[#86868b] absolute left-3.5 top-3.5" />
                 <input
                   id="totp-code"
                   inputMode="numeric"
@@ -226,13 +229,13 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
                   placeholder="123456"
-                  className="input-dark w-full rounded-md pl-9 pr-3.5 py-2.5 text-sm tracking-[0.25em]"
+                  className="input-dark w-full rounded-xl pl-10 pr-4 py-3 text-base text-center font-semibold tracking-[0.35em] tabular-nums"
                 />
               </div>
             </div>
 
             {error && (
-              <div className="rounded-md bg-red-500/10 border border-red-500/30 px-3.5 py-2 text-xs text-red-300">
+              <div className="rounded-xl bg-red-500/10 border border-red-500/25 px-4 py-2.5 text-xs text-red-300">
                 {error}
               </div>
             )}
@@ -241,7 +244,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
               id="verify-2fa-btn"
               type="submit"
               disabled={busy}
-              className="btn-gold w-full py-2.5 rounded-md text-sm"
+              className="btn-gold w-full py-3 rounded-full text-sm"
             >
               {busy ? "Validando..." : "Verificar y acceder"}
             </button>
@@ -249,7 +252,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
             <button
               type="button"
               onClick={() => setStep("credentials")}
-              className="btn-ghost w-full py-2 rounded-md text-xs"
+              className="btn-ghost w-full py-2.5 rounded-full text-xs"
             >
               Volver
             </button>

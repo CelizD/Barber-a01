@@ -228,33 +228,37 @@ export function AdminDashboardClient({
   return (
     <div className="space-y-6">
       {/* Global SaaS Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="surface-card rounded-lg p-4">
-          <p className="text-xs text-[#a19d94]">MRR SaaS</p>
-          <p className="font-serif text-2xl font-semibold text-[#c9a45c] mt-1">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">MRR SaaS</p>
+          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1.5">
             {formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale)}
           </p>
         </div>
-        <div className="surface-card rounded-lg p-4">
-          <p className="text-xs text-[#a19d94]">Barberías Activas</p>
-          <p className="font-serif text-2xl font-semibold mt-1">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Barberías Activas</p>
+          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
             {metrics.activeTenantsCount}{" "}
-            <span className="text-xs text-[#a19d94] font-sans">
+            <span className="text-xs text-[#86868b] font-normal">
               ({metrics.suspendedTenantsCount} susp.)
             </span>
           </p>
         </div>
-        <div className="surface-card rounded-lg p-4">
-          <p className="text-xs text-[#a19d94]">Usuarios Globales</p>
-          <p className="font-serif text-2xl font-semibold mt-1">{metrics.totalUsersCount}</p>
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Usuarios Globales</p>
+          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+            {metrics.totalUsersCount}
+          </p>
         </div>
-        <div className="surface-card rounded-lg p-4">
-          <p className="text-xs text-[#a19d94]">Citas Procesadas</p>
-          <p className="font-serif text-2xl font-semibold mt-1">{metrics.totalAppointmentsCount}</p>
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">Citas Procesadas</p>
+          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+            {metrics.totalAppointmentsCount}
+          </p>
         </div>
-        <div className="surface-card rounded-lg p-4">
-          <p className="text-xs text-[#a19d94]">GMV POS Global</p>
-          <p className="font-serif text-2xl font-semibold text-[#dfbe7a] mt-1">
+        <div className="surface-card rounded-2xl p-5">
+          <p className="text-xs font-medium text-[#86868b]">GMV POS Global</p>
+          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#e6c88a] tabular-nums mt-1.5">
             {formatCurrency(
               metrics.globalPosVolumeCents,
               settings.defaultCurrency,
@@ -265,13 +269,13 @@ export function AdminDashboardClient({
       </div>
 
       {feedback && (
-        <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a]">
+        <div className="rounded-2xl border border-[#d4b06a]/30 bg-[#d4b06a]/10 px-4 py-3 text-xs text-[#e6c88a]">
           {feedback}
         </div>
       )}
 
-      {/* Admin Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-white/[0.08] pb-3">
+      {/* Admin Tabs — Apple Pill Bar */}
+      <div className="flex flex-wrap gap-2 border-b border-white/[0.08] pb-4">
         {[
           { id: "tenants", label: "Barberías / Soporte", icon: <Building2 className="h-4 w-4" /> },
           { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
@@ -284,8 +288,10 @@ export function AdminDashboardClient({
             key={t.id}
             type="button"
             onClick={() => setTab(t.id as AdminTab)}
-            className={`px-4 py-2 rounded-md text-xs font-medium flex items-center gap-2 ${
-              tab === t.id ? "bg-[#c9a45c] text-[#09090b] font-semibold" : "btn-ghost text-[#a19d94]"
+            className={`px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 transition-all ${
+              tab === t.id
+                ? "bg-[#f5f5f7] text-black font-semibold shadow-sm"
+                : "btn-ghost text-[#86868b] hover:text-[#f5f5f7]"
             }`}
           >
             {t.icon}
