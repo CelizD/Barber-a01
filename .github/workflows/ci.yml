@@ -59,6 +59,7 @@ jobs:
           npx tsx scripts/seed-phase2.ts
           npx tsx scripts/seed-phase3.ts
           npx tsx scripts/seed-phase4.ts
+          npx tsx scripts/seed-memberships.ts
 
       - name: Run full verification (lint, typecheck, test, build)
         run: pnpm check:all

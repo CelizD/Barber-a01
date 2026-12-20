@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { and, desc, eq, or } from "drizzle-orm";
-import { Calendar, Gift, Plus, Star } from "lucide-react";
+import { Calendar, Crown, Gift, Plus, Star } from "lucide-react";
 import { db } from "@/db";
 import {
   appointments,
@@ -14,6 +14,7 @@ import {
 } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
 import { formatCurrency } from "@/lib/format";
+import { getClientActiveMembership } from "@/modules/memberships/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ export default async function ClientDashboardPage() {
         .limit(40)
     : [];
 
-  const [clientReviews, loyaltyTxs] = clientRecord
+  const [clientReviews, loyaltyTxs, activeMembership] = clientRecord
     ? await Promise.all([
         db
           .select({
@@ -85,8 +86,9 @@ export default async function ClientDashboardPage() {
               eq(loyaltyTransactions.clientId, clientRecord.id),
             ),
           ),
+        getClientActiveMembership(tenant.id, clientRecord.id),
       ])
-    : [[], []];
+    : [[], [], null];
 
   const ratingByAppointment = new Map(clientReviews.map((r) => [r.appointmentId, r.rating]));
   const pointsBalance = Math.max(
@@ -152,6 +154,34 @@ export default async function ClientDashboardPage() {
             </p>
           </div>
         </div>
+
+        {activeMembership && (
+          <section className="rounded-xl border border-[#c9a45c]/35 bg-[#c9a45c]/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-[0.18em] text-[#c9a45c] font-semibold flex items-center gap-1.5">
+                <Crown className="h-4 w-4" />
+                Membresía Club VIP Activa
+              </p>
+              <h2 className="font-serif text-2xl font-semibold text-[#f4f1ea] mt-1">
+                {activeMembership.planName}
+              </h2>
+              <p className="text-xs text-[#dfbe7a] mt-1">
+                {activeMembership.isUnlimited
+                  ? "Usos ilimitados incluidos este mes"
+                  : `${activeMembership.creditsRemaining ?? 0} de ${activeMembership.includedCredits ?? 0} usos restantes`}{" "}
+                · Próxima renovación:{" "}
+                {activeMembership.currentPeriodEnd.toLocaleDateString(tenant.locale)} (
+                {activeMembership.autoRenew ? "Auto-renovación activa" : "Sin renovación automática"})
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <span className="font-serif text-2xl font-semibold text-[#c9a45c]">
+                {formatCurrency(activeMembership.priceCents, tenant.currency, tenant.locale)}
+              </span>
+              <span className="block text-[11px] text-[#a19d94]">mensual</span>
+            </div>
+          </section>
+        )}
 
         {/* Upcoming Appointments */}
         <section className="surface-card rounded-xl p-6 space-y-4">

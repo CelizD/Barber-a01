@@ -621,5 +621,90 @@ export const saasInvoices = pgTable(
   (t) => [index("saas_invoices_tenant_issued_idx").on(t.tenantId, t.issuedAt)],
 );
 
+// ============================================================================
+// Module 13: Client VIP Memberships (Monthly Plans, Credits & Auto-Renewal)
+// ============================================================================
+
+export type ClientMembershipStatus = "ACTIVE" | "PAUSED" | "CANCELLED" | "EXPIRED";
+export type MembershipUsageAction = "CONSUME" | "RENEW" | "ADJUST";
+
+export const membershipPlans = pgTable(
+  "membership_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 140 }).notNull(),
+    description: text("description"),
+    priceCents: integer("price_cents").notNull(),
+    currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
+    billingCycleDays: smallint("billing_cycle_days").notNull().default(30),
+    includedCredits: integer("included_credits"),
+    isUnlimited: boolean("is_unlimited").notNull().default(false),
+    benefitsJson: jsonb("benefits_json").$type<string[]>().notNull().default([]),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("membership_plans_tenant_idx").on(t.tenantId, t.isActive)],
+);
+
+export const clientMemberships = pgTable(
+  "client_memberships",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => membershipPlans.id, { onDelete: "restrict" }),
+    status: varchar("status", { length: 20 })
+      .$type<ClientMembershipStatus>()
+      .notNull()
+      .default("ACTIVE"),
+    creditsRemaining: integer("credits_remaining"),
+    autoRenew: boolean("auto_renew").notNull().default(true),
+    currentPeriodStart: timestamp("current_period_start", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }).notNull(),
+    renewalsCount: integer("renewals_count").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("client_memberships_tenant_status_idx").on(t.tenantId, t.status),
+    index("client_memberships_client_idx").on(t.clientId),
+  ],
+);
+
+export const membershipUsageLogs = pgTable(
+  "membership_usage_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    membershipId: uuid("membership_id")
+      .notNull()
+      .references(() => clientMemberships.id, { onDelete: "cascade" }),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, {
+      onDelete: "set null",
+    }),
+    action: varchar("action", { length: 16 }).$type<MembershipUsageAction>().notNull(),
+    creditsDelta: integer("credits_delta").notNull().default(0),
+    creditsAfter: integer("credits_after"),
+    notes: varchar("notes", { length: 200 }),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("membership_usage_logs_membership_idx").on(t.membershipId, t.createdAt)],
+);
+
+
 
 
