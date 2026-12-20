@@ -13,6 +13,7 @@ import {
   Flag,
   Megaphone,
   Package,
+  QrCode,
   Receipt,
   Scissors,
   Settings,
@@ -29,6 +30,7 @@ import type { ProductWithAlert } from "@/modules/inventory/service";
 import type { ClientLoyaltyBalance, OffPeakPromoShape } from "@/modules/marketing/service";
 import type { BusinessReport } from "@/modules/analytics/service";
 import type { ClientMembershipItem, MembershipPlanItem } from "@/modules/memberships/service";
+import type { WalkInEntryItem } from "@/modules/walkin/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
@@ -38,6 +40,7 @@ import { BranchesPanel } from "./BranchesPanel";
 import { ServicesPanel, type ServiceRow } from "./ServicesPanel";
 import { BarbersPanel, type BarberItem } from "./BarbersPanel";
 import { MembershipsPanel } from "./MembershipsPanel";
+import { WalkInPanel } from "./WalkInPanel";
 
 interface AppointmentRow {
   id: string;
@@ -163,10 +166,18 @@ interface Props {
     activeMembersCount: number;
     membershipMrrCents: number;
   };
+  initialWalkInQueue: {
+    entries: WalkInEntryItem[];
+    waitingCount: number;
+    estimatedNextWaitMinutes: number;
+    walkInUrl: string;
+    qrDataUrl: string;
+  };
 }
 
 type Tab =
   | "agenda"
+  | "walkin"
   | "pos"
   | "payroll"
   | "inventory"
@@ -197,6 +208,7 @@ export function OwnerDashboardClient({
   initialBusinessReport,
   initialBranchesData,
   initialMembershipsOverview,
+  initialWalkInQueue,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -312,6 +324,7 @@ export function OwnerDashboardClient({
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "agenda", label: "Agenda", icon: <Calendar className="h-4 w-4" /> },
+    { id: "walkin", label: "Fila Walk-in", icon: <QrCode className="h-4 w-4" /> },
     { id: "pos", label: "Caja y Pagos", icon: <Receipt className="h-4 w-4" /> },
     { id: "payroll", label: "Comisiones y Nómina", icon: <Wallet className="h-4 w-4" /> },
     {
@@ -841,6 +854,11 @@ export function OwnerDashboardClient({
           clients={clients}
           initialOverview={initialMembershipsOverview}
         />
+      )}
+
+      {/* TAB: WALK-IN QUEUE */}
+      {tab === "walkin" && (
+        <WalkInPanel tenantSlug={tenant.slug} initialQueue={initialWalkInQueue} />
       )}
     </div>
   );
