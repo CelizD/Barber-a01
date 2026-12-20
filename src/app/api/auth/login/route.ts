@@ -13,6 +13,7 @@ import {
   recordLoginFailure,
 } from "@/lib/auth/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
+import { isStaffHostname } from "@/lib/security/hosts";
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -51,6 +52,17 @@ export async function POST(request: Request) {
     }
 
     await clearLoginFailures(rateKey);
+
+    const reqHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    if (isStaffHostname(reqHost) && user.role !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        {
+          error:
+            "Este portal es exclusivo para Staff Vorantheus. Inicia sesión desde el dominio principal.",
+        },
+        { status: 403 },
+      );
+    }
 
     if (user.tenantId) {
       const [tenant] = await db
