@@ -15,7 +15,7 @@ export const metadata = {
 };
 
 export default async function RegistroPage(props: {
-  searchParams: Promise<{ voucher?: string; plan?: string }>;
+  searchParams: Promise<{ voucher?: string; plan?: string; ref?: string }>;
 }) {
   const search = await props.searchParams;
   const [plans, [settings]] = await Promise.all([
@@ -69,6 +69,7 @@ export default async function RegistroPage(props: {
           locale={settings?.defaultLocale ?? "es-MX"}
           initialVoucher={search.voucher ?? ""}
           initialPlan={search.plan ?? "pro"}
+          initialReferralCode={search.ref ?? ""}
         />
       </main>
     </div>

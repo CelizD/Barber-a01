@@ -1150,6 +1150,129 @@ export const saasAnnouncements = pgTable(
   (t) => [index("saas_announcements_active_idx").on(t.isActive, t.createdAt)],
 );
 
+// ============================================================================
+// Staff OS v2.0 Phase 2: Support Tickets, KB, Notification Templates & Affiliates
+// ============================================================================
+
+export type TicketCategory = "BILLING" | "TECHNICAL" | "ACCOUNT" | "FEATURE" | "OTHER";
+export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+export type TicketStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
+export type ReferralCommissionStatus = "PENDING" | "APPROVED" | "PAID";
+
+export const saasSupportTickets = pgTable(
+  "saas_support_tickets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    assignedStaffUserId: uuid("assigned_staff_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    category: varchar("category", { length: 32 })
+      .$type<TicketCategory>()
+      .notNull()
+      .default("TECHNICAL"),
+    priority: varchar("priority", { length: 16 })
+      .$type<TicketPriority>()
+      .notNull()
+      .default("MEDIUM"),
+    status: varchar("status", { length: 20 })
+      .$type<TicketStatus>()
+      .notNull()
+      .default("OPEN"),
+    subject: varchar("subject", { length: 180 }).notNull(),
+    firstResponseAt: timestamp("first_response_at", { withTimezone: true }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    satisfactionRating: smallint("satisfaction_rating"),
+    satisfactionComment: text("satisfaction_comment"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_support_tickets_tenant_status_idx").on(t.tenantId, t.status, t.createdAt)],
+);
+
+export const saasTicketMessages = pgTable(
+  "saas_ticket_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => saasSupportTickets.id, { onDelete: "cascade" }),
+    senderUserId: uuid("sender_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    senderRole: varchar("sender_role", { length: 16 }).notNull().default("OWNER"),
+    body: text("body").notNull(),
+    attachmentUrl: text("attachment_url"),
+    isInternalNote: boolean("is_internal_note").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_ticket_messages_ticket_idx").on(t.ticketId, t.createdAt)],
+);
+
+export const saasKbArticles = pgTable("saas_kb_articles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  slug: varchar("slug", { length: 120 }).notNull().unique(),
+  category: varchar("category", { length: 64 }).notNull().default("Primeros pasos"),
+  title: varchar("title", { length: 180 }).notNull(),
+  content: text("content").notNull(),
+  isPublished: boolean("is_published").notNull().default(true),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const saasNotificationTemplates = pgTable("saas_notification_templates", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: varchar("code", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 120 }).notNull(),
+  channel: varchar("channel", { length: 16 }).notNull().default("EMAIL"),
+  subject: varchar("subject", { length: 180 }).notNull(),
+  bodyTemplate: text("body_template").notNull(),
+  variablesJson: jsonb("variables_json").$type<string[]>().notNull().default([]),
+  isActive: boolean("is_active").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const saasAffiliates = pgTable("saas_affiliates", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: varchar("name", { length: 140 }).notNull(),
+  email: varchar("email", { length: 180 }).notNull().unique(),
+  referralCode: varchar("referral_code", { length: 48 }).notNull().unique(),
+  commissionPercent: smallint("commission_percent").notNull().default(20),
+  isActive: boolean("is_active").notNull().default(true),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const saasAffiliateReferrals = pgTable(
+  "saas_affiliate_referrals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    affiliateId: uuid("affiliate_id")
+      .notNull()
+      .references(() => saasAffiliates.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    subscriptionAmountCents: integer("subscription_amount_cents").notNull().default(0),
+    commissionCents: integer("commission_cents").notNull().default(0),
+    status: varchar("status", { length: 16 })
+      .$type<ReferralCommissionStatus>()
+      .notNull()
+      .default("PENDING"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("saas_affiliate_referrals_aff_idx").on(t.affiliateId, t.status)],
+);
+
 
 
 

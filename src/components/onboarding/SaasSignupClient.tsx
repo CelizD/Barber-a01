@@ -23,12 +23,14 @@ export function SaasSignupClient({
   locale,
   initialVoucher,
   initialPlan,
+  initialReferralCode = "",
 }: {
   plans: PlanOption[];
   trialDays: number;
   locale: string;
   initialVoucher: string;
   initialPlan: string;
+  initialReferralCode?: string;
 }) {
   const router = useRouter();
   const [cycle, setCycle] = useState<BillingCycle>("ANNUAL");
@@ -105,6 +107,7 @@ export function SaasSignupClient({
           planCode,
           billingCycle: cycle,
           voucherCode: voucherCode.trim() || undefined,
+          referralCode: initialReferralCode.trim() || undefined,
         }),
       });
       const data = await res.json();

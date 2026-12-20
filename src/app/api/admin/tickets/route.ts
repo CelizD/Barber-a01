@@ -1,0 +1,162 @@
+import { NextResponse } from "next/server";
+import { desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { saasSupportTickets, saasTicketMessages, tenants } from "@/db/schema";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { recordAuditLog } from "@/lib/audit";
+
+const createSchema = z.object({
+  tenantId: z.string().uuid(),
+  subject: z.string().min(3).max(180),
+  message: z.string().min(3).max(4000),
+  category: z.enum(["BILLING", "TECHNICAL", "ACCOUNT", "FEATURE", "OTHER"]).default("TECHNICAL"),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
+});
+
+const patchSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]).optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  assignedStaffUserId: z.string().uuid().nullable().optional(),
+});
+
+export async function GET() {
+  const auth = await requireStaffPermission("tenants:read");
+  if ("error" in auth) return auth.error;
+
+  const rows = await db
+    .select({
+      id: saasSupportTickets.id,
+      tenantId: saasSupportTickets.tenantId,
+      tenantName: tenants.name,
+      tenantSlug: tenants.slug,
+      category: saasSupportTickets.category,
+      priority: saasSupportTickets.priority,
+      status: saasSupportTickets.status,
+      subject: saasSupportTickets.subject,
+      firstResponseAt: saasSupportTickets.firstResponseAt,
+      resolvedAt: saasSupportTickets.resolvedAt,
+      satisfactionRating: saasSupportTickets.satisfactionRating,
+      createdAt: saasSupportTickets.createdAt,
+      updatedAt: saasSupportTickets.updatedAt,
+    })
+    .from(saasSupportTickets)
+    .innerJoin(tenants, eq(saasSupportTickets.tenantId, tenants.id))
+    .orderBy(desc(saasSupportTickets.updatedAt))
+    .limit(100);
+
+  const responded = rows.filter((r) => r.firstResponseAt);
+  const avgFirstResponseMinutes =
+    responded.length > 0
+      ? Math.round(
+          responded.reduce(
+            (acc, r) => acc + (r.firstResponseAt!.getTime() - r.createdAt.getTime()) / 60000,
+            0,
+          ) / responded.length,
+        )
+      : 0;
+
+  const rated = rows.filter((r) => r.satisfactionRating !== null);
+  const avgSatisfaction =
+    rated.length > 0
+      ? Number(
+          (
+            rated.reduce((acc, r) => acc + (r.satisfactionRating ?? 0), 0) / rated.length
+          ).toFixed(1),
+        )
+      : null;
+
+  return NextResponse.json({
+    sla: {
+      openCount: rows.filter((r) => r.status === "OPEN" || r.status === "IN_PROGRESS").length,
+      resolvedCount: rows.filter((r) => r.status === "RESOLVED" || r.status === "CLOSED").length,
+      avgFirstResponseMinutes,
+      avgSatisfaction,
+    },
+    tickets: rows.map((r) => ({
+      ...r,
+      firstResponseAt: r.firstResponseAt?.toISOString() ?? null,
+      resolvedAt: r.resolvedAt?.toISOString() ?? null,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    })),
+  });
+}
+
+export async function POST(request: Request) {
+  const auth = await requireStaffPermission("tenants:read");
+  if ("error" in auth) return auth.error;
+
+  const body = await request.json();
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos del ticket inválidos" }, { status: 400 });
+  }
+
+  const now = new Date();
+  const created = await db.transaction(async (tx) => {
+    const [ticket] = await tx
+      .insert(saasSupportTickets)
+      .values({
+        tenantId: parsed.data.tenantId,
+        createdByUserId: auth.session.sub,
+        assignedStaffUserId: auth.session.sub,
+        category: parsed.data.category,
+        priority: parsed.data.priority,
+        status: "IN_PROGRESS",
+        subject: parsed.data.subject.trim(),
+        firstResponseAt: now,
+      })
+      .returning();
+
+    await tx.insert(saasTicketMessages).values({
+      ticketId: ticket.id,
+      senderUserId: auth.session.sub,
+      senderRole: "STAFF",
+      body: parsed.data.message.trim(),
+    });
+
+    return ticket;
+  });
+
+  await recordAuditLog({
+    tenantId: parsed.data.tenantId,
+    actorUserId: auth.session.sub,
+    action: "STAFF_TICKET_CREATED",
+    entityType: "saas_support_ticket",
+    entityId: created.id,
+  });
+
+  return NextResponse.json({ ok: true, ticket: created }, { status: 201 });
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireStaffPermission("tenants:read");
+  if ("error" in auth) return auth.error;
+
+  const body = await request.json();
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Actualización de ticket inválida" }, { status: 400 });
+  }
+
+  const updateFields: Record<string, unknown> = { updatedAt: new Date() };
+  if (parsed.data.status) {
+    updateFields.status = parsed.data.status;
+    if (parsed.data.status === "RESOLVED" || parsed.data.status === "CLOSED") {
+      updateFields.resolvedAt = new Date();
+    }
+  }
+  if (parsed.data.priority) updateFields.priority = parsed.data.priority;
+  if (parsed.data.assignedStaffUserId !== undefined) {
+    updateFields.assignedStaffUserId = parsed.data.assignedStaffUserId;
+  }
+
+  await db
+    .update(saasSupportTickets)
+    .set(updateFields)
+    .where(eq(saasSupportTickets.id, parsed.data.id));
+
+  return NextResponse.json({ ok: true });
+}

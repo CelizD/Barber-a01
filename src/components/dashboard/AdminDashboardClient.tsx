@@ -6,13 +6,18 @@ import { useRouter } from "next/navigation";
 import {
   Activity,
   BarChart3,
+  BookOpen,
   Building2,
   CreditCard,
   Eye,
+  FileSpreadsheet,
   Gift,
   Globe,
+  Handshake,
   Headphones,
   KeyRound,
+  Mail,
+  MessageSquare,
   Plus,
   Server,
   ShieldAlert,
@@ -27,6 +32,10 @@ import { StaffVouchersPanel } from "./StaffVouchersPanel";
 import { StaffFeatureFlagsPanel } from "./StaffFeatureFlagsPanel";
 import { StaffInfrastructurePanel } from "./StaffInfrastructurePanel";
 import { StaffTenant360Modal } from "./StaffTenant360Modal";
+import { StaffSupportPanel } from "./StaffSupportPanel";
+import { StaffTemplatesPanel } from "./StaffTemplatesPanel";
+import { StaffAffiliatesPanel } from "./StaffAffiliatesPanel";
+import { StaffReportsPanel } from "./StaffReportsPanel";
 import { useDashboardMobileNav } from "./DashboardShell";
 
 interface TenantRow {
@@ -108,6 +117,11 @@ type AdminTab =
   | "billing"
   | "feature_flags"
   | "vouchers"
+  | "affiliates"
+  | "reports"
+  | "support"
+  | "kb"
+  | "templates"
   | "infrastructure"
   | "users"
   | "security_2fa"
@@ -158,10 +172,20 @@ export function AdminDashboardClient({
           title: "02. Crecimiento Comercial",
           items: [
             { id: "vouchers", label: "Vouchers y Tarjetas 2.0", icon: <Gift className="h-4 w-4" /> },
+            { id: "affiliates", label: "Referidos y Afiliados", icon: <Handshake className="h-4 w-4" /> },
+            { id: "reports", label: "Reportes CSV / PDF", icon: <FileSpreadsheet className="h-4 w-4" /> },
           ],
         },
         {
-          title: "03. Seguridad y Control",
+          title: "03. Atención y Soporte",
+          items: [
+            { id: "support", label: "Tickets y Chat", icon: <MessageSquare className="h-4 w-4" /> },
+            { id: "kb", label: "Base de Conocimientos", icon: <BookOpen className="h-4 w-4" /> },
+            { id: "templates", label: "Plantillas de Correo", icon: <Mail className="h-4 w-4" /> },
+          ],
+        },
+        {
+          title: "04. Seguridad y Control",
           items: [
             { id: "users", label: "Usuarios y Operadores", icon: <Users className="h-4 w-4" /> },
             { id: "security_2fa", label: "Seguridad 2FA y Clave", icon: <ShieldCheck className="h-4 w-4" /> },
@@ -170,9 +194,14 @@ export function AdminDashboardClient({
           ],
         },
         {
-          title: "04. Infraestructura y Config",
+          title: "05. Infraestructura",
           items: [
             { id: "infrastructure", label: "Servicios y Anuncios", icon: <Server className="h-4 w-4" /> },
+          ],
+        },
+        {
+          title: "06. Configuración",
+          items: [
             { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           ],
         },
@@ -421,6 +450,26 @@ export function AdminDashboardClient({
       )}
 
       {tab === "vouchers" && <StaffVouchersPanel />}
+      {tab === "affiliates" && (
+        <StaffAffiliatesPanel
+          currency={settings.defaultCurrency}
+          locale={settings.defaultLocale}
+        />
+      )}
+      {tab === "reports" && <StaffReportsPanel />}
+      {tab === "support" && (
+        <StaffSupportPanel
+          tenants={tenants.map((t) => ({ id: t.id, name: t.name }))}
+          initialSubTab="tickets"
+        />
+      )}
+      {tab === "kb" && (
+        <StaffSupportPanel
+          tenants={tenants.map((t) => ({ id: t.id, name: t.name }))}
+          initialSubTab="kb"
+        />
+      )}
+      {tab === "templates" && <StaffTemplatesPanel />}
       {tab === "feature_flags" && <StaffFeatureFlagsPanel />}
       {tab === "infrastructure" && <StaffInfrastructurePanel />}
       {tab === "sessions" && <AdminTwoFactorPanel initialView="sessions" />}
