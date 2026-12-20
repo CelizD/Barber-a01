@@ -7,6 +7,8 @@ import { getBarberRankings, listTenantReviews } from "@/modules/reviews/service"
 import { getCurrentShiftSummary, listRecentPosSales } from "@/modules/pos/service";
 import { getPayrollReport, listRecentPayouts } from "@/modules/payroll/service";
 import { listInventory } from "@/modules/inventory/service";
+import { getMarketingOverview } from "@/modules/marketing/service";
+import { getBusinessReports } from "@/modules/analytics/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { OwnerDashboardClient } from "@/components/dashboard/OwnerDashboardClient";
 
@@ -36,6 +38,8 @@ export default async function OwnerDashboardPage() {
     payrollReport,
     recentPayouts,
     inventoryData,
+    marketingOverview,
+    businessReport,
   ] = await Promise.all([
     db
       .select({
@@ -71,6 +75,8 @@ export default async function OwnerDashboardPage() {
     getPayrollReport({ tenantId: tenant.id, period: "month" }),
     listRecentPayouts(tenant.id),
     listInventory(tenant.id),
+    getMarketingOverview(tenant.id),
+    getBusinessReports({ tenantId: tenant.id, period: "month" }),
   ]);
 
   return (
@@ -104,6 +110,8 @@ export default async function OwnerDashboardPage() {
           paidAt: p.paidAt.toISOString(),
         }))}
         initialProducts={inventoryData.products}
+        initialMarketingOverview={marketingOverview}
+        initialBusinessReport={businessReport}
       />
     </DashboardShell>
   );

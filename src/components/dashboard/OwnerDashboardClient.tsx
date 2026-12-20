@@ -3,11 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
+  BarChart3,
   Calendar,
   Check,
   Eye,
   EyeOff,
   Flag,
+  Megaphone,
   Package,
   Plus,
   Receipt,
@@ -22,9 +24,13 @@ import type { BarberRankingRow, RankingPeriod, RankingSortBy } from "@/modules/r
 import type { DailyCashSummary } from "@/modules/pos/service";
 import type { BarberPayrollRow } from "@/modules/payroll/service";
 import type { ProductWithAlert } from "@/modules/inventory/service";
+import type { ClientLoyaltyBalance, OffPeakPromoShape } from "@/modules/marketing/service";
+import type { BusinessReport } from "@/modules/analytics/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
+import { MarketingPanel } from "./MarketingPanel";
+import { ReportsPanel } from "./ReportsPanel";
 
 interface AppointmentRow {
   id: string;
@@ -116,6 +122,29 @@ interface Props {
   initialPayrollRows: BarberPayrollRow[];
   initialPayouts: PayoutRow[];
   initialProducts: ProductWithAlert[];
+  initialMarketingOverview: {
+    rewards: {
+      id: string;
+      name: string;
+      description: string | null;
+      pointsRequired: number;
+      discountPercent: number;
+    }[];
+    balances: ClientLoyaltyBalance[];
+    promos: OffPeakPromoShape[];
+    campaigns: {
+      id: string;
+      name: string;
+      type: string;
+      channel: string;
+      messageBody: string;
+      recipientsCount: number;
+      status: string;
+      sentAt: string;
+    }[];
+    inactiveClientsCount: number;
+  };
+  initialBusinessReport: BusinessReport;
 }
 
 type Tab =
@@ -123,6 +152,8 @@ type Tab =
   | "pos"
   | "payroll"
   | "inventory"
+  | "marketing"
+  | "reports"
   | "barbers"
   | "clients"
   | "rankings"
@@ -140,6 +171,8 @@ export function OwnerDashboardClient({
   initialPayrollRows,
   initialPayouts,
   initialProducts,
+  initialMarketingOverview,
+  initialBusinessReport,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -287,6 +320,8 @@ export function OwnerDashboardClient({
       label: lowStockCount > 0 ? `Inventario (${lowStockCount} bajo)` : "Inventario",
       icon: <Package className="h-4 w-4" />,
     },
+    { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
+    { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
@@ -819,6 +854,23 @@ export function OwnerDashboardClient({
           locale={tenant.locale}
           initialProducts={products}
           onInventoryUpdated={setProducts}
+        />
+      )}
+
+      {/* TAB: MARKETING & LOYALTY */}
+      {tab === "marketing" && (
+        <MarketingPanel
+          locale={tenant.locale}
+          initialOverview={initialMarketingOverview}
+        />
+      )}
+
+      {/* TAB: REPORTS */}
+      {tab === "reports" && (
+        <ReportsPanel
+          currency={tenant.currency}
+          locale={tenant.locale}
+          initialReport={initialBusinessReport}
         />
       )}
     </div>
