@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { evaluateHostRoutePolicy } from "@/lib/security/hosts";
+import { evaluateHostRoutePolicy, verifyStaffBasicAuth } from "@/lib/security/hosts";
 
 function applyStaffSecurityHeaders(response: NextResponse): NextResponse {
   response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
@@ -13,6 +13,19 @@ export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   const decision = evaluateHostRoutePolicy({ host, pathname });
+
+  if (decision.isStaff && pathname !== "/api/health") {
+    const basicCheck = verifyStaffBasicAuth(request.headers.get("authorization"));
+    if (basicCheck.required && !basicCheck.authorized) {
+      const res = new NextResponse("Acceso restringido a Staff", {
+        status: 401,
+        headers: {
+          "WWW-Authenticate": 'Basic realm="Vorantheus Staff", charset="UTF-8"',
+        },
+      });
+      return applyStaffSecurityHeaders(res);
+    }
+  }
 
   if (decision.action === "block") {
     const res = NextResponse.json({ error: decision.message }, { status: decision.status });

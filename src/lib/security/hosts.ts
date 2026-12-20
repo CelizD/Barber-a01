@@ -18,7 +18,51 @@ export function isStaffHostname(
     configuredStaffHost !== undefined ? configuredStaffHost : getConfiguredStaffHost();
   // When STAFF_APP_HOST is configured it is the single source of truth.
   if (staffHost) return host === normalizeHost(staffHost);
-  return host.startsWith("staff.");
+  return host.startsWith("staff.") || host.startsWith("staff-");
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+export function verifyStaffBasicAuth(
+  authorizationHeader: string | null | undefined,
+  expectedUser?: string | null,
+  expectedPass?: string | null,
+): { required: boolean; authorized: boolean } {
+  const user =
+    expectedUser !== undefined ? expectedUser?.trim() : process.env.STAFF_BASIC_USER?.trim();
+  const pass =
+    expectedPass !== undefined ? expectedPass : process.env.STAFF_BASIC_PASS;
+
+  if (!user || !pass) {
+    return { required: false, authorized: true };
+  }
+
+  if (!authorizationHeader || !authorizationHeader.startsWith("Basic ")) {
+    return { required: true, authorized: false };
+  }
+
+  try {
+    const encoded = authorizationHeader.slice("Basic ".length).trim();
+    const decoded = atob(encoded);
+    const separatorIdx = decoded.indexOf(":");
+    if (separatorIdx === -1) {
+      return { required: true, authorized: false };
+    }
+    const providedUser = decoded.slice(0, separatorIdx);
+    const providedPass = decoded.slice(separatorIdx + 1);
+    const userMatch = constantTimeEquals(providedUser, user);
+    const passMatch = constantTimeEquals(providedPass, pass);
+    return { required: true, authorized: userMatch && passMatch };
+  } catch {
+    return { required: true, authorized: false };
+  }
 }
 
 export type HostPolicyDecision =

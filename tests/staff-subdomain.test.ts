@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { evaluateHostRoutePolicy, isStaffHostname } from "@/lib/security/hosts";
+import {
+  evaluateHostRoutePolicy,
+  isStaffHostname,
+  verifyStaffBasicAuth,
+} from "@/lib/security/hosts";
 import { POST as loginPost } from "@/app/api/auth/login/route";
 
 describe("Staff Subdomain Isolation (staff.barber.vorantheus.com)", () => {
@@ -8,8 +12,35 @@ describe("Staff Subdomain Isolation (staff.barber.vorantheus.com)", () => {
   it("detects staff hostnames accurately", () => {
     expect(isStaffHostname("staff.barber.vorantheus.com", STAFF_HOST)).toBe(true);
     expect(isStaffHostname("STAFF.BARBER.VORANTHEUS.COM:443", STAFF_HOST)).toBe(true);
+    expect(isStaffHostname("staff-barber.vorantheus.com", null)).toBe(true);
     expect(isStaffHostname("barber.vorantheus.com", STAFF_HOST)).toBe(false);
     expect(isStaffHostname("localhost:3000", null)).toBe(false);
+  });
+
+  it("enforces optional Basic Auth gate when STAFF_BASIC_USER and STAFF_BASIC_PASS are configured", () => {
+    expect(verifyStaffBasicAuth(null, null, null)).toEqual({
+      required: false,
+      authorized: true,
+    });
+    expect(verifyStaffBasicAuth(null, "daniel", "s3cr3t")).toEqual({
+      required: true,
+      authorized: false,
+    });
+    const wrongHeader = `Basic ${btoa("daniel:wrong")}`;
+    expect(verifyStaffBasicAuth(wrongHeader, "daniel", "s3cr3t")).toEqual({
+      required: true,
+      authorized: false,
+    });
+    const malformedHeader = "Basic !!!not-base64!!!";
+    expect(verifyStaffBasicAuth(malformedHeader, "daniel", "s3cr3t")).toEqual({
+      required: true,
+      authorized: false,
+    });
+    const validHeader = `Basic ${btoa("daniel:s3cr3t")}`;
+    expect(verifyStaffBasicAuth(validHeader, "daniel", "s3cr3t")).toEqual({
+      required: true,
+      authorized: true,
+    });
   });
 
   it("isolates routes on staff.barber.vorantheus.com to admin/auth only", () => {
