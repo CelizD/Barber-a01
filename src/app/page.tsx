@@ -63,17 +63,23 @@ export default function HomePage() {
 
           <div className="mt-10 flex flex-wrap items-center justify-center gap-3.5">
             <Link
-              href="/b/vorantheus-club"
+              href="/registro"
               className="btn-apple-white px-7 py-3.5 rounded-full text-sm sm:text-[15px] flex items-center gap-2"
             >
-              Probar reserva 24/7
+              Empieza 7 días gratis
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
-              href="/login"
+              href="/b/vorantheus-club"
               className="btn-ghost px-7 py-3.5 rounded-full text-sm sm:text-[15px]"
             >
-              Entrar a paneles
+              Probar reserva 24/7
+            </Link>
+            <Link
+              href="/login"
+              className="text-sm text-[#86868b] hover:text-[#f5f5f7] px-3 py-2 transition-colors"
+            >
+              Entrar a paneles →
             </Link>
           </div>
 

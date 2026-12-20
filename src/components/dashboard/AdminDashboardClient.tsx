@@ -4,18 +4,29 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
+  BarChart3,
   Building2,
   CreditCard,
+  Eye,
+  Gift,
   Globe,
   Headphones,
+  KeyRound,
   Plus,
+  Server,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Users,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { GlobalSaasMetrics } from "@/modules/admin/service";
 import { AdminTwoFactorPanel } from "./AdminTwoFactorPanel";
+import { StaffVouchersPanel } from "./StaffVouchersPanel";
+import { StaffFeatureFlagsPanel } from "./StaffFeatureFlagsPanel";
+import { StaffInfrastructurePanel } from "./StaffInfrastructurePanel";
+import { StaffTenant360Modal } from "./StaffTenant360Modal";
 import { useDashboardMobileNav } from "./DashboardShell";
 
 interface TenantRow {
@@ -91,7 +102,18 @@ interface Props {
   initialAuditLogs: AuditRow[];
 }
 
-type AdminTab = "tenants" | "billing" | "users" | "security_2fa" | "settings" | "audit";
+type AdminTab =
+  | "overview"
+  | "tenants"
+  | "billing"
+  | "feature_flags"
+  | "vouchers"
+  | "infrastructure"
+  | "users"
+  | "security_2fa"
+  | "sessions"
+  | "settings"
+  | "audit";
 
 export function AdminDashboardClient({
   metrics,
@@ -105,7 +127,8 @@ export function AdminDashboardClient({
 }: Props) {
   const router = useRouter();
   const { setMobileNav } = useDashboardMobileNav();
-  const [tab, setTab] = useState<AdminTab>("tenants");
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const [inspectedTenantId, setInspectedTenantId] = useState<string | null>(null);
   const [tenants, setTenants] = useState(initialTenants);
   const [users, setUsers] = useState(initialUsers);
   const [subscriptions, setSubscriptions] = useState(initialSubscriptions);
@@ -123,19 +146,34 @@ export function AdminDashboardClient({
       },
       groups: [
         {
-          title: "Plataforma SaaS",
+          title: "01. Operación SaaS",
           items: [
-            { id: "tenants", label: "Barberías / Soporte", icon: <Building2 className="h-4 w-4" /> },
+            { id: "overview", label: "Resumen ejecutivo", icon: <BarChart3 className="h-4 w-4" /> },
+            { id: "tenants", label: "Barberías (Vista 360°)", icon: <Building2 className="h-4 w-4" /> },
             { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
-            { id: "users", label: "Usuarios y Roles", icon: <Users className="h-4 w-4" /> },
+            { id: "feature_flags", label: "Feature Flags", icon: <Sliders className="h-4 w-4" /> },
           ],
         },
         {
-          title: "Seguridad y Control",
+          title: "02. Crecimiento Comercial",
           items: [
-            { id: "security_2fa", label: "Seguridad 2FA (QR)", icon: <ShieldCheck className="h-4 w-4" /> },
-            { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
+            { id: "vouchers", label: "Vouchers y Tarjetas 2.0", icon: <Gift className="h-4 w-4" /> },
+          ],
+        },
+        {
+          title: "03. Seguridad y Control",
+          items: [
+            { id: "users", label: "Usuarios y Operadores", icon: <Users className="h-4 w-4" /> },
+            { id: "security_2fa", label: "Seguridad 2FA y Clave", icon: <ShieldCheck className="h-4 w-4" /> },
+            { id: "sessions", label: "Sesiones y Dispositivos", icon: <KeyRound className="h-4 w-4" /> },
             { id: "audit", label: "Auditoría", icon: <ShieldAlert className="h-4 w-4" /> },
+          ],
+        },
+        {
+          title: "04. Infraestructura y Config",
+          items: [
+            { id: "infrastructure", label: "Servicios y Anuncios", icon: <Server className="h-4 w-4" /> },
+            { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           ],
         },
       ],
@@ -307,6 +345,86 @@ export function AdminDashboardClient({
         </div>
       )}
 
+      {/* TAB: EXECUTIVE OVERVIEW */}
+      {tab === "overview" && (
+        <section className="space-y-6">
+          <div className="pb-4 border-b border-white/[0.1] flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-semibold tracking-[-0.025em] flex items-center gap-2">
+                <Activity className="h-5 w-5 text-[#d4b06a]" />
+                Centro de Operaciones SaaS
+              </h2>
+              <p className="text-xs text-[#86868b] mt-1">
+                ARR proyectado, salud de suscripciones e ingresos por plan en tiempo real.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab("vouchers")}
+              className="btn-apple-white px-4 py-2 rounded-full text-xs"
+            >
+              Crear tarjeta / credenciales
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.1] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.1] text-xs">
+            <div className="py-4 lg:px-4 first:lg:pl-0">
+              <p className="text-[#86868b]">ARR Proyectado (MRR × 12)</p>
+              <p className="text-2xl font-semibold text-[#d4b06a] tabular-nums mt-1">
+                {formatCurrency(metrics.mrrCents * 12, settings.defaultCurrency, settings.defaultLocale)}
+              </p>
+            </div>
+            <div className="py-4 lg:px-4">
+              <p className="text-[#86868b]">Pruebas activas (TRIALING)</p>
+              <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
+                {subscriptions.filter((s) => s.status === "TRIALING").length}
+              </p>
+            </div>
+            <div className="py-4 lg:px-4">
+              <p className="text-[#86868b]">Tasa de suspensión</p>
+              <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
+                {tenants.length > 0
+                  ? `${((metrics.suspendedTenantsCount / tenants.length) * 100).toFixed(1)}%`
+                  : "0%"}
+              </p>
+            </div>
+            <div className="py-4 lg:px-4 last:lg:pr-0">
+              <p className="text-[#86868b]">Facturas emitidas</p>
+              <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
+                {invoices.length}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[#86868b]">Distribución de barberías por plan</p>
+            <div className="border-y border-white/[0.1] divide-y divide-white/[0.08] text-xs">
+              {initialPlans.map((p) => {
+                const count = subscriptions.filter((s) => s.planCode === p.code).length;
+                return (
+                  <div key={p.id} className="py-3.5 flex items-center justify-between">
+                    <span className="font-medium text-[#f5f5f7]">
+                      {p.name}{" "}
+                      <span className="text-[#86868b] font-normal">
+                        ({formatCurrency(p.priceCents, p.currency, settings.defaultLocale)}/mes)
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-[#d4b06a] font-semibold">
+                      {count} {count === 1 ? "barbería" : "barberías"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {tab === "vouchers" && <StaffVouchersPanel />}
+      {tab === "feature_flags" && <StaffFeatureFlagsPanel />}
+      {tab === "infrastructure" && <StaffInfrastructurePanel />}
+      {tab === "sessions" && <AdminTwoFactorPanel initialView="sessions" />}
+
       {/* TAB: TENANTS & ASSISTED SUPPORT */}
       {tab === "tenants" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -336,14 +454,22 @@ export function AdminDashboardClient({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link href={`/b/${t.slug}`} className="btn-ghost px-2.5 py-1 rounded text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setInspectedTenantId(t.id)}
+                    className="btn-ghost px-2.5 py-1 rounded-full text-xs flex items-center gap-1"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-[#d4b06a]" />
+                    Vista 360°
+                  </button>
+                  <Link href={`/b/${t.slug}`} className="btn-ghost px-2.5 py-1 rounded-full text-xs">
                     Portal
                   </Link>
                   {t.status === "ACTIVE" && (
                     <button
                       type="button"
                       onClick={() => handleImpersonate(t.id)}
-                      className="btn-ghost px-2.5 py-1 rounded text-xs text-[#dfbe7a] flex items-center gap-1"
+                      className="btn-ghost px-2.5 py-1 rounded-full text-xs text-[#dfbe7a] flex items-center gap-1"
                     >
                       <Headphones className="h-3.5 w-3.5" />
                       Soporte
@@ -353,7 +479,7 @@ export function AdminDashboardClient({
                     <button
                       type="button"
                       onClick={() => handleStatus(t.id, "SUSPENDED")}
-                      className="px-2.5 py-1 rounded text-xs border border-amber-500/30 text-amber-300 hover:bg-amber-500/10"
+                      className="px-2.5 py-1 rounded-full text-xs border border-amber-500/30 text-amber-300 hover:bg-amber-500/10"
                     >
                       Suspender
                     </button>
@@ -361,7 +487,7 @@ export function AdminDashboardClient({
                     <button
                       type="button"
                       onClick={() => handleStatus(t.id, "ACTIVE")}
-                      className="px-2.5 py-1 rounded text-xs border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10"
+                      className="px-2.5 py-1 rounded-full text-xs border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10"
                     >
                       Reactivar
                     </button>
@@ -370,6 +496,13 @@ export function AdminDashboardClient({
               </div>
             ))}
           </section>
+
+          {inspectedTenantId && (
+            <StaffTenant360Modal
+              tenantId={inspectedTenantId}
+              onClose={() => setInspectedTenantId(null)}
+            />
+          )}
 
           <form onSubmit={handleCreateTenant} className="lg:col-span-5 surface-card rounded-xl p-6 space-y-3.5 h-fit">
             <h3 className="font-serif text-xl font-semibold flex items-center gap-2">

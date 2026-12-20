@@ -1,0 +1,68 @@
+import { randomBytes } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { userRecoveryCodes } from "@/db/schema";
+import { hashPassword, verifyPassword } from "./password";
+
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateSingleCode(): string {
+  const bytes = randomBytes(8);
+  let out = "";
+  for (let i = 0; i < 8; i += 1) {
+    out += ALPHABET[bytes[i] % ALPHABET.length];
+  }
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
+export async function generateRecoveryCodesForUser(
+  userId: string,
+  count = 8,
+): Promise<string[]> {
+  const plainCodes: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    plainCodes.push(generateSingleCode());
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(userRecoveryCodes).where(eq(userRecoveryCodes.userId, userId));
+    await tx.insert(userRecoveryCodes).values(
+      plainCodes.map((code) => ({
+        userId,
+        codeHash: hashPassword(code.replace(/-/g, "").toUpperCase()),
+      })),
+    );
+  });
+
+  return plainCodes;
+}
+
+export async function countRemainingRecoveryCodes(userId: string): Promise<number> {
+  const rows = await db
+    .select({ id: userRecoveryCodes.id })
+    .from(userRecoveryCodes)
+    .where(and(eq(userRecoveryCodes.userId, userId), isNull(userRecoveryCodes.usedAt)));
+  return rows.length;
+}
+
+export async function consumeRecoveryCode(userId: string, rawCode: string): Promise<boolean> {
+  const normalized = rawCode.trim().replace(/-/g, "").toUpperCase();
+  if (normalized.length < 8) return false;
+
+  const unused = await db
+    .select()
+    .from(userRecoveryCodes)
+    .where(and(eq(userRecoveryCodes.userId, userId), isNull(userRecoveryCodes.usedAt)));
+
+  for (const row of unused) {
+    if (verifyPassword(normalized, row.codeHash)) {
+      await db
+        .update(userRecoveryCodes)
+        .set({ usedAt: new Date() })
+        .where(eq(userRecoveryCodes.id, row.id));
+      return true;
+    }
+  }
+
+  return false;
+}

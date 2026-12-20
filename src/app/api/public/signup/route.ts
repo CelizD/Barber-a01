@@ -1,0 +1,220 @@
+import { NextResponse } from "next/server";
+import { eq, sql } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import {
+  branches,
+  globalSettings,
+  saasPlans,
+  saasSubscriptions,
+  saasVoucherRedemptions,
+  saasVouchers,
+  tenants,
+  users,
+} from "@/db/schema";
+import { hashPassword } from "@/lib/auth/password";
+import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
+import { attachSessionCookie, recordUserSession } from "@/lib/auth/session";
+import { validateStrongPassword } from "@/lib/security/password-policy";
+import {
+  applyVoucherToQuote,
+  calculateCycleQuote,
+  computeTrialEndDate,
+  DEFAULT_TRIAL_DAYS,
+} from "@/modules/billing/pricing";
+import { validateSaasVoucher } from "@/modules/staff/vouchers";
+import { recordAuditLog } from "@/lib/audit";
+
+const signupSchema = z.object({
+  shopName: z.string().min(2).max(140),
+  slug: z
+    .string()
+    .min(3)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/, "La URL solo puede tener letras minúsculas, números y guiones."),
+  ownerName: z.string().min(2).max(140),
+  ownerEmail: z.string().email(),
+  password: z.string().min(10).max(128),
+  phone: z.string().max(32).optional(),
+  planCode: z.string().min(1).max(40).default("pro"),
+  billingCycle: z.enum(["MONTHLY", "SEMIANNUAL", "ANNUAL"]).default("MONTHLY"),
+  voucherCode: z.string().max(64).optional(),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = signupSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Datos de registro inválidos." },
+        { status: 400 },
+      );
+    }
+
+    const pwdCheck = validateStrongPassword(parsed.data.password);
+    if (!pwdCheck.valid) {
+      return NextResponse.json({ error: pwdCheck.errors.join(" ") }, { status: 400 });
+    }
+
+    const slug = parsed.data.slug.trim().toLowerCase();
+    const email = parsed.data.ownerEmail.trim().toLowerCase();
+
+    const [[existingTenant], [existingUser], [plan], [settings]] = await Promise.all([
+      db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1),
+      db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1),
+      db.select().from(saasPlans).where(eq(saasPlans.code, parsed.data.planCode)).limit(1),
+      db.select().from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
+    ]);
+
+    if (existingTenant) {
+      return NextResponse.json(
+        { error: "Esa URL de barbería ya está en uso. Prueba con otro nombre." },
+        { status: 409 },
+      );
+    }
+    if (existingUser) {
+      return NextResponse.json(
+        { error: "Ya existe una cuenta registrada con ese correo electrónico." },
+        { status: 409 },
+      );
+    }
+    if (!plan) {
+      return NextResponse.json({ error: "Plan SaaS no encontrado." }, { status: 400 });
+    }
+
+    const quote = calculateCycleQuote(plan.priceCents, parsed.data.billingCycle);
+    let effectivePriceCents = quote.billedTotalCents;
+    let extraFreeDays = 0;
+    let validVoucherId: string | null = null;
+
+    if (parsed.data.voucherCode?.trim()) {
+      const check = await validateSaasVoucher({
+        code: parsed.data.voucherCode,
+        planCode: plan.code,
+      });
+      if (!check.valid) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      const applied = applyVoucherToQuote(quote, check.voucher);
+      effectivePriceCents = applied.finalTotalCents;
+      extraFreeDays = applied.extraFreeDays;
+      validVoucherId = check.voucher.id;
+    }
+
+    const trialDays = settings?.defaultTrialDays ?? DEFAULT_TRIAL_DAYS;
+    const now = new Date();
+    const trialEndsAt = computeTrialEndDate(now, trialDays, extraFreeDays);
+
+    const created = await db.transaction(async (tx) => {
+      const [tenant] = await tx
+        .insert(tenants)
+        .values({
+          slug,
+          name: parsed.data.shopName.trim(),
+          phone: parsed.data.phone?.trim() || null,
+          planId: plan.id,
+          currency: settings?.defaultCurrency ?? "MXN",
+          locale: settings?.defaultLocale ?? "es-MX",
+          timezone: settings?.defaultTimezone ?? "America/Mexico_City",
+          status: "ACTIVE",
+        })
+        .returning();
+
+      await tx.insert(branches).values({
+        tenantId: tenant.id,
+        name: "Sucursal Principal",
+        isPrimary: true,
+        isActive: true,
+      });
+
+      const [owner] = await tx
+        .insert(users)
+        .values({
+          tenantId: tenant.id,
+          email,
+          passwordHash: hashPassword(parsed.data.password),
+          fullName: parsed.data.ownerName.trim(),
+          role: "OWNER",
+          isActive: true,
+        })
+        .returning();
+
+      await tx.insert(saasSubscriptions).values({
+        tenantId: tenant.id,
+        planId: plan.id,
+        status: "TRIALING",
+        billingCycle: parsed.data.billingCycle,
+        trialEndsAt,
+        effectivePriceCents,
+        appliedVoucherId: validVoucherId,
+        currentPeriodStart: now,
+        currentPeriodEnd: trialEndsAt,
+      });
+
+      if (validVoucherId) {
+        await tx.insert(saasVoucherRedemptions).values({
+          voucherId: validVoucherId,
+          tenantId: tenant.id,
+        });
+        await tx
+          .update(saasVouchers)
+          .set({ redemptionsCount: sql`${saasVouchers.redemptionsCount} + 1` })
+          .where(eq(saasVouchers.id, validVoucherId));
+      }
+
+      return { tenant, owner };
+    });
+
+    const token = await signSessionToken({
+      sub: created.owner.id,
+      email: created.owner.email,
+      fullName: created.owner.fullName,
+      role: "OWNER",
+      tenantId: created.tenant.id,
+      twoFactorVerified: true,
+    });
+
+    const decoded = await verifySessionToken(token);
+    if (decoded?.jti) {
+      await recordUserSession({
+        jti: decoded.jti,
+        userId: created.owner.id,
+        request,
+        exp: decoded.exp,
+      });
+    }
+
+    await recordAuditLog({
+      tenantId: created.tenant.id,
+      actorUserId: created.owner.id,
+      action: "SAAS_TENANT_SELF_SIGNUP",
+      entityType: "tenant",
+      entityId: created.tenant.id,
+      metadata: {
+        planCode: plan.code,
+        billingCycle: parsed.data.billingCycle,
+        trialEndsAt: trialEndsAt.toISOString(),
+        voucherApplied: Boolean(validVoucherId),
+      },
+    });
+
+    const res = NextResponse.json(
+      {
+        ok: true,
+        tenant: { id: created.tenant.id, slug: created.tenant.slug, name: created.tenant.name },
+        trialEndsAt: trialEndsAt.toISOString(),
+        effectivePriceCents,
+      },
+      { status: 201 },
+    );
+    attachSessionCookie(res, token);
+    return res;
+  } catch (err) {
+    console.error("[public/signup] error:", err);
+    return NextResponse.json(
+      { error: "No fue posible crear tu barbería. Intenta nuevamente." },
+      { status: 500 },
+    );
+  }
+}
