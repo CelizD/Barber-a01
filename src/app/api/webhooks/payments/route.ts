@@ -1,83 +1,303 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, posSales, saasInvoices } from "@/db/schema";
+import {
+  appointments,
+  paymentWebhookEvents,
+  posSales,
+  saasInvoices,
+  tenants,
+} from "@/db/schema";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
 import { recordAuditLog } from "@/lib/audit";
 
-async function settleReference(referenceType: string, referenceId: string, provider: string) {
-  if (referenceType === "appointment_deposit") {
-    await db
-      .update(appointments)
-      .set({ depositStatus: "PAID", status: "CONFIRMED", updatedAt: new Date() })
-      .where(eq(appointments.id, referenceId));
-  } else if (referenceType === "pos_sale") {
-    await db
-      .update(posSales)
-      .set({ paymentStatus: "PAID" })
-      .where(eq(posSales.id, referenceId));
-  } else if (referenceType === "saas_invoice") {
-    await db
-      .update(saasInvoices)
-      .set({ status: "PAID", paidAt: new Date() })
-      .where(eq(saasInvoices.id, referenceId));
+class WebhookValidationError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "WebhookValidationError";
+    this.status = status;
+  }
+}
+
+function safeEqualSecret(provided: string | null, expected: string): boolean {
+  if (!provided) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+async function processVerifiedPaymentEvent(params: {
+  provider: "stripe" | "mercadopago";
+  eventId: string;
+  eventType: string;
+  referenceType: string;
+  referenceId: string;
+  paidAmountCents: number;
+  currency: string;
+}): Promise<{ duplicate: boolean; settled: boolean }> {
+  const normalizedCurrency = params.currency.trim().toUpperCase();
+
+  const outcome = await db.transaction(async (tx) => {
+    // 1. Strict idempotency guard
+    const inserted = await tx
+      .insert(paymentWebhookEvents)
+      .values({
+        provider: params.provider,
+        eventId: params.eventId,
+        eventType: params.eventType,
+        referenceType: params.referenceType,
+        referenceId: params.referenceId,
+        amountCents: params.paidAmountCents,
+        currency: normalizedCurrency,
+      })
+      .onConflictDoNothing()
+      .returning({ id: paymentWebhookEvents.id });
+
+    if (inserted.length === 0) {
+      return { duplicate: true, settled: false };
+    }
+
+    // 2. Verify reference exists, amount matches, and currency matches
+    if (params.referenceType === "appointment_deposit") {
+      const [row] = await tx
+        .select({
+          appt: appointments,
+          currency: tenants.currency,
+        })
+        .from(appointments)
+        .innerJoin(tenants, eq(tenants.id, appointments.tenantId))
+        .where(eq(appointments.id, params.referenceId))
+        .limit(1);
+
+      if (!row) {
+        throw new WebhookValidationError("Cita de anticipo no encontrada", 404);
+      }
+      if (row.currency.toUpperCase() !== normalizedCurrency) {
+        throw new WebhookValidationError(
+          `Moneda no coincide (esperada ${row.currency}, recibida ${normalizedCurrency})`,
+          422,
+        );
+      }
+      if (params.paidAmountCents < row.appt.depositCents) {
+        throw new WebhookValidationError("Monto pagado menor al anticipo requerido", 422);
+      }
+
+      await tx
+        .update(appointments)
+        .set({ depositStatus: "PAID", status: "CONFIRMED", updatedAt: new Date() })
+        .where(eq(appointments.id, row.appt.id));
+    } else if (params.referenceType === "pos_sale") {
+      const [row] = await tx
+        .select({
+          sale: posSales,
+          currency: tenants.currency,
+        })
+        .from(posSales)
+        .innerJoin(tenants, eq(tenants.id, posSales.tenantId))
+        .where(eq(posSales.id, params.referenceId))
+        .limit(1);
+
+      if (!row) {
+        throw new WebhookValidationError("Venta POS no encontrada", 404);
+      }
+      if (row.currency.toUpperCase() !== normalizedCurrency) {
+        throw new WebhookValidationError("Moneda de venta POS no coincide", 422);
+      }
+      if (params.paidAmountCents < row.sale.totalCents) {
+        throw new WebhookValidationError("Monto pagado menor al total de la venta POS", 422);
+      }
+
+      await tx
+        .update(posSales)
+        .set({ paymentStatus: "PAID" })
+        .where(eq(posSales.id, row.sale.id));
+    } else if (params.referenceType === "saas_invoice") {
+      const [inv] = await tx
+        .select()
+        .from(saasInvoices)
+        .where(eq(saasInvoices.id, params.referenceId))
+        .limit(1);
+
+      if (!inv) {
+        throw new WebhookValidationError("Factura SaaS no encontrada", 404);
+      }
+      if (inv.currency.toUpperCase() !== normalizedCurrency) {
+        throw new WebhookValidationError("Moneda de factura SaaS no coincide", 422);
+      }
+      if (params.paidAmountCents < inv.amountCents) {
+        throw new WebhookValidationError("Monto pagado menor al total de la factura SaaS", 422);
+      }
+
+      await tx
+        .update(saasInvoices)
+        .set({ status: "PAID", paidAt: new Date() })
+        .where(eq(saasInvoices.id, inv.id));
+    } else {
+      throw new WebhookValidationError("Tipo de referencia de pago no soportado", 400);
+    }
+
+    return { duplicate: false, settled: true };
+  });
+
+  if (outcome.settled) {
+    await recordAuditLog({
+      action: "PAYMENT_WEBHOOK_SETTLED",
+      entityType: params.referenceType,
+      entityId: params.referenceId,
+      metadata: {
+        provider: params.provider,
+        eventId: params.eventId,
+        amountCents: params.paidAmountCents,
+        currency: normalizedCurrency,
+      },
+    });
   }
 
-  await recordAuditLog({
-    action: "PAYMENT_WEBHOOK_SETTLED",
-    entityType: referenceType,
-    entityId: referenceId,
-    metadata: { provider },
-  });
+  return outcome;
 }
 
 export async function POST(request: Request) {
   const rawBody = await request.text();
   const stripeSig = request.headers.get("stripe-signature");
 
-  // 1. Stripe webhook flow
+  // 1. Stripe webhook flow (strict signature required; fail closed if secret missing)
   if (stripeSig) {
-    const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";
+    const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+    if (!secret) {
+      return NextResponse.json(
+        { error: "STRIPE_WEBHOOK_SECRET no configurado en servidor" },
+        { status: 503 },
+      );
+    }
     if (!verifyStripeWebhookSignature(rawBody, stripeSig, secret)) {
       return NextResponse.json({ error: "Firma Stripe inválida" }, { status: 401 });
     }
 
-    const event = JSON.parse(rawBody) as {
+    let event: {
+      id?: string;
       type?: string;
-      data?: { object?: { metadata?: { referenceType?: string; referenceId?: string } } };
+      data?: {
+        object?: {
+          payment_status?: string;
+          amount_total?: number;
+          currency?: string;
+          metadata?: { referenceType?: string; referenceId?: string };
+        };
+      };
     };
 
+    try {
+      event = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json({ error: "JSON de evento Stripe inválido" }, { status: 400 });
+    }
+
+    if (!event.id) {
+      return NextResponse.json({ error: "Evento Stripe sin id" }, { status: 400 });
+    }
+
     if (event.type === "checkout.session.completed") {
-      const refType = event.data?.object?.metadata?.referenceType;
-      const refId = event.data?.object?.metadata?.referenceId;
-      if (refType && refId) {
-        await settleReference(refType, refId, "stripe");
+      const obj = event.data?.object;
+      if (obj?.payment_status !== "paid") {
+        return NextResponse.json({
+          received: true,
+          provider: "stripe",
+          ignored: "payment_status_not_paid",
+        });
+      }
+
+      const refType = obj.metadata?.referenceType;
+      const refId = obj.metadata?.referenceId;
+      if (!refType || !refId || typeof obj.amount_total !== "number" || !obj.currency) {
+        return NextResponse.json(
+          { error: "Metadatos, monto o moneda faltantes en evento Stripe" },
+          { status: 400 },
+        );
+      }
+
+      try {
+        const result = await processVerifiedPaymentEvent({
+          provider: "stripe",
+          eventId: event.id,
+          eventType: event.type,
+          referenceType: refType,
+          referenceId: refId,
+          paidAmountCents: obj.amount_total,
+          currency: obj.currency,
+        });
+        return NextResponse.json({ received: true, provider: "stripe", ...result });
+      } catch (err) {
+        if (err instanceof WebhookValidationError) {
+          return NextResponse.json({ error: err.message }, { status: err.status });
+        }
+        throw err;
       }
     }
 
-    return NextResponse.json({ received: true, provider: "stripe" });
+    return NextResponse.json({ received: true, provider: "stripe", ignored: true });
   }
 
-  // 2. MercadoPago / generic webhook with shared secret header
-  const expectedSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
+  // 2. MercadoPago webhook (strict secret required; fail closed if missing)
+  const expectedSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim();
+  if (!expectedSecret) {
+    return NextResponse.json(
+      { error: "MERCADOPAGO_WEBHOOK_SECRET no configurado en servidor" },
+      { status: 503 },
+    );
+  }
   const providedSecret = request.headers.get("x-webhook-secret");
-  if (expectedSecret && providedSecret !== expectedSecret) {
+  if (!safeEqualSecret(providedSecret, expectedSecret)) {
     return NextResponse.json({ error: "Webhook secret inválido" }, { status: 401 });
   }
 
   try {
     const payload = JSON.parse(rawBody) as {
+      id?: string | number;
       external_reference?: string;
       status?: string;
+      transaction_amount?: number;
+      currency_id?: string;
     };
+
+    const eventId = payload.id ? String(payload.id) : "";
+    if (!eventId) {
+      return NextResponse.json({ error: "Evento MercadoPago sin id" }, { status: 400 });
+    }
+
     if (payload.external_reference && payload.status === "approved") {
       const [refType, refId] = payload.external_reference.split(":");
-      if (refType && refId) {
-        await settleReference(refType, refId, "mercadopago");
+      if (
+        !refType ||
+        !refId ||
+        typeof payload.transaction_amount !== "number" ||
+        !payload.currency_id
+      ) {
+        return NextResponse.json(
+          { error: "Referencia, monto o moneda faltantes en evento MercadoPago" },
+          { status: 400 },
+        );
       }
+
+      const result = await processVerifiedPaymentEvent({
+        provider: "mercadopago",
+        eventId,
+        eventType: "payment.approved",
+        referenceType: refType,
+        referenceId: refId,
+        paidAmountCents: Math.round(payload.transaction_amount * 100),
+        currency: payload.currency_id,
+      });
+      return NextResponse.json({ received: true, provider: "mercadopago", ...result });
     }
-    return NextResponse.json({ received: true, provider: "mercadopago" });
-  } catch {
+
+    return NextResponse.json({ received: true, provider: "mercadopago", ignored: true });
+  } catch (err) {
+    if (err instanceof WebhookValidationError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json({ error: "Payload webhook inválido" }, { status: 400 });
   }
 }

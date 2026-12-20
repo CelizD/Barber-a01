@@ -27,8 +27,23 @@ function sanitizeConnectionString(url: string, useSsl: boolean): string {
   }
 }
 
+export function resolveDbSslConfig(url: string):
+  | { ca?: string; rejectUnauthorized: boolean }
+  | undefined {
+  if (!shouldUseDbSsl(url)) return undefined;
+  const rawCa = process.env.DATABASE_SSL_CA?.trim();
+  if (rawCa) {
+    const ca = rawCa.includes("BEGIN CERTIFICATE")
+      ? rawCa.replace(/\\n/g, "\n")
+      : Buffer.from(rawCa, "base64").toString("utf8");
+    return { ca, rejectUnauthorized: true };
+  }
+  return { rejectUnauthorized: false };
+}
+
 const useSsl = shouldUseDbSsl(connectionString);
 const effectiveConnectionString = sanitizeConnectionString(connectionString, useSsl);
+const sslConfig = resolveDbSslConfig(connectionString);
 
 const globalForDb = globalThis as unknown as {
   pgPool?: Pool;
@@ -41,7 +56,7 @@ export const pool =
     max: process.env.NODE_ENV === "production" ? 5 : 15,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000,
-    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    ssl: sslConfig,
   });
 
 globalForDb.pgPool = pool;

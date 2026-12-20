@@ -987,6 +987,51 @@ export const saleReceipts = pgTable(
   ],
 );
 
+// ============================================================================
+// P0 Security Hardening: Webhook Idempotency, Revocable Sessions, Rate Limits
+// ============================================================================
+
+export const paymentWebhookEvents = pgTable(
+  "payment_webhook_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    provider: varchar("provider", { length: 32 }).notNull(),
+    eventId: varchar("event_id", { length: 180 }).notNull(),
+    eventType: varchar("event_type", { length: 120 }).notNull(),
+    referenceType: varchar("reference_type", { length: 64 }),
+    referenceId: varchar("reference_id", { length: 120 }),
+    amountCents: integer("amount_cents"),
+    currency: varchar("currency", { length: 12 }),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("payment_webhook_provider_event_uq").on(t.provider, t.eventId)],
+);
+
+export const revokedSessions = pgTable(
+  "revoked_sessions",
+  {
+    jti: varchar("jti", { length: 96 }).primaryKey(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("revoked_sessions_expires_idx").on(t.expiresAt)],
+);
+
+export const authLoginAttempts = pgTable(
+  "auth_login_attempts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    identifier: varchar("identifier", { length: 240 }).notNull().unique(),
+    failedCount: integer("failed_count").notNull().default(0),
+    windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("auth_login_attempts_locked_idx").on(t.lockedUntil)],
+);
+
+
 
 
 

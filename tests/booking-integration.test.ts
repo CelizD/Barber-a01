@@ -37,8 +37,8 @@ describe("PostgreSQL Booking, Anti-Double-Booking, CRM & Ranking Integration", (
       .where(eq(services.tenantId, tenant.id))
       .limit(1);
 
-    // Pick a far-future Tuesday 14:00 UTC slot to avoid colliding with seed data
-    const slotIso = "2027-07-06T14:00:00.000Z";
+    // Pick a far-future Tuesday 17:00 UTC (11:00 AM Mexico City) slot to avoid colliding with seed data
+    const slotIso = "2027-07-06T17:00:00.000Z";
 
     const [first, second] = await Promise.allSettled([
       createPublicBooking({

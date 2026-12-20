@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { UserRole } from "@/db/schema";
 
 export interface SessionPayload {
   sub: string;
+  jti?: string;
+  exp?: number;
   email: string;
   fullName: string;
   role: UserRole;
@@ -18,13 +21,23 @@ export interface TwoFactorChallengePayload {
   purpose: "2fa_challenge";
 }
 
+export function getJwtSecretString(): string {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || configured.length < 32) {
+      throw new Error("JWT_SECRET must be set (min 32 chars) in production");
+    }
+    return configured;
+  }
+  return configured || "vorantheus-dev-jwt-secret-change-in-production-min-32-chars";
+}
+
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET ?? "vorantheus-dev-jwt-secret-change-in-production-min-32-chars";
-  return new TextEncoder().encode(secret);
+  return new TextEncoder().encode(getJwtSecretString());
 }
 
 export async function signSessionToken(payload: SessionPayload): Promise<string> {
+  const jti = payload.jti ?? randomUUID();
   return new SignJWT({
     email: payload.email,
     fullName: payload.fullName,
@@ -35,6 +48,7 @@ export async function signSessionToken(payload: SessionPayload): Promise<string>
     impersonatedByAdminEmail: payload.impersonatedByAdminEmail ?? null,
   })
     .setProtectedHeader({ alg: "HS256" })
+    .setJti(jti)
     .setSubject(payload.sub)
     .setIssuedAt()
     .setExpirationTime("7d")
@@ -49,6 +63,8 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
     }
     return {
       sub: payload.sub,
+      jti: typeof payload.jti === "string" ? payload.jti : undefined,
+      exp: typeof payload.exp === "number" ? payload.exp : undefined,
       email: payload.email,
       fullName: typeof payload.fullName === "string" ? payload.fullName : payload.email,
       role: payload.role as UserRole,

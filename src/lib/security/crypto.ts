@@ -2,12 +2,23 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 
 const ALGO = "aes-256-gcm";
 
-function deriveKey(): Buffer {
+export function deriveEncryptionKey(): Buffer {
+  const configured = process.env.ENCRYPTION_KEY?.trim();
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || configured.length < 32) {
+      throw new Error("ENCRYPTION_KEY must be set (min 32 chars) in production");
+    }
+    return createHash("sha256").update(configured).digest();
+  }
   const raw =
-    process.env.ENCRYPTION_KEY ??
-    process.env.JWT_SECRET ??
+    configured ||
+    process.env.JWT_SECRET?.trim() ||
     "vorantheus-dev-encryption-key-change-in-production";
   return createHash("sha256").update(raw).digest();
+}
+
+function deriveKey(): Buffer {
+  return deriveEncryptionKey();
 }
 
 export function encryptSensitive(plaintext: string): string {

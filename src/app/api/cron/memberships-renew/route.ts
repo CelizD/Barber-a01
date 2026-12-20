@@ -1,19 +1,24 @@
 import { NextResponse } from "next/server";
 import { processMembershipAutoRenewals } from "@/modules/memberships/service";
+import { verifyCronAuthorization, withCronAdvisoryLock } from "@/lib/security/cron";
 
 export const dynamic = "force-dynamic";
 
+const MEMBERSHIPS_LOCK_ID = 700102;
+
 async function handleRenewals(request: Request) {
-  const expectedSecret = process.env.CRON_SECRET;
-  if (expectedSecret) {
-    const authHeader = request.headers.get("authorization");
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-      return NextResponse.json({ error: "CRON_SECRET inválido" }, { status: 401 });
-    }
+  const authError = verifyCronAuthorization(request);
+  if (authError) return authError;
+
+  const locked = await withCronAdvisoryLock(MEMBERSHIPS_LOCK_ID, async () => {
+    return processMembershipAutoRenewals();
+  });
+
+  if (!locked.acquired) {
+    return NextResponse.json({ ok: true, skipped: "already_running" });
   }
 
-  const result = await processMembershipAutoRenewals();
-  return NextResponse.json({ ok: true, ...result });
+  return NextResponse.json({ ok: true, ...locked.result });
 }
 
 export async function GET(request: Request) {
