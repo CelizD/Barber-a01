@@ -1,0 +1,82 @@
+import { createHmac } from "node:crypto";
+import { afterAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { appointments, barbers, notificationLogs, services, tenants } from "@/db/schema";
+import { createCheckoutLink, verifyStripeWebhookSignature } from "@/lib/integrations/payments";
+import { createPublicBooking } from "@/modules/booking/service";
+import { runUpcomingRemindersJob } from "@/modules/cron/reminders";
+
+describe("Block 1: Live Payment Webhooks, Checkout Adapter & Idempotent 24h Reminders Cron", () => {
+  const createdAppointmentIds: string[] = [];
+
+  afterAll(async () => {
+    for (const id of createdAppointmentIds) {
+      await db.delete(notificationLogs).where(eq(notificationLogs.appointmentId, id));
+      await db.delete(appointments).where(eq(appointments.id, id));
+    }
+  });
+
+  it("verifies Stripe HMAC-SHA256 webhook signatures accurately", () => {
+    const secret = "whsec_test_vorantheus_secret";
+    const body = JSON.stringify({ id: "evt_1", type: "checkout.session.completed" });
+    const ts = "1734700000";
+    const sig = createHmac("sha256", secret).update(`${ts}.${body}`, "utf8").digest("hex");
+
+    expect(verifyStripeWebhookSignature(body, `t=${ts},v1=${sig}`, secret)).toBe(true);
+    expect(verifyStripeWebhookSignature(body, `t=${ts},v1=${"0".repeat(64)}`, secret)).toBe(false);
+    expect(verifyStripeWebhookSignature(body, null, secret)).toBe(false);
+  });
+
+  it("creates sandbox checkout link cleanly when PAYMENTS_MODE is sandbox", async () => {
+    const link = await createCheckoutLink({
+      amountCents: 45000,
+      currency: "MXN",
+      description: "Corte Signature",
+      referenceType: "pos_sale",
+      referenceId: "sale-123",
+    });
+    expect(link.provider).toBe("sandbox");
+    expect(link.url).toContain("/pay/sandbox/lnk_");
+  });
+
+  it("dispatches 24h upcoming appointment reminders idempotently without duplicates", async () => {
+    const [tenant] = await db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.slug, "vorantheus-club"))
+      .limit(1);
+    const [barber] = await db
+      .select()
+      .from(barbers)
+      .where(eq(barbers.tenantId, tenant.id))
+      .limit(1);
+    const [service] = await db
+      .select()
+      .from(services)
+      .where(eq(services.tenantId, tenant.id))
+      .limit(1);
+
+    // Create an appointment 6 hours from now (inside the 24h reminder window)
+    const sixHoursFromNow = new Date(Date.now() + 6 * 60 * 60 * 1000);
+    sixHoursFromNow.setUTCMinutes(0, 0, 0);
+
+    const created = await createPublicBooking({
+      tenantSlug: tenant.slug,
+      barberId: barber.id,
+      serviceId: service.id,
+      startsAtIso: sixHoursFromNow.toISOString(),
+      clientName: "Carlos Mendoza",
+      clientPhone: "+525511223344",
+      clientEmail: "cliente@vorantheus.com",
+    });
+    createdAppointmentIds.push(created.appointment.id);
+
+    const firstRun = await runUpcomingRemindersJob(new Date());
+    expect(firstRun.remindersSent).toBeGreaterThanOrEqual(1);
+
+    const secondRun = await runUpcomingRemindersJob(new Date());
+    expect(secondRun.remindersSent).toBe(0);
+    expect(secondRun.skippedAlreadySent).toBeGreaterThanOrEqual(1);
+  });
+});

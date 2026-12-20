@@ -15,6 +15,7 @@ import {
 } from "@/db/schema";
 import { recordAuditLog } from "@/lib/audit";
 import { InventoryError } from "@/modules/inventory/service";
+import { createCheckoutLink } from "@/lib/integrations/payments";
 
 export class PosError extends Error {
   constructor(message: string) {
@@ -181,11 +182,17 @@ export async function createPosSale(params: {
 
     const commissionCents = computeCommissionCents(serviceSubtotalCents, commissionRate);
 
-    const appUrl = process.env.APP_URL ?? "http://localhost:3000";
-    const paymentLinkUrl =
+    const checkoutLink =
       params.paymentMethod === "PAYMENT_LINK"
-        ? `${appUrl}/pay/sandbox/lnk_${randomBytes(10).toString("hex")}`
+        ? await createCheckoutLink({
+            amountCents: totalCents,
+            currency: "MXN",
+            description: params.notes?.trim() || "Cobro Vorantheus Barber",
+            referenceType: "pos_sale",
+            referenceId: params.appointmentId ?? `pos_${randomBytes(6).toString("hex")}`,
+          })
         : null;
+    const paymentLinkUrl = checkoutLink?.url ?? null;
 
     const [sale] = await tx
       .insert(posSales)
