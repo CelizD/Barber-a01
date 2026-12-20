@@ -26,13 +26,6 @@ html {
 
 body {
   background-color: var(--bg-obsidian);
-  background-image: radial-gradient(
-    ellipse 85% 55% at 50% -12%,
-    rgba(255, 255, 255, 0.065) 0%,
-    rgba(212, 176, 106, 0.03) 35%,
-    transparent 70%
-  );
-  background-attachment: fixed;
   color: var(--ink-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
@@ -51,31 +44,15 @@ body {
   color: #f5f5f7;
 }
 
-/* Apple Pro Frosted Glass Surface */
+/* Clean Architectural Dark Surface (no heavy shadows or AI glow) */
 .surface-card {
-  background: linear-gradient(
-    180deg,
-    rgba(32, 32, 36, 0.78) 0%,
-    rgba(20, 20, 23, 0.84) 100%
-  );
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  background-color: #09090b;
   border: 1px solid var(--border-hairline);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 14px 36px -14px rgba(0, 0, 0, 0.75);
-  transition:
-    border-color 220ms var(--apple-ease),
-    transform 220ms var(--apple-ease),
-    box-shadow 220ms var(--apple-ease);
+  transition: border-color 180ms var(--apple-ease);
 }
 
 .surface-card-hover:hover {
   border-color: rgba(255, 255, 255, 0.16);
-  transform: translateY(-2px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 20px 44px -16px rgba(0, 0, 0, 0.85);
 }
 
 /* Apple Translucent Glass Bar */

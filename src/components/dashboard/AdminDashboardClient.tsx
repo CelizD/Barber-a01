@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -16,6 +16,7 @@ import {
 import { formatCurrency } from "@/lib/format";
 import type { GlobalSaasMetrics } from "@/modules/admin/service";
 import { AdminTwoFactorPanel } from "./AdminTwoFactorPanel";
+import { useDashboardMobileNav } from "./DashboardShell";
 
 interface TenantRow {
   id: string;
@@ -103,12 +104,44 @@ export function AdminDashboardClient({
   initialAuditLogs,
 }: Props) {
   const router = useRouter();
+  const { setMobileNav } = useDashboardMobileNav();
   const [tab, setTab] = useState<AdminTab>("tenants");
   const [tenants, setTenants] = useState(initialTenants);
   const [users, setUsers] = useState(initialUsers);
   const [subscriptions, setSubscriptions] = useState(initialSubscriptions);
   const [invoices, setInvoices] = useState(initialInvoices);
   const [settings, setSettings] = useState(initialGlobalSettings);
+
+  useEffect(() => {
+    setMobileNav({
+      activeId: tab,
+      onSelect: (id) => {
+        setTab(id as AdminTab);
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      },
+      groups: [
+        {
+          title: "Plataforma SaaS",
+          items: [
+            { id: "tenants", label: "Barberías / Soporte", icon: <Building2 className="h-4 w-4" /> },
+            { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
+            { id: "users", label: "Usuarios y Roles", icon: <Users className="h-4 w-4" /> },
+          ],
+        },
+        {
+          title: "Seguridad y Control",
+          items: [
+            { id: "security_2fa", label: "Seguridad 2FA (QR)", icon: <ShieldCheck className="h-4 w-4" /> },
+            { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
+            { id: "audit", label: "Auditoría", icon: <ShieldAlert className="h-4 w-4" /> },
+          ],
+        },
+      ],
+    });
+    return () => setMobileNav(null);
+  }, [tab, setMobileNav]);
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -227,38 +260,38 @@ export function AdminDashboardClient({
 
   return (
     <div className="space-y-6">
-      {/* Global SaaS Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-        <div className="surface-card rounded-2xl p-5">
+      {/* Global SaaS Metrics Strip — clean hairline bar (no cards) */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
+        <div className="py-4 lg:px-4 first:lg:pl-0">
           <p className="text-xs font-medium text-[#86868b]">MRR SaaS</p>
-          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1.5">
+          <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
             {formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale)}
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-4">
           <p className="text-xs font-medium text-[#86868b]">Barberías Activas</p>
-          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+          <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {metrics.activeTenantsCount}{" "}
             <span className="text-xs text-[#86868b] font-normal">
               ({metrics.suspendedTenantsCount} susp.)
             </span>
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-4">
           <p className="text-xs font-medium text-[#86868b]">Usuarios Globales</p>
-          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+          <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {metrics.totalUsersCount}
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-4">
           <p className="text-xs font-medium text-[#86868b]">Citas Procesadas</p>
-          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+          <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {metrics.totalAppointmentsCount}
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-4 last:lg:pr-0">
           <p className="text-xs font-medium text-[#86868b]">GMV POS Global</p>
-          <p className="text-2xl font-semibold tracking-[-0.03em] text-[#e6c88a] tabular-nums mt-1.5">
+          <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#e6c88a] tabular-nums mt-1">
             {formatCurrency(
               metrics.globalPosVolumeCents,
               settings.defaultCurrency,
@@ -269,36 +302,10 @@ export function AdminDashboardClient({
       </div>
 
       {feedback && (
-        <div className="rounded-2xl border border-[#d4b06a]/30 bg-[#d4b06a]/10 px-4 py-3 text-xs text-[#e6c88a]">
+        <div className="border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-3 text-xs text-[#e6c88a]">
           {feedback}
         </div>
       )}
-
-      {/* Admin Tabs — Apple Pill Bar */}
-      <div className="flex flex-wrap gap-2 border-b border-white/[0.08] pb-4">
-        {[
-          { id: "tenants", label: "Barberías / Soporte", icon: <Building2 className="h-4 w-4" /> },
-          { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
-          { id: "users", label: "Usuarios y Roles", icon: <Users className="h-4 w-4" /> },
-          { id: "security_2fa", label: "Seguridad 2FA (QR)", icon: <ShieldCheck className="h-4 w-4" /> },
-          { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
-          { id: "audit", label: "Auditoría", icon: <ShieldAlert className="h-4 w-4" /> },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id as AdminTab)}
-            className={`px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 transition-all ${
-              tab === t.id
-                ? "bg-[#f5f5f7] text-black font-semibold shadow-sm"
-                : "btn-ghost text-[#86868b] hover:text-[#f5f5f7]"
-            }`}
-          >
-            {t.icon}
-            {t.label}
-          </button>
-        ))}
-      </div>
 
       {/* TAB: TENANTS & ASSISTED SUPPORT */}
       {tab === "tenants" && (

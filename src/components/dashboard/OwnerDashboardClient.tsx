@@ -416,36 +416,36 @@ export function OwnerDashboardClient({
 
   return (
     <div className="space-y-6">
-      {/* KPI summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="surface-card rounded-2xl p-5">
+      {/* KPI summary — clean hairline bar (no cards) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
+        <div className="py-4 lg:px-5 first:lg:pl-0">
           <p className="text-xs font-medium text-[#86868b]">Citas registradas</p>
-          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+          <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {appointments.length}
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-5">
           <p className="text-xs font-medium text-[#86868b]">Barberos activos</p>
-          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+          <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {barbers.filter((b) => b.isActive).length}
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-5">
           <p className="text-xs font-medium text-[#86868b]">Clientes frecuentes</p>
-          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1.5">
+          <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
             {clients.filter((c) => c.isFrequent).length}
           </p>
         </div>
-        <div className="surface-card rounded-2xl p-5">
+        <div className="py-4 lg:px-5 last:lg:pr-0">
           <p className="text-xs font-medium text-[#86868b]">Reseñas publicadas</p>
-          <p className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1.5">
+          <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {reviews.filter((r) => r.moderationStatus === "PUBLISHED").length}
           </p>
         </div>
       </div>
 
       {statusMessage && (
-        <div className="rounded-2xl border border-[#d4b06a]/30 bg-[#d4b06a]/10 px-4 py-3 text-xs text-[#e6c88a] flex items-center justify-between">
+        <div className="border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-3 text-xs text-[#e6c88a] flex items-center justify-between">
           <span>{statusMessage}</span>
           <button
             type="button"
@@ -457,28 +457,9 @@ export function OwnerDashboardClient({
         </div>
       )}
 
-      {/* Desktop Navigation Tabs — Apple Pill Bar */}
-      <div className="hidden lg:flex flex-wrap gap-2 pb-4 border-b border-white/[0.08]">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 transition-all ${
-              tab === t.id
-                ? "bg-[#f5f5f7] text-black font-semibold shadow-sm"
-                : "btn-ghost text-[#86868b] hover:text-[#f5f5f7]"
-            }`}
-          >
-            {t.icon}
-            {t.label}
-          </button>
-        ))}
-      </div>
-
       {/* TAB: AGENDA */}
       {tab === "agenda" && (
-        <section className="surface-card rounded-2xl overflow-hidden">
+        <section className="surface-card rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
             <h2 className="font-serif text-xl font-semibold">Agenda Interna</h2>
             <span className="text-xs text-[#a19d94]">

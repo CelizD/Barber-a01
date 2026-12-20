@@ -256,7 +256,72 @@ export function DashboardShell({
           </div>
         )}
 
-        <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-8 flex-1">{children}</main>
+        <div className="flex-1 flex w-full">
+          {/* Desktop Left SaaS Sidebar */}
+          {mobileNav && (
+            <aside className="hidden lg:flex lg:flex-col w-60 xl:w-64 shrink-0 border-r border-white/[0.08] bg-[#050507] sticky top-15 h-[calc(100vh-3.75rem)]">
+              <nav
+                aria-label="Módulos del panel"
+                className="flex-1 overflow-y-auto px-3 py-4 divide-y divide-white/[0.06]"
+              >
+                {mobileNav.groups.map((group) => (
+                  <div key={group.title} className="py-3 first:pt-0 last:pb-0 space-y-0.5">
+                    <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[#86868b]">
+                      {group.title}
+                    </p>
+                    {group.items.map((item) => {
+                      const active = mobileNav.activeId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => mobileNav.onSelect(item.id)}
+                          className={`w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2.5 transition-colors text-left ${
+                            active
+                              ? "bg-white/[0.09] text-[#f5f5f7] font-medium"
+                              : "text-[#86868b] hover:text-[#f5f5f7] hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          <span className={active ? "text-[#d4b06a]" : "text-[#6e6e73]"}>
+                            {item.icon}
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </nav>
+
+              {publicSlug && (
+                <div className="p-3 border-t border-white/[0.08] space-y-1 shrink-0">
+                  <Link
+                    href={`/b/${publicSlug}`}
+                    className="w-full px-2.5 py-2 rounded-lg text-xs text-[#86868b] hover:text-[#f5f5f7] hover:bg-white/[0.04] flex items-center justify-between transition-colors"
+                  >
+                    <span>Portal público</span>
+                    <ExternalLink className="h-3.5 w-3.5 text-[#d4b06a]" />
+                  </Link>
+                  <Link
+                    href={`/b/${publicSlug}/walkin`}
+                    className="w-full px-2.5 py-2 rounded-lg text-xs text-[#86868b] hover:text-[#f5f5f7] hover:bg-white/[0.04] flex items-center justify-between transition-colors"
+                  >
+                    <span>Fila Walk-in</span>
+                    <QrCode className="h-3.5 w-3.5 text-[#d4b06a]" />
+                  </Link>
+                </div>
+              )}
+            </aside>
+          )}
+
+          <main
+            className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 ${
+              mobileNav ? "max-w-6xl" : "max-w-7xl mx-auto w-full"
+            }`}
+          >
+            {children}
+          </main>
+        </div>
       </div>
     </DashboardMobileNavContext.Provider>
   );

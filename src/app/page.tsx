@@ -71,27 +71,27 @@ export default function HomePage() {
             </Link>
           </div>
 
-          {/* Crisp Apple Spec Strip */}
-          <div className="mt-16 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-4xl mx-auto">
-            <div className="surface-card rounded-2xl px-5 py-5 text-left">
+          {/* Hairline-separated Spec Strip (no cards) */}
+          <div className="mt-16 border-y border-white/[0.1] grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.1] max-w-4xl mx-auto">
+            <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums">
                 24/7
               </p>
-              <p className="text-xs text-[#86868b] mt-1">Reservas online sin fricción</p>
+              <p className="text-xs text-[#86868b] mt-1">Reservas online sin login</p>
             </div>
-            <div className="surface-card rounded-2xl px-5 py-5 text-left">
+            <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums">
                 0
               </p>
               <p className="text-xs text-[#86868b] mt-1">Dobles reservas en PostgreSQL</p>
             </div>
-            <div className="surface-card rounded-2xl px-5 py-5 text-left">
+            <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums">
                 14+
               </p>
               <p className="text-xs text-[#86868b] mt-1">Módulos operativos nativos</p>
             </div>
-            <div className="surface-card rounded-2xl px-5 py-5 text-left">
+            <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums">
                 2FA
               </p>
@@ -100,10 +100,10 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Feature Bento Grid */}
-        <section className="border-t border-white/[0.08] py-20 sm:py-28">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="max-w-2xl mb-14">
+        {/* Editorial Hairline Feature List (no cards) */}
+        <section className="py-16 sm:py-24">
+          <div className="max-w-5xl mx-auto px-6">
+            <div className="max-w-2xl mb-12">
               <p className="text-xs font-medium uppercase tracking-[0.2em] text-[#d4b06a] mb-3">
                 Arquitectura integral
               </p>
@@ -116,82 +116,82 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              <article className="surface-card surface-card-hover rounded-3xl p-7">
-                <span className="h-10 w-10 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#d4b06a] mb-5">
-                  <CalendarClock className="h-5 w-5" />
-                </span>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-                  Agenda 24/7 sin doble reserva
-                </h3>
-                <p className="mt-2.5 text-sm text-[#86868b] leading-relaxed">
+            <div className="border-y border-white/[0.1] divide-y divide-white/[0.1]">
+              <article className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-start">
+                <div className="md:col-span-5 flex items-center gap-3">
+                  <CalendarClock className="h-4 w-4 text-[#d4b06a] shrink-0" />
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
+                    Agenda 24/7 sin doble reserva
+                  </h3>
+                </div>
+                <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
                   Disponibilidad en tiempo real por barbero y servicio, bloqueos de horario,
-                  reprogramación autoservicio y protección transaccional.
+                  reprogramación autoservicio y protección transaccional en PostgreSQL.
                 </p>
               </article>
 
-              <article className="surface-card surface-card-hover rounded-3xl p-7">
-                <span className="h-10 w-10 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#d4b06a] mb-5">
-                  <Users className="h-5 w-5" />
-                </span>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-                  CRM, Puntos y Reactivación
-                </h3>
-                <p className="mt-2.5 text-sm text-[#86868b] leading-relaxed">
+              <article className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-start">
+                <div className="md:col-span-5 flex items-center gap-3">
+                  <Users className="h-4 w-4 text-[#d4b06a] shrink-0" />
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
+                    CRM, Puntos y Reactivación
+                  </h3>
+                </div>
+                <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
                   Reconocimiento automático de clientes recurrentes, programa de puntos, promociones
-                  de horas valle y campañas directas.
+                  de horas valle y campañas directas por Email y WhatsApp.
                 </p>
               </article>
 
-              <article className="surface-card surface-card-hover rounded-3xl p-7">
-                <span className="h-10 w-10 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#d4b06a] mb-5">
-                  <Star className="h-5 w-5" />
-                </span>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-                  Calificaciones y Reportes
-                </h3>
-                <p className="mt-2.5 text-sm text-[#86868b] leading-relaxed">
+              <article className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-start">
+                <div className="md:col-span-5 flex items-center gap-3">
+                  <Star className="h-4 w-4 text-[#d4b06a] shrink-0" />
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
+                    Calificaciones, Ranking y Reportes
+                  </h3>
+                </div>
+                <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
                   Reseñas verificadas con moderación, ranking por periodo, ventas día/semana/mes,
-                  tasa de no-shows y servicios estrella.
+                  tasa de no-shows y servicios más vendidos.
                 </p>
               </article>
 
-              <article className="surface-card surface-card-hover rounded-3xl p-7">
-                <span className="h-10 w-10 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#d4b06a] mb-5">
-                  <Scissors className="h-5 w-5" />
-                </span>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-                  Caja POS, Nómina e Inventario
-                </h3>
-                <p className="mt-2.5 text-sm text-[#86868b] leading-relaxed">
+              <article className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-start">
+                <div className="md:col-span-5 flex items-center gap-3">
+                  <Scissors className="h-4 w-4 text-[#d4b06a] shrink-0" />
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
+                    Caja POS, Nómina e Inventario
+                  </h3>
+                </div>
+                <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
                   Cobro desde cita con efectivo, tarjeta o enlace, propinas digitales, cierre de
-                  caja, comisiones y alertas de stock.
+                  caja, comisiones automáticas y descuento de stock con alertas.
                 </p>
               </article>
 
-              <article className="surface-card surface-card-hover rounded-3xl p-7">
-                <span className="h-10 w-10 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#d4b06a] mb-5">
-                  <Building2 className="h-5 w-5" />
-                </span>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-                  Multi-Tenant y Multi-Sucursal
-                </h3>
-                <p className="mt-2.5 text-sm text-[#86868b] leading-relaxed">
+              <article className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-start">
+                <div className="md:col-span-5 flex items-center gap-3">
+                  <Building2 className="h-4 w-4 text-[#d4b06a] shrink-0" />
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
+                    Multi-Tenant y Multi-Sucursal
+                  </h3>
+                </div>
+                <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
                   Aislamiento por barbería con URL pública propia, planes y facturación SaaS,
-                  métricas MRR/GMV y límites por plan.
+                  métricas globales MRR/GMV y límites de sucursales por plan.
                 </p>
               </article>
 
-              <article className="surface-card surface-card-hover rounded-3xl p-7">
-                <span className="h-10 w-10 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#d4b06a] mb-5">
-                  <ShieldCheck className="h-5 w-5" />
-                </span>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-                  Seguridad JWT y 2FA TOTP
-                </h3>
-                <p className="mt-2.5 text-sm text-[#86868b] leading-relaxed">
-                  Sesiones HttpOnly revocables, RBAC estricto, 2FA para Super Admin, portal Staff
-                  aislado y cifrado AES-256-GCM.
+              <article className="py-7 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-start">
+                <div className="md:col-span-5 flex items-center gap-3">
+                  <ShieldCheck className="h-4 w-4 text-[#d4b06a] shrink-0" />
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#f5f5f7]">
+                    Seguridad JWT, 2FA y Portal Staff
+                  </h3>
+                </div>
+                <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
+                  Sesiones HttpOnly revocables, RBAC estricto, 2FA TOTP para Super Admin, subdominio
+                  Staff aislado y cifrado AES-256-GCM.
                 </p>
               </article>
             </div>
