@@ -2,7 +2,18 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Building2, Globe, Plus, ShieldAlert } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  Building2,
+  CreditCard,
+  Globe,
+  Headphones,
+  Plus,
+  ShieldAlert,
+  Users,
+} from "lucide-react";
+import { formatCurrency } from "@/lib/format";
+import type { GlobalSaasMetrics } from "@/modules/admin/service";
 
 interface TenantRow {
   id: string;
@@ -14,6 +25,46 @@ interface TenantRow {
   createdAt: string;
 }
 
+interface UserRow {
+  id: string;
+  email: string;
+  fullName: string;
+  role: string;
+  isActive: boolean;
+  tenantName: string | null;
+}
+
+interface PlanRow {
+  id: string;
+  code: string;
+  name: string;
+  priceCents: number;
+  currency: string;
+  maxBranches: number;
+}
+
+interface SubscriptionRow {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  planCode: string;
+  planName: string;
+  priceCents: number;
+  maxBranches: number;
+  status: string;
+}
+
+interface InvoiceRow {
+  id: string;
+  invoiceNumber: string;
+  tenantName: string;
+  amountCents: number;
+  currency: string;
+  status: string;
+  periodLabel: string;
+  issuedAt: string;
+}
+
 interface AuditRow {
   id: string;
   action: string;
@@ -23,7 +74,12 @@ interface AuditRow {
 }
 
 interface Props {
+  metrics: GlobalSaasMetrics;
   initialTenants: TenantRow[];
+  initialUsers: UserRow[];
+  initialPlans: PlanRow[];
+  initialSubscriptions: SubscriptionRow[];
+  initialInvoices: InvoiceRow[];
   initialGlobalSettings: {
     defaultCurrency: string;
     defaultLocale: string;
@@ -32,13 +88,26 @@ interface Props {
   initialAuditLogs: AuditRow[];
 }
 
+type AdminTab = "tenants" | "billing" | "users" | "settings" | "audit";
+
 export function AdminDashboardClient({
+  metrics,
   initialTenants,
+  initialUsers,
+  initialPlans,
+  initialSubscriptions,
+  initialInvoices,
   initialGlobalSettings,
   initialAuditLogs,
 }: Props) {
+  const router = useRouter();
+  const [tab, setTab] = useState<AdminTab>("tenants");
   const [tenants, setTenants] = useState(initialTenants);
+  const [users, setUsers] = useState(initialUsers);
+  const [subscriptions, setSubscriptions] = useState(initialSubscriptions);
+  const [invoices, setInvoices] = useState(initialInvoices);
   const [settings, setSettings] = useState(initialGlobalSettings);
+
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [ownerName, setOwnerName] = useState("");
@@ -78,6 +147,70 @@ export function AdminDashboardClient({
     }
   }
 
+  async function handleImpersonate(tenantId: string) {
+    setFeedback(null);
+    const res = await fetch("/api/admin/impersonate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tenantId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setFeedback(data.error ?? "No fue posible iniciar acceso asistido");
+      return;
+    }
+    router.push(data.redirectTo ?? "/dashboard/owner");
+    router.refresh();
+  }
+
+  async function handleChangePlan(tenantId: string, planCode: string) {
+    setFeedback(null);
+    const res = await fetch("/api/admin/billing", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tenantId, planCode }),
+    });
+    if (res.ok) {
+      const billingRes = await fetch("/api/admin/billing");
+      if (billingRes.ok) {
+        const b = await billingRes.json();
+        setSubscriptions(b.subscriptions ?? []);
+        setInvoices(b.invoices ?? []);
+      }
+      setFeedback(`Plan actualizado a ${planCode.toUpperCase()}.`);
+    }
+  }
+
+  async function handleIssueInvoice(tenantId: string) {
+    const now = new Date();
+    const periodLabel = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const res = await fetch("/api/admin/billing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tenantId, periodLabel, markPaid: true }),
+    });
+    if (res.ok) {
+      const billingRes = await fetch("/api/admin/billing");
+      if (billingRes.ok) {
+        const b = await billingRes.json();
+        setInvoices(b.invoices ?? []);
+      }
+      setFeedback("Factura SaaS emitida y marcada como pagada.");
+    }
+  }
+
+  async function handleToggleUser(userId: string, isActive: boolean) {
+    const res = await fetch("/api/admin/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, isActive }),
+    });
+    if (res.ok) {
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, isActive } : u)));
+      setFeedback(`Usuario ${isActive ? "activado" : "desactivado"}.`);
+    }
+  }
+
   async function handleSaveGlobal(e: React.FormEvent) {
     e.preventDefault();
     const res = await fetch("/api/admin/settings", {
@@ -91,21 +224,78 @@ export function AdminDashboardClient({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* Global SaaS Metrics Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">MRR SaaS</p>
+          <p className="font-serif text-2xl font-semibold text-[#c9a45c] mt-1">
+            {formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale)}
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Barberías Activas</p>
+          <p className="font-serif text-2xl font-semibold mt-1">
+            {metrics.activeTenantsCount}{" "}
+            <span className="text-xs text-[#a19d94] font-sans">
+              ({metrics.suspendedTenantsCount} susp.)
+            </span>
+          </p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Usuarios Globales</p>
+          <p className="font-serif text-2xl font-semibold mt-1">{metrics.totalUsersCount}</p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">Citas Procesadas</p>
+          <p className="font-serif text-2xl font-semibold mt-1">{metrics.totalAppointmentsCount}</p>
+        </div>
+        <div className="surface-card rounded-lg p-4">
+          <p className="text-xs text-[#a19d94]">GMV POS Global</p>
+          <p className="font-serif text-2xl font-semibold text-[#dfbe7a] mt-1">
+            {formatCurrency(
+              metrics.globalPosVolumeCents,
+              settings.defaultCurrency,
+              settings.defaultLocale,
+            )}
+          </p>
+        </div>
+      </div>
+
       {feedback && (
         <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a]">
           {feedback}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 surface-card rounded-xl p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <Building2 className="h-5 w-5 text-[#c9a45c]" />
-            <h2 className="font-serif text-2xl font-semibold">Barberías / Tenants</h2>
-          </div>
+      {/* Admin Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-white/[0.08] pb-3">
+        {[
+          { id: "tenants", label: "Barberías / Soporte", icon: <Building2 className="h-4 w-4" /> },
+          { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
+          { id: "users", label: "Usuarios y Roles", icon: <Users className="h-4 w-4" /> },
+          { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
+          { id: "audit", label: "Auditoría", icon: <ShieldAlert className="h-4 w-4" /> },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id as AdminTab)}
+            className={`px-4 py-2 rounded-md text-xs font-medium flex items-center gap-2 ${
+              tab === t.id ? "bg-[#c9a45c] text-[#09090b] font-semibold" : "btn-ghost text-[#a19d94]"
+            }`}
+          >
+            {t.icon}
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-          <div className="space-y-3">
+      {/* TAB: TENANTS & ASSISTED SUPPORT */}
+      {tab === "tenants" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section className="lg:col-span-7 surface-card rounded-xl p-6 space-y-3">
+            <h2 className="font-serif text-2xl font-semibold mb-2">Barberías / Tenants</h2>
             {tenants.map((t) => (
               <div
                 key={t.id}
@@ -129,10 +319,20 @@ export function AdminDashboardClient({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Link href={`/b/${t.slug}`} className="btn-ghost px-2.5 py-1 rounded text-xs">
-                    Ver
+                    Portal
                   </Link>
+                  {t.status === "ACTIVE" && (
+                    <button
+                      type="button"
+                      onClick={() => handleImpersonate(t.id)}
+                      className="btn-ghost px-2.5 py-1 rounded text-xs text-[#dfbe7a] flex items-center gap-1"
+                    >
+                      <Headphones className="h-3.5 w-3.5" />
+                      Soporte
+                    </button>
+                  )}
                   {t.status === "ACTIVE" ? (
                     <button
                       type="button"
@@ -153,11 +353,9 @@ export function AdminDashboardClient({
                 </div>
               </div>
             ))}
-          </div>
-        </section>
+          </section>
 
-        <div className="lg:col-span-5 space-y-6">
-          <form onSubmit={handleCreateTenant} className="surface-card rounded-xl p-6 space-y-3.5">
+          <form onSubmit={handleCreateTenant} className="lg:col-span-5 surface-card rounded-xl p-6 space-y-3.5 h-fit">
             <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
               <Plus className="h-4 w-4 text-[#c9a45c]" />
               Crear nueva barbería
@@ -195,81 +393,205 @@ export function AdminDashboardClient({
               Aprovisionar tenant
             </button>
           </form>
+        </div>
+      )}
 
-          <form onSubmit={handleSaveGlobal} className="surface-card rounded-xl p-6 space-y-3.5">
-            <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#c9a45c]" />
-              Configuración Global SaaS
-            </h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-[#a19d94] mb-1">Moneda</label>
-                <input
-                  value={settings.defaultCurrency}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, defaultCurrency: e.target.value }))
-                  }
-                  className="input-dark w-full rounded-md px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-[#a19d94] mb-1">Idioma</label>
-                <input
-                  value={settings.defaultLocale}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, defaultLocale: e.target.value }))
-                  }
-                  className="input-dark w-full rounded-md px-3 py-2 text-sm"
-                />
-              </div>
+      {/* TAB: PLANS, SUBSCRIPTIONS & INVOICES */}
+      {tab === "billing" && (
+        <div className="space-y-6">
+          <section className="surface-card rounded-xl p-6">
+            <h2 className="font-serif text-2xl font-semibold mb-4">Suscripciones por Barbería</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[#a19d94] border-b border-white/[0.08]">
+                  <tr>
+                    <th className="py-2.5 px-3">Barbería</th>
+                    <th className="py-2.5 px-3">Plan Actual</th>
+                    <th className="py-2.5 px-3">Máx. Sucursales</th>
+                    <th className="py-2.5 px-3">Tarifa</th>
+                    <th className="py-2.5 px-3">Cambiar Plan</th>
+                    <th className="py-2.5 px-3">Facturar</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {subscriptions.map((sub) => (
+                    <tr key={sub.id}>
+                      <td className="py-3 px-3 font-medium text-[#f4f1ea]">{sub.tenantName}</td>
+                      <td className="py-3 px-3 text-[#c9a45c] font-semibold">{sub.planName}</td>
+                      <td className="py-3 px-3">{sub.maxBranches}</td>
+                      <td className="py-3 px-3">
+                        {formatCurrency(sub.priceCents, settings.defaultCurrency, settings.defaultLocale)}
+                      </td>
+                      <td className="py-3 px-3">
+                        <select
+                          value={sub.planCode}
+                          onChange={(e) => handleChangePlan(sub.tenantId, e.target.value)}
+                          className="input-dark rounded px-2 py-1 text-xs"
+                        >
+                          {initialPlans.map((p) => (
+                            <option key={p.id} value={p.code}>
+                              {p.name} ({p.maxBranches} suc.)
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-3 px-3">
+                        <button
+                          type="button"
+                          onClick={() => handleIssueInvoice(sub.tenantId)}
+                          className="btn-ghost px-2.5 py-1 rounded text-xs"
+                        >
+                          Emitir factura
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+          </section>
+
+          <section className="surface-card rounded-xl p-6">
+            <h3 className="font-serif text-xl font-semibold mb-4">Facturación SaaS Reciente</h3>
+            <div className="divide-y divide-white/[0.06] text-xs">
+              {invoices.map((inv) => (
+                <div key={inv.id} className="py-3 flex items-center justify-between gap-4">
+                  <div>
+                    <span className="font-mono text-[#c9a45c]">{inv.invoiceNumber}</span>
+                    <span className="text-[#f4f1ea] font-medium ml-2">{inv.tenantName}</span>
+                    <span className="text-[#a19d94] ml-2">Periodo {inv.periodLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-semibold">
+                      {formatCurrency(inv.amountCents, inv.currency, settings.defaultLocale)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                      {inv.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB: USERS & ROLES */}
+      {tab === "users" && (
+        <section className="surface-card rounded-xl p-6">
+          <h2 className="font-serif text-2xl font-semibold mb-4">Usuarios y Roles del Sistema</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-[#a19d94] border-b border-white/[0.08]">
+                <tr>
+                  <th className="py-2.5 px-3">Usuario</th>
+                  <th className="py-2.5 px-3">Rol</th>
+                  <th className="py-2.5 px-3">Barbería</th>
+                  <th className="py-2.5 px-3">Estado</th>
+                  <th className="py-2.5 px-3">Acción</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="py-3 px-3">
+                      <div className="font-medium text-[#f4f1ea]">{u.fullName}</div>
+                      <div className="text-[#a19d94]">{u.email}</div>
+                    </td>
+                    <td className="py-3 px-3 font-semibold text-[#c9a45c]">{u.role}</td>
+                    <td className="py-3 px-3 text-[#a19d94]">{u.tenantName ?? "Plataforma"}</td>
+                    <td className="py-3 px-3">{u.isActive ? "Activo" : "Inactivo"}</td>
+                    <td className="py-3 px-3">
+                      {u.role !== "SUPER_ADMIN" && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleUser(u.id, !u.isActive)}
+                          className="btn-ghost px-2.5 py-1 rounded text-xs"
+                        >
+                          {u.isActive ? "Desactivar" : "Activar"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB: GLOBAL SETTINGS */}
+      {tab === "settings" && (
+        <form onSubmit={handleSaveGlobal} className="surface-card rounded-xl p-6 max-w-lg space-y-4">
+          <h2 className="font-serif text-2xl font-semibold">Configuración Global SaaS</h2>
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Zona horaria</label>
+              <label className="block text-xs text-[#a19d94] mb-1">Moneda</label>
               <input
-                value={settings.defaultTimezone}
+                value={settings.defaultCurrency}
                 onChange={(e) =>
-                  setSettings((prev) => ({ ...prev, defaultTimezone: e.target.value }))
+                  setSettings((prev) => ({ ...prev, defaultCurrency: e.target.value }))
                 }
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
               />
             </div>
-            <button type="submit" className="btn-ghost w-full py-2 rounded-md text-xs font-medium">
-              Guardar defaults globales
-            </button>
-          </form>
-        </div>
-      </div>
+            <div>
+              <label className="block text-xs text-[#a19d94] mb-1">Idioma</label>
+              <input
+                value={settings.defaultLocale}
+                onChange={(e) =>
+                  setSettings((prev) => ({ ...prev, defaultLocale: e.target.value }))
+                }
+                className="input-dark w-full rounded-md px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-[#a19d94] mb-1">Zona horaria</label>
+            <input
+              value={settings.defaultTimezone}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, defaultTimezone: e.target.value }))
+              }
+              className="input-dark w-full rounded-md px-3 py-2 text-sm"
+            />
+          </div>
+          <button type="submit" className="btn-gold px-5 py-2.5 rounded-md text-sm">
+            Guardar defaults globales
+          </button>
+        </form>
+      )}
 
-      <section className="surface-card rounded-xl p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <ShieldAlert className="h-5 w-5 text-[#c9a45c]" />
-          <h2 className="font-serif text-2xl font-semibold">Bitácora de Auditoría Reciente</h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="text-[#a19d94] border-b border-white/[0.08]">
-              <tr>
-                <th className="py-2.5 px-3">Fecha</th>
-                <th className="py-2.5 px-3">Acción</th>
-                <th className="py-2.5 px-3">Entidad</th>
-                <th className="py-2.5 px-3">Referencia</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {initialAuditLogs.map((log) => (
-                <tr key={log.id}>
-                  <td className="py-2.5 px-3 text-[#a19d94]">
-                    {new Date(log.createdAt).toLocaleString("es-MX")}
-                  </td>
-                  <td className="py-2.5 px-3 font-medium text-[#dfbe7a]">{log.action}</td>
-                  <td className="py-2.5 px-3">{log.entityType}</td>
-                  <td className="py-2.5 px-3 font-mono text-[#a19d94]">{log.entityId ?? "—"}</td>
+      {/* TAB: AUDIT LOGS */}
+      {tab === "audit" && (
+        <section className="surface-card rounded-xl p-6">
+          <h2 className="font-serif text-2xl font-semibold mb-4">Bitácora de Auditoría Global</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-[#a19d94] border-b border-white/[0.08]">
+                <tr>
+                  <th className="py-2.5 px-3">Fecha</th>
+                  <th className="py-2.5 px-3">Acción</th>
+                  <th className="py-2.5 px-3">Entidad</th>
+                  <th className="py-2.5 px-3">Referencia</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {initialAuditLogs.map((log) => (
+                  <tr key={log.id}>
+                    <td className="py-2.5 px-3 text-[#a19d94]">
+                      {new Date(log.createdAt).toLocaleString("es-MX")}
+                    </td>
+                    <td className="py-2.5 px-3 font-medium text-[#dfbe7a]">{log.action}</td>
+                    <td className="py-2.5 px-3">{log.entityType}</td>
+                    <td className="py-2.5 px-3 font-mono text-[#a19d94]">{log.entityId ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

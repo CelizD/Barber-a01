@@ -3,6 +3,11 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs, globalSettings, tenants } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
+import {
+  getGlobalSaasMetrics,
+  listAllUsersWithTenant,
+  listBillingOverview,
+} from "@/modules/admin/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { AdminDashboardClient } from "@/components/dashboard/AdminDashboardClient";
 
@@ -15,10 +20,13 @@ export default async function AdminDashboardPage() {
     redirect("/login");
   }
 
-  const [tenantList, [settings], logs] = await Promise.all([
+  const [metrics, tenantList, userList, billing, [settings], logs] = await Promise.all([
+    getGlobalSaasMetrics(),
     db.select().from(tenants).orderBy(desc(tenants.createdAt)),
+    listAllUsersWithTenant(),
+    listBillingOverview(),
     db.select().from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
-    db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(30),
+    db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(40),
   ]);
 
   return (
@@ -28,10 +36,22 @@ export default async function AdminDashboardPage() {
       userName={session.fullName}
     >
       <AdminDashboardClient
+        metrics={metrics}
         initialTenants={tenantList.map((t) => ({
           ...t,
           createdAt: t.createdAt.toISOString(),
         }))}
+        initialUsers={userList.map((u) => ({
+          id: u.id,
+          email: u.email,
+          fullName: u.fullName,
+          role: u.role,
+          isActive: u.isActive,
+          tenantName: u.tenantName,
+        }))}
+        initialPlans={billing.plans}
+        initialSubscriptions={billing.subscriptions}
+        initialInvoices={billing.invoices}
         initialGlobalSettings={
           settings ?? {
             defaultCurrency: "MXN",

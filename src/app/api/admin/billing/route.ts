@@ -1,0 +1,72 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireRole } from "@/lib/auth/session";
+import {
+  issueTenantInvoice,
+  listBillingOverview,
+  updateTenantSubscription,
+} from "@/modules/admin/service";
+
+const subSchema = z.object({
+  tenantId: z.string().uuid(),
+  planCode: z.string().min(2).max(40),
+  status: z.enum(["TRIALING", "ACTIVE", "PAST_DUE", "CANCELLED"]).optional(),
+});
+
+const invoiceSchema = z.object({
+  tenantId: z.string().uuid(),
+  periodLabel: z.string().min(4).max(64),
+  markPaid: z.boolean().default(true),
+});
+
+export async function GET() {
+  const auth = await requireRole(["SUPER_ADMIN"]);
+  if ("error" in auth) return auth.error;
+
+  const billing = await listBillingOverview();
+  return NextResponse.json(billing);
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireRole(["SUPER_ADMIN"]);
+  if ("error" in auth) return auth.error;
+
+  const body = await request.json();
+  const parsed = subSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos de suscripción inválidos" }, { status: 400 });
+  }
+
+  try {
+    const subscription = await updateTenantSubscription({
+      ...parsed.data,
+      actorAdminId: auth.session.sub,
+    });
+    return NextResponse.json({ subscription });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Error actualizando plan";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function POST(request: Request) {
+  const auth = await requireRole(["SUPER_ADMIN"]);
+  if ("error" in auth) return auth.error;
+
+  const body = await request.json();
+  const parsed = invoiceSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos de factura inválidos" }, { status: 400 });
+  }
+
+  try {
+    const invoice = await issueTenantInvoice({
+      ...parsed.data,
+      actorAdminId: auth.session.sub,
+    });
+    return NextResponse.json({ invoice }, { status: 201 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Error emitiendo factura";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}

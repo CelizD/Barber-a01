@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
+  Building2,
   Calendar,
   Check,
   Eye,
@@ -31,6 +32,7 @@ import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
 import { MarketingPanel } from "./MarketingPanel";
 import { ReportsPanel } from "./ReportsPanel";
+import { BranchesPanel } from "./BranchesPanel";
 
 interface AppointmentRow {
   id: string;
@@ -145,6 +147,18 @@ interface Props {
     inactiveClientsCount: number;
   };
   initialBusinessReport: BusinessReport;
+  initialBranchesData: {
+    branches: {
+      id: string;
+      name: string;
+      address: string | null;
+      phone: string | null;
+      isPrimary: boolean;
+      isActive: boolean;
+    }[];
+    maxBranches: number;
+    planName: string;
+  };
 }
 
 type Tab =
@@ -157,6 +171,7 @@ type Tab =
   | "barbers"
   | "clients"
   | "rankings"
+  | "branches"
   | "settings";
 
 export function OwnerDashboardClient({
@@ -173,6 +188,7 @@ export function OwnerDashboardClient({
   initialProducts,
   initialMarketingOverview,
   initialBusinessReport,
+  initialBranchesData,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -325,6 +341,7 @@ export function OwnerDashboardClient({
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
+    { id: "branches", label: "Sucursales", icon: <Building2 className="h-4 w-4" /> },
     { id: "settings", label: "Configuración", icon: <Settings className="h-4 w-4" /> },
   ];
 
@@ -871,6 +888,15 @@ export function OwnerDashboardClient({
           currency={tenant.currency}
           locale={tenant.locale}
           initialReport={initialBusinessReport}
+        />
+      )}
+
+      {/* TAB: MULTI-BRANCH */}
+      {tab === "branches" && (
+        <BranchesPanel
+          initialBranches={initialBranchesData.branches}
+          maxBranches={initialBranchesData.maxBranches}
+          planName={initialBranchesData.planName}
         />
       )}
     </div>
