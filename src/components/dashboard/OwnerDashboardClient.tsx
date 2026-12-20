@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
@@ -16,7 +16,6 @@ import {
   Flag,
   Gift,
   Megaphone,
-  Menu,
   Package,
   QrCode,
   Receipt,
@@ -26,9 +25,9 @@ import {
   Star,
   Users,
   Wallet,
-  X,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import { useDashboardMobileNav } from "./DashboardShell";
 import type { BarberRankingRow, RankingPeriod, RankingSortBy } from "@/modules/reviews/service";
 import type { DailyCashSummary } from "@/modules/pos/service";
 import type { BarberPayrollRow } from "@/modules/payroll/service";
@@ -247,7 +246,7 @@ export function OwnerDashboardClient({
   initialReceipts,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { setMobileNav } = useDashboardMobileNav();
   const [tenant, setTenant] = useState(initialTenant);
   const [appointments, setAppointments] = useState(initialAppointments);
   const [barbers, setBarbers] = useState(initialBarbers);
@@ -384,25 +383,36 @@ export function OwnerDashboardClient({
     { id: "settings", label: "Configuración", icon: <Settings className="h-4 w-4" /> },
   ];
 
-  const activeTabMeta = tabs.find((t) => t.id === tab) ?? tabs[0];
+  useEffect(() => {
+    const mobileGroups: { title: string; ids: Tab[] }[] = [
+      { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
+      { title: "Caja y Finanzas", ids: ["pos", "receipts", "payroll", "inventory"] },
+      {
+        title: "Crecimiento y Clientes",
+        ids: ["memberships", "giftcards", "portfolio", "marketing", "clients", "rankings"],
+      },
+      { title: "Negocio y Equipo", ids: ["reports", "barbers", "services", "branches", "settings"] },
+    ];
 
-  const mobileGroups: { title: string; ids: Tab[] }[] = [
-    { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
-    { title: "Caja y Finanzas", ids: ["pos", "receipts", "payroll", "inventory"] },
-    {
-      title: "Crecimiento y Clientes",
-      ids: ["memberships", "giftcards", "portfolio", "marketing", "clients", "rankings"],
-    },
-    { title: "Negocio y Equipo", ids: ["reports", "barbers", "services", "branches", "settings"] },
-  ];
+    setMobileNav({
+      activeId: tab,
+      onSelect: (id) => {
+        setTab(id as Tab);
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      },
+      groups: mobileGroups.map((g) => ({
+        title: g.title,
+        items: g.ids
+          .map((id) => tabs.find((t) => t.id === id))
+          .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+      })),
+    });
 
-  function selectTab(nextTab: Tab) {
-    setTab(nextTab);
-    setMobileNavOpen(false);
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  }
+    return () => setMobileNav(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, lowStockCount]);
 
   return (
     <div className="space-y-6">
@@ -438,85 +448,6 @@ export function OwnerDashboardClient({
           <button type="button" onClick={() => setStatusMessage(null)} className="underline">
             Cerrar
           </button>
-        </div>
-      )}
-
-      {/* Mobile PWA Hamburger Section Bar */}
-      <div className="lg:hidden sticky top-16 z-20 -mx-4 px-4 py-2.5 bg-[#09090b]/95 backdrop-blur-md border-y border-white/[0.08] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0 text-sm font-medium text-[#f4f1ea]">
-          <span className="text-[#c9a45c] shrink-0">{activeTabMeta.icon}</span>
-          <span className="truncate">{activeTabMeta.label}</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setMobileNavOpen(true)}
-          aria-label="Abrir menú de módulos"
-          className="btn-gold px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 shrink-0"
-        >
-          <Menu className="h-4 w-4" />
-          Menú
-        </button>
-      </div>
-
-      {/* Mobile PWA Slide-Over Modules Drawer */}
-      {mobileNavOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm lg:hidden flex"
-          onClick={() => setMobileNavOpen(false)}
-        >
-          <div
-            className="w-80 max-w-[85vw] h-full bg-[#0d0d11] border-r border-white/[0.08] flex flex-col shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
-              <div>
-                <p className="font-serif text-lg font-semibold text-[#f4f1ea]">{tenant.name}</p>
-                <p className="text-[11px] uppercase tracking-[0.16em] text-[#c9a45c]">
-                  Módulos de gestión
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileNavOpen(false)}
-                aria-label="Cerrar menú de módulos"
-                className="h-8 w-8 rounded-md border border-white/15 flex items-center justify-center text-[#a19d94] hover:text-[#f4f1ea]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <nav className="flex-1 overflow-y-auto p-4 space-y-5">
-              {mobileGroups.map((group) => (
-                <div key={group.title} className="space-y-1.5">
-                  <p className="px-2 text-[10px] uppercase tracking-[0.18em] text-[#a19d94] font-semibold">
-                    {group.title}
-                  </p>
-                  {group.ids.map((id) => {
-                    const item = tabs.find((t) => t.id === id);
-                    if (!item) return null;
-                    const active = tab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => selectTab(item.id)}
-                        className={`w-full px-3 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition-colors text-left ${
-                          active
-                            ? "bg-[#c9a45c] text-[#09090b] font-semibold"
-                            : "text-[#f4f1ea] hover:bg-white/[0.05]"
-                        }`}
-                      >
-                        <span className={active ? "text-[#09090b]" : "text-[#c9a45c]"}>
-                          {item.icon}
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </nav>
-          </div>
         </div>
       )}
 
