@@ -15,6 +15,7 @@ import {
 import { normalizePhone } from "@/lib/format";
 import { sendBookingConfirmationNotifications } from "@/lib/integrations/notifications";
 import { recordAuditLog } from "@/lib/audit";
+import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
 
 export class BookingConflictError extends Error {
   constructor(message = "El horario seleccionado ya no está disponible") {
@@ -312,6 +313,14 @@ export async function updateAppointmentStatus(params: {
     metadata: { from: existing.status, to: params.status, tipCents: updated.tipCents },
   });
 
+  if (existing.status !== "CANCELLED" && params.status === "CANCELLED") {
+    await notifyWaitlistForFreedSlot({
+      tenantId: existing.tenantId,
+      barberId: existing.barberId,
+      startsAt: existing.startsAt,
+    });
+  }
+
   return updated;
 }
 
@@ -380,6 +389,14 @@ export async function cancelBookingByToken(manageToken: string) {
     })
     .where(eq(appointments.id, existing.id))
     .returning();
+
+  if (existing.status !== "CANCELLED") {
+    await notifyWaitlistForFreedSlot({
+      tenantId: existing.tenantId,
+      barberId: existing.barberId,
+      startsAt: existing.startsAt,
+    });
+  }
 
   return updated;
 }

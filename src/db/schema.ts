@@ -749,6 +749,42 @@ export const walkinQueueEntries = pgTable(
   ],
 );
 
+// ============================================================================
+// Module 15: Smart Waitlist (Auto-Notify on Cancellation)
+// ============================================================================
+
+export type WaitlistStatus = "WAITING" | "NOTIFIED" | "BOOKED" | "CANCELLED";
+export type WaitlistTimeWindow = "ANY" | "MORNING" | "AFTERNOON" | "EVENING";
+
+export const waitlistEntries = pgTable(
+  "waitlist_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "restrict" }),
+    barberId: uuid("barber_id").references(() => barbers.id, { onDelete: "set null" }),
+    desiredDate: varchar("desired_date", { length: 10 }).notNull(),
+    preferredTimeWindow: varchar("preferred_time_window", { length: 16 })
+      .$type<WaitlistTimeWindow>()
+      .notNull()
+      .default("ANY"),
+    clientName: varchar("client_name", { length: 140 }).notNull(),
+    clientPhone: varchar("client_phone", { length: 32 }).notNull(),
+    clientEmail: varchar("client_email", { length: 180 }),
+    status: varchar("status", { length: 20 }).$type<WaitlistStatus>().notNull().default("WAITING"),
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("waitlist_tenant_date_status_idx").on(t.tenantId, t.desiredDate, t.status),
+  ],
+);
+
+
 
 
 

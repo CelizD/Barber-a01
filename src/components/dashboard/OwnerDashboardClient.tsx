@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
+  BellRing,
   Building2,
   Calendar,
   Check,
@@ -31,6 +32,7 @@ import type { ClientLoyaltyBalance, OffPeakPromoShape } from "@/modules/marketin
 import type { BusinessReport } from "@/modules/analytics/service";
 import type { ClientMembershipItem, MembershipPlanItem } from "@/modules/memberships/service";
 import type { WalkInEntryItem } from "@/modules/walkin/service";
+import type { WaitlistRow } from "@/modules/waitlist/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
@@ -41,6 +43,7 @@ import { ServicesPanel, type ServiceRow } from "./ServicesPanel";
 import { BarbersPanel, type BarberItem } from "./BarbersPanel";
 import { MembershipsPanel } from "./MembershipsPanel";
 import { WalkInPanel } from "./WalkInPanel";
+import { WaitlistPanel } from "./WaitlistPanel";
 
 interface AppointmentRow {
   id: string;
@@ -173,11 +176,13 @@ interface Props {
     walkInUrl: string;
     qrDataUrl: string;
   };
+  initialWaitlist: WaitlistRow[];
 }
 
 type Tab =
   | "agenda"
   | "walkin"
+  | "waitlist"
   | "pos"
   | "payroll"
   | "inventory"
@@ -209,6 +214,7 @@ export function OwnerDashboardClient({
   initialBranchesData,
   initialMembershipsOverview,
   initialWalkInQueue,
+  initialWaitlist,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -325,6 +331,7 @@ export function OwnerDashboardClient({
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "agenda", label: "Agenda", icon: <Calendar className="h-4 w-4" /> },
     { id: "walkin", label: "Fila Walk-in", icon: <QrCode className="h-4 w-4" /> },
+    { id: "waitlist", label: "Lista de Espera", icon: <BellRing className="h-4 w-4" /> },
     { id: "pos", label: "Caja y Pagos", icon: <Receipt className="h-4 w-4" /> },
     { id: "payroll", label: "Comisiones y Nómina", icon: <Wallet className="h-4 w-4" /> },
     {
@@ -860,6 +867,9 @@ export function OwnerDashboardClient({
       {tab === "walkin" && (
         <WalkInPanel tenantSlug={tenant.slug} initialQueue={initialWalkInQueue} />
       )}
+
+      {/* TAB: SMART WAITLIST */}
+      {tab === "waitlist" && <WaitlistPanel initialEntries={initialWaitlist} />}
     </div>
   );
 }
