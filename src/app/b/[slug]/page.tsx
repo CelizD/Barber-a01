@@ -5,6 +5,7 @@ import { MapPin, Phone, Scissors, Star } from "lucide-react";
 import { db } from "@/db";
 import { barbers, services, tenants } from "@/db/schema";
 import { getBarberRankings } from "@/modules/reviews/service";
+import { listTenantPortfolio } from "@/modules/portfolio/service";
 import { PublicBookingFlow } from "@/components/booking/PublicBookingFlow";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export default async function PublicBarbershopPage(props: {
     notFound();
   }
 
-  const [activeServices, activeBarbers, rankings] = await Promise.all([
+  const [activeServices, activeBarbers, rankings, portfolioItems] = await Promise.all([
     db
       .select()
       .from(services)
@@ -34,6 +35,7 @@ export default async function PublicBarbershopPage(props: {
       .from(barbers)
       .where(and(eq(barbers.tenantId, tenant.id), eq(barbers.isActive, true))),
     getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
+    listTenantPortfolio({ tenantId: tenant.id, onlyActiveBarbers: true }),
   ]);
 
   const rankingByBarber = new Map(rankings.map((r) => [r.barberId, r]));
@@ -115,6 +117,7 @@ export default async function PublicBarbershopPage(props: {
           }}
           services={activeServices}
           barbers={barbersWithRating}
+          portfolioItems={portfolioItems}
         />
 
         {tenant.publicRankingsEnabled && rankings.length > 0 && (

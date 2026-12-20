@@ -7,6 +7,7 @@ import {
   BellRing,
   Building2,
   Calendar,
+  Camera,
   Check,
   Crown,
   Eye,
@@ -39,6 +40,7 @@ import type {
   GiftCardRedemptionItem,
   PackagePlanItem,
 } from "@/modules/giftcards/service";
+import type { PortfolioItemView } from "@/modules/portfolio/service";
 import { PosPanel } from "./PosPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
@@ -51,6 +53,7 @@ import { MembershipsPanel } from "./MembershipsPanel";
 import { WalkInPanel } from "./WalkInPanel";
 import { WaitlistPanel } from "./WaitlistPanel";
 import { GiftCardsPanel } from "./GiftCardsPanel";
+import { PortfolioPanel } from "./PortfolioPanel";
 
 interface AppointmentRow {
   id: string;
@@ -189,6 +192,7 @@ interface Props {
     cards: GiftCardItem[];
     recentRedemptions: GiftCardRedemptionItem[];
   };
+  initialPortfolioItems: PortfolioItemView[];
 }
 
 type Tab =
@@ -200,6 +204,7 @@ type Tab =
   | "inventory"
   | "memberships"
   | "giftcards"
+  | "portfolio"
   | "marketing"
   | "reports"
   | "barbers"
@@ -229,6 +234,7 @@ export function OwnerDashboardClient({
   initialWalkInQueue,
   initialWaitlist,
   initialGiftCardsOverview,
+  initialPortfolioItems,
 }: Props) {
   const [tab, setTab] = useState<Tab>("agenda");
   const [tenant, setTenant] = useState(initialTenant);
@@ -355,6 +361,7 @@ export function OwnerDashboardClient({
     },
     { id: "memberships", label: "Club VIP", icon: <Crown className="h-4 w-4" /> },
     { id: "giftcards", label: "Gift Cards & Paquetes", icon: <Gift className="h-4 w-4" /> },
+    { id: "portfolio", label: "Portafolio", icon: <Camera className="h-4 w-4" /> },
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
     { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
@@ -893,6 +900,15 @@ export function OwnerDashboardClient({
           locale={tenant.locale}
           services={initialServices}
           initialOverview={initialGiftCardsOverview}
+        />
+      )}
+
+      {/* TAB: BARBER PORTFOLIO */}
+      {tab === "portfolio" && (
+        <PortfolioPanel
+          barbers={barbers}
+          services={initialServices}
+          initialItems={initialPortfolioItems}
         />
       )}
     </div>
