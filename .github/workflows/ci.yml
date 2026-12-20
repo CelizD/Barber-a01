@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Tests (PostgreSQL) & Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: vorantheus
+          POSTGRES_PASSWORD: vorantheus_ci_password
+          POSTGRES_DB: vorantheus_barber
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U vorantheus -d vorantheus_barber"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://vorantheus:vorantheus_ci_password@localhost:5432/vorantheus_barber
+      JWT_SECRET: ci-vorantheus-jwt-secret-minimum-32-characters-long
+      ENCRYPTION_KEY: ci-vorantheus-encryption-key-minimum-32-chars
+      APP_URL: http://localhost:3000
+      NOTIFICATIONS_MODE: sandbox
+      PAYMENTS_MODE: sandbox
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run database migrations and seeds
+        run: |
+          pnpm db:migrate
+          pnpm db:seed
+          npx tsx scripts/seed-phase2.ts
+          npx tsx scripts/seed-phase3.ts
+          npx tsx scripts/seed-phase4.ts
+
+      - name: Run full verification (lint, typecheck, test, build)
+        run: pnpm check:all
