@@ -1,5 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { evaluateHostRoutePolicy, verifyStaffBasicAuth } from "@/lib/security/hosts";
+import { evaluateHostRoutePolicy } from "@/lib/security/hosts";
+import {
+  isStaffGateEnabled,
+  STAFF_GATE_COOKIE,
+  verifyStaffGateToken,
+} from "@/lib/security/staff-gate";
 
 function applyStaffSecurityHeaders(response: NextResponse): NextResponse {
   response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
@@ -8,21 +13,29 @@ function applyStaffSecurityHeaders(response: NextResponse): NextResponse {
   return response;
 }
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   const { pathname } = request.nextUrl;
 
   const decision = evaluateHostRoutePolicy({ host, pathname });
 
-  if (decision.isStaff && pathname !== "/api/health") {
-    const basicCheck = verifyStaffBasicAuth(request.headers.get("authorization"));
-    if (basicCheck.required && !basicCheck.authorized) {
-      const res = new NextResponse("Acceso restringido a Staff", {
-        status: 401,
-        headers: {
-          "WWW-Authenticate": 'Basic realm="Vorantheus Staff", charset="UTF-8"',
-        },
-      });
+  const isGatePath =
+    pathname === "/staff-gate" ||
+    pathname === "/api/staff/gate" ||
+    pathname === "/api/health";
+
+  if (decision.isStaff && isStaffGateEnabled() && !isGatePath) {
+    const gateToken = request.cookies.get(STAFF_GATE_COOKIE)?.value;
+    const unlocked = await verifyStaffGateToken(gateToken);
+    if (!unlocked) {
+      if (pathname.startsWith("/api/")) {
+        const res = NextResponse.json(
+          { error: "Verificación de acceso Staff requerida" },
+          { status: 401 },
+        );
+        return applyStaffSecurityHeaders(res);
+      }
+      const res = NextResponse.redirect(new URL("/staff-gate", request.url), 307);
       return applyStaffSecurityHeaders(res);
     }
   }
