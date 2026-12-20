@@ -39,6 +39,8 @@ export const pool =
   new Pool({
     connectionString: effectiveConnectionString,
     max: process.env.NODE_ENV === "production" ? 5 : 15,
+    connectionTimeoutMillis: 5000,
+    idleTimeoutMillis: 10000,
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,
   });
 
