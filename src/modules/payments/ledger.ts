@@ -4,6 +4,8 @@ import {
   appointments,
   appointmentPaymentLinks,
   financialEntries,
+  refundExecutionAttempts,
+  auditLogs,
   paymentReviewCases,
   posPaymentLinks,
   posSales,
@@ -16,7 +18,7 @@ import {
   type PaymentBinding,
   type ProviderEvidence,
 } from "@/lib/integrations/payment-reconciliation";
-import { storePaymentReview } from "./reviews";
+import { storePaymentReview, reconcileRefundReview } from "./reviews";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Entry = typeof financialEntries.$inferInsert;
 
@@ -122,6 +124,34 @@ export async function recordEvidence(
       currency: b.currency,
       resourceId: r.id,
     });
+  for (const r of refunds) {
+    const confirmed = await tx
+      .update(refundExecutionAttempts)
+      .set({ state: "CONFIRMED", updatedAt: new Date() })
+      .where(
+        and(
+          eq(refundExecutionAttempts.tenantId, tenantId),
+          eq(refundExecutionAttempts.referenceType, b.referenceType),
+          eq(refundExecutionAttempts.referenceId, b.referenceId),
+          eq(refundExecutionAttempts.provider, b.provider),
+          eq(refundExecutionAttempts.paymentId, e.paymentId),
+          eq(refundExecutionAttempts.providerRefundId, r.id),
+          eq(refundExecutionAttempts.amountCents, r.amountCents),
+          eq(refundExecutionAttempts.state, "SUBMITTED"),
+        ),
+      )
+      .returning({ id: refundExecutionAttempts.id });
+    for (const a of confirmed)
+      await tx
+        .insert(auditLogs)
+        .values({
+          tenantId,
+          action: "REFUND_EXECUTION_CONFIRMED",
+          entityType: b.referenceType,
+          entityId: b.referenceId,
+          metadataJson: { executionId: a.id, providerRefundId: r.id, amountCents: r.amountCents },
+        });
+  }
   if (e.state === "REFUNDED") {
     if (b.referenceType === "pos_sale")
       await tx
@@ -377,91 +407,30 @@ export async function reconcileProviderNotification(
         : "depositCents" in current && current.depositCents === b.amountCents;
     const valid =
       consistent && e.paymentId === paymentId && (await recordEvidence(tx, link.tenantId, b, e));
-    const localPaid =
-      "paymentStatus" in current
-        ? current.paymentStatus === "PAID"
-        : current.depositStatus === "PAID";
-    const [request] = await tx
-      .select()
-      .from(paymentReviewCases)
-      .where(
-        and(
-          eq(paymentReviewCases.tenantId, link.tenantId),
-          eq(paymentReviewCases.referenceType, referenceType),
-          eq(paymentReviewCases.referenceId, b.referenceId),
-          eq(paymentReviewCases.kind, "REFUND"),
-          eq(paymentReviewCases.status, "REFUND_REQUESTED"),
-        ),
-      );
-    const status =
-      valid && e.state === "REFUNDED"
-        ? "REFUND_CONFIRMED"
-        : valid && e.state === "PARTIAL" && localPaid
-          ? "RECONCILED"
-          : "REVIEW_REQUIRED";
-    await storePaymentReview(tx, {
+    const scope = {
       tenantId: link.tenantId,
       referenceType,
       referenceId: b.referenceId,
-      kind: status === "REFUND_CONFIRMED" ? "REFUND" : "DISCREPANCY",
-      status,
       reason: "Conciliación automática del proveedor",
-      evidence: { ...e },
-    });
-    if (valid && (e.state === "PARTIAL" || e.state === "REFUNDED")) {
-      const requested = request?.evidenceJson.requestedAmountCents,
-        baseline = request?.evidenceJson.refundBaselineCents;
-      if (typeof requested === "number" && typeof baseline === "number") {
-        const delta = (e.refunds ?? []).reduce((sum, r) => sum + r.amountCents, 0) - baseline;
-        if (delta === requested && e.state === "PARTIAL" && localPaid)
-          await storePaymentReview(tx, {
-            tenantId: link.tenantId,
-            referenceType,
-            referenceId: b.referenceId,
-            kind: "REFUND",
-            status: "RECONCILED",
-            reason: "Reembolso parcial confirmado",
-            evidence: { ...e, requestedAmountCents: requested, refundBaselineCents: baseline },
-          });
-        if (delta > requested)
-          await storePaymentReview(tx, {
-            tenantId: link.tenantId,
-            referenceType,
-            referenceId: b.referenceId,
-            kind: "DISCREPANCY",
-            status: "REVIEW_REQUIRED",
-            reason: "Reembolso superior a la solicitud",
-            evidence: {
-              ...e,
-              detail: "Reembolso superior a la solicitud",
-              requestedAmountCents: requested,
-              refundBaselineCents: baseline,
-            },
-          });
-      }
+    };
+    if (!valid) {
+      await storePaymentReview(tx, {
+        ...scope,
+        kind: "DISCREPANCY",
+        status: "REVIEW_REQUIRED",
+        evidence: { ...e },
+      });
+      return;
     }
-    if (
-      referenceType === "appointment_deposit" &&
-      valid &&
-      (e.state === "PARTIAL" || e.state === "REFUNDED")
-    ) {
-      const [sale] = await tx
-        .select({ id: posSales.id })
-        .from(posSales)
-        .where(
-          and(eq(posSales.tenantId, link.tenantId), eq(posSales.appointmentId, b.referenceId)),
-        );
-      if (sale)
-        await storePaymentReview(tx, {
-          tenantId: link.tenantId,
-          referenceType,
-          referenceId: b.referenceId,
-          kind: "DISCREPANCY",
-          status: "REVIEW_REQUIRED",
-          reason: "Reembolso de anticipo ya aplicado a una venta",
-          evidence: { ...e, saleId: sale.id },
-        });
-    }
+    const localStatus = "paymentStatus" in current ? current.paymentStatus : current.depositStatus;
+    const outcome = await reconcileRefundReview(tx, { ...scope, evidence: e, localStatus });
+    if (!outcome && localStatus !== "PAID")
+      await storePaymentReview(tx, {
+        ...scope,
+        kind: "DISCREPANCY",
+        status: "REVIEW_REQUIRED",
+        evidence: { ...e },
+      });
   });
   return true;
 }

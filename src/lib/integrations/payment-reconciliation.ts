@@ -45,7 +45,7 @@ async function call(
   provider: PaymentBinding["provider"],
   path: string,
   method: "GET" | "POST" | "PUT" = "GET",
-  body?: object,
+  body?: object | URLSearchParams,
   key?: string,
 ) {
   if (process.env.PAYMENTS_MODE !== "live")
@@ -62,10 +62,19 @@ async function call(
         headers: {
           Authorization: "Bearer " + token,
           Accept: "application/json",
-          ...(body ? { "Content-Type": "application/json" } : {}),
-          ...(key ? { "Idempotency-Key": key } : {}),
+          ...(body
+            ? {
+                "Content-Type":
+                  body instanceof URLSearchParams
+                    ? "application/x-www-form-urlencoded"
+                    : "application/json",
+              }
+            : {}),
+          ...(key
+            ? { [provider === "stripe" ? "Idempotency-Key" : "X-Idempotency-Key"]: key }
+            : {}),
         },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        ...(body ? { body: body instanceof URLSearchParams ? body : JSON.stringify(body) } : {}),
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(6000),
@@ -435,4 +444,68 @@ export async function expireMercadoPagoPreference(b: PaymentBinding): Promise<Pr
     ...after,
     detail: "Preferencia vencida: conciliar posibles pagos en tránsito antes de revertir",
   };
+}
+
+/** Called once, only after the durable dispatch record is committed. Explicit amount in
+ * MXN cents even for a total refund; never fall back to amount omission. */
+export async function submitProviderRefund(
+  b: PaymentBinding,
+  paymentId: string,
+  amountCents: number,
+  executionId: string,
+) {
+  check(process.env.REFUND_EXECUTION_ENABLED === "true", "Ejecución de reembolsos deshabilitada");
+  check(
+    b.currency === "MXN" &&
+      Number.isSafeInteger(amountCents) &&
+      amountCents > 0 &&
+      amountCents <= b.amountCents &&
+      z.string().uuid().safeParse(executionId).success,
+  );
+  if (b.provider === "stripe") {
+    check(/^pi_[a-zA-Z0-9_]+$/.test(paymentId));
+    const fields = new URLSearchParams({
+      payment_intent: paymentId,
+      amount: String(amountCents),
+      "metadata[barbertheus_execution_id]": executionId,
+    });
+    const r = z
+      .object({
+        id: ident,
+        object: z.literal("refund"),
+        payment_intent: ident,
+        currency: z.string(),
+        amount: z.number().int(),
+        status: z.string(),
+      })
+      .safeParse(await call("stripe", "/refunds", "POST", fields, executionId));
+    check(
+      r.success &&
+        /^re_/.test(r.data.id) &&
+        r.data.payment_intent === paymentId &&
+        r.data.currency.toUpperCase() === b.currency &&
+        r.data.amount === amountCents &&
+        ["succeeded", "pending", "requires_action"].includes(r.data.status),
+    );
+    return r.data.id;
+  }
+  check(/^\d{1,24}$/.test(paymentId));
+  const r = z
+    .object({ id: numberId, payment_id: numberId, amount: z.number(), status: z.string() })
+    .safeParse(
+      await call(
+        "mercadopago",
+        "/v1/payments/" + paymentId + "/refunds",
+        "POST",
+        { amount: amountCents / 100 },
+        executionId,
+      ),
+    );
+  check(
+    r.success &&
+      r.data.payment_id === paymentId &&
+      money(r.data.amount) === amountCents &&
+      ["approved", "pending", "in_process"].includes(r.data.status),
+  );
+  return r.data.id;
 }

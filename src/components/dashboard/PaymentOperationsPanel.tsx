@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import { formatCurrency } from "@/lib/format";
 type RefType = "pos_sale" | "appointment_deposit";
 type Row = {
@@ -16,7 +17,13 @@ type Case = {
   kind: string;
   status: string;
   reason: string;
-  evidenceJson: { detail?: string; state?: string; requestedAmountCents?: number };
+  evidenceJson: {
+    detail?: string;
+    state?: string;
+    requestedAmountCents?: number;
+    refundBaselineCents?: number;
+    requiresManualResolution?: boolean;
+  };
 };
 type FinancialEntry = {
   id: string;
@@ -29,7 +36,19 @@ type FinancialEntry = {
   createdAt: string;
   reason: string | null;
 };
+type Execution = {
+  id: string;
+  caseId: string;
+  referenceId: string;
+  referenceType: RefType;
+  amountCents: number;
+  baselineCents: number;
+  state: string;
+};
 type Data = {
+  executions?: Execution[];
+  refundExecutionEnabled?: boolean;
+  mfaEnabled?: boolean;
   sales: Row[];
   appointments: Row[];
   cases: Case[];
@@ -74,6 +93,11 @@ export function PaymentOperationsPanel({
     [link, setLink] = useState(""),
     [loaded, setLoaded] = useState(false);
   const [refundAmount, setRefundAmount] = useState("");
+  const [financialPassword, setFinancialPassword] = useState("");
+  const [financialCode, setFinancialCode] = useState("");
+  const [qr, setQr] = useState("");
+  const [acknowledge, setAcknowledge] = useState(false);
+
   const [adjustmentAmount, setAdjustmentAmount] = useState("");
   const [adjustmentReason, setAdjustmentReason] = useState("");
   const [adjustmentId, setAdjustmentId] = useState("");
@@ -92,6 +116,10 @@ export function PaymentOperationsPanel({
   }, [load]);
   function select(referenceType: RefType, referenceId: string, status: string) {
     setTarget({ referenceType, referenceId, status });
+    setFinancialPassword("");
+    setFinancialCode("");
+    setQr("");
+    setAcknowledge(false);
     setReason("");
     setRefundAmount("");
     setConfirm(false);
@@ -182,6 +210,90 @@ export function PaymentOperationsPanel({
     } catch {
       setMessage("No se confirmó el ajuste. Reintenta con los mismos datos.");
     } finally {
+      await load();
+      setBusy(false);
+    }
+  }
+  const activeRefund =
+    target &&
+    data.cases.find(
+      (c) =>
+        c.referenceId === target.referenceId &&
+        c.referenceType === target.referenceType &&
+        c.kind === "REFUND" &&
+        c.status === "REFUND_REQUESTED",
+    );
+  const openDiscrepancy =
+    target &&
+    data.cases.find(
+      (c) =>
+        c.referenceId === target.referenceId &&
+        c.referenceType === target.referenceType &&
+        c.kind === "DISCREPANCY" &&
+        c.status === "REVIEW_REQUIRED",
+    );
+  const activeExecution =
+    target &&
+    (data.executions ?? []).find(
+      (e) =>
+        e.referenceId === target.referenceId &&
+        e.referenceType === target.referenceType &&
+        (e.state !== "CONFIRMED" ||
+          (activeRefund &&
+            e.caseId === activeRefund.id &&
+            e.baselineCents === activeRefund.evidenceJson.refundBaselineCents)),
+    );
+  async function financialAction(action: "mfa_start" | "mfa_confirm" | "execute_refund") {
+    if (busy || !financialPassword) return;
+    if (action === "execute_refund" && (!target || !activeRefund || !acknowledge)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const payload =
+        action === "execute_refund" && target && activeRefund
+          ? {
+              action,
+              referenceType: target.referenceType,
+              referenceId: target.referenceId,
+              caseId: activeRefund.id,
+              amountCents: activeRefund.evidenceJson.requestedAmountCents,
+              baselineCents: activeRefund.evidenceJson.refundBaselineCents,
+              password: financialPassword,
+              code: financialCode,
+            }
+          : { action, password: financialPassword, code: financialCode };
+      const res = await fetch("/api/payments/operations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        setMessage(result.error ?? "No se confirmó");
+        return;
+      }
+      if (action === "mfa_start") {
+        setQr(result.qrDataUrl);
+        setMessage("Escanea el QR y confirma con un código.");
+      } else if (action === "mfa_confirm") {
+        setQr("");
+        setMessage("MFA activado. Espera el siguiente código antes de ejecutar un reembolso.");
+      } else {
+        setMessage(
+          result.state === "CONFIRMED"
+            ? "Reembolso verificado en el proveedor."
+            : "Ejecución registrada: no repitas la devolución. Consulta su estado.",
+        );
+        onDataChanged();
+      }
+    } catch {
+      setMessage(
+        "No se confirmó la operación. Actualiza y consulta el expediente; no repitas una devolución.",
+      );
+    } finally {
+      setFinancialPassword("");
+      setFinancialCode("");
+      setAcknowledge(false);
       await load();
       setBusy(false);
     }
@@ -307,17 +419,33 @@ export function PaymentOperationsPanel({
               Confirmo que no hubo entrega de productos ni servicio.
             </label>
           )}
-          <label className="block text-xs">
-            Monto de devolución parcial ({currency}); vacío = saldo reembolsable
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={refundAmount}
-              onChange={(e) => setRefundAmount(e.target.value)}
-              className="input-dark block w-full rounded p-2 mt-1"
-            />
-          </label>
+          {activeRefund && (
+            <p role="status" className="text-sm text-[#dfbe7a]">
+              Solicitud pendiente
+              {typeof activeRefund.evidenceJson.requestedAmountCents === "number" &&
+                " por " +
+                  formatCurrency(activeRefund.evidenceJson.requestedAmountCents, currency, locale)}
+              . Consulta el proveedor antes de solicitar otro reembolso.
+            </p>
+          )}
+          {openDiscrepancy && (
+            <p role="alert" className="text-sm text-red-300">
+              Existe una inconsistencia abierta; las nuevas solicitudes están bloqueadas.
+            </p>
+          )}
+          {target.status === "PAID" && !activeRefund && !openDiscrepancy && !activeExecution && (
+            <label className="block text-xs">
+              Monto de devolución parcial ({currency}); vacío = saldo reembolsable
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={refundAmount}
+                onChange={(e) => setRefundAmount(e.target.value)}
+                className="input-dark block w-full rounded p-2 mt-1"
+              />
+            </label>
+          )}
           <div className="flex flex-wrap gap-2">
             {["PENDING", "PENDING_LINK"].includes(target.status) && (
               <button
@@ -328,13 +456,15 @@ export function PaymentOperationsPanel({
                 Solicitar cancelación
               </button>
             )}
-            <button
-              disabled={busy || reason.trim().length < 5}
-              onClick={() => void act("request_refund")}
-              className="btn-ghost rounded px-3 py-2 text-sm disabled:opacity-40"
-            >
-              Solicitar reembolso
-            </button>
+            {target.status === "PAID" && !activeRefund && !openDiscrepancy && !activeExecution && (
+              <button
+                disabled={busy || reason.trim().length < 5}
+                onClick={() => void act("request_refund")}
+                className="btn-ghost rounded px-3 py-2 text-sm disabled:opacity-40"
+              >
+                Solicitar reembolso
+              </button>
+            )}
             <button
               disabled={busy || reason.trim().length < 5}
               onClick={() => void act("reconcile")}
@@ -343,10 +473,92 @@ export function PaymentOperationsPanel({
               Consultar proveedor
             </button>
           </div>
+          {activeExecution && (
+            <p role="alert" className="text-sm text-amber-300">
+              Ejecución {activeExecution.id.slice(0, 8)} · {activeExecution.state}. No envíes otra
+              devolución; consulta al proveedor.
+            </p>
+          )}
+          {data.refundExecutionEnabled &&
+            activeRefund &&
+            !activeExecution &&
+            !openDiscrepancy &&
+            target.status === "PAID" && (
+              <div className="border border-white/10 rounded p-3 space-y-3">
+                <h5 className="font-medium">
+                  {data.mfaEnabled
+                    ? "Autorizar devolución real"
+                    : "Activar autenticador financiero"}
+                </h5>
+                {!data.mfaEnabled && qr && (
+                  <Image unoptimized src={qr} alt="QR de activación MFA" width={220} height={220} />
+                )}
+                <label className="block text-sm">
+                  Contraseña actual
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={financialPassword}
+                    onChange={(e) => setFinancialPassword(e.target.value)}
+                    className="input-dark w-full rounded p-2"
+                  />
+                </label>
+                {(data.mfaEnabled || qr) && (
+                  <label className="block text-sm">
+                    Código del autenticador
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={financialCode}
+                      onChange={(e) => setFinancialCode(e.target.value.replace(/[^0-9]/g, ""))}
+                      className="input-dark w-full rounded p-2"
+                    />
+                  </label>
+                )}
+                {data.mfaEnabled ? (
+                  <>
+                    <label className="flex gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={acknowledge}
+                        onChange={(e) => setAcknowledge(e.target.checked)}
+                      />
+                      Confirmo la devolución real de{" "}
+                      {formatCurrency(
+                        activeRefund.evidenceJson.requestedAmountCents ?? 0,
+                        currency,
+                        locale,
+                      )}{" "}
+                      al medio original.
+                    </label>
+                    <button
+                      disabled={
+                        busy || !acknowledge || !financialPassword || financialCode.length !== 6
+                      }
+                      className="rounded px-3 py-2 bg-red-900 text-white disabled:opacity-50"
+                      onClick={() => void financialAction("execute_refund")}
+                    >
+                      Autorizar y enviar devolución
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    disabled={busy || !financialPassword || (!!qr && financialCode.length !== 6)}
+                    className="btn-gold rounded px-3 py-2"
+                    onClick={() => void financialAction(qr ? "mfa_confirm" : "mfa_start")}
+                  >
+                    {qr ? "Confirmar activación" : "Generar QR"}
+                  </button>
+                )}
+              </div>
+            )}
           <p className="text-xs text-[#a19d94]">
-            La solicitud no envía dinero. Ejecuta el reembolso autorizado en el panel del proveedor
-            y verifica aquí. Vencer una preferencia de Mercado Pago no demuestra que todos sus pagos
-            estén cancelados.
+            La solicitud por sí sola no envía dinero.{" "}
+            {data.refundExecutionEnabled
+              ? "La ejecución requiere contraseña, código MFA nuevo y confirmación expresa del monto. No repitas una ejecución incierta."
+              : "La ejecución por API está deshabilitada. Verifica cualquier devolución realizada en el panel del proveedor."}
           </p>
         </div>
       )}
@@ -417,6 +629,8 @@ export function PaymentOperationsPanel({
                 </p>
                 <p className="text-xs text-[#a19d94]">
                   {c.reason} · {c.evidenceJson.detail}
+                  {c.evidenceJson.requiresManualResolution &&
+                    " · Requiere investigación financiera"}
                   {typeof c.evidenceJson.requestedAmountCents === "number" &&
                     " · Solicitado: " +
                       formatCurrency(c.evidenceJson.requestedAmountCents, currency, locale)}
