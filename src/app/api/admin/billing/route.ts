@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import {
+  StaffBillingSchemaUnavailableError,
   issueTenantInvoice,
   listBillingOverview,
   updateTenantSubscription,
@@ -47,6 +48,8 @@ export async function PATCH(request: Request) {
     });
     return NextResponse.json({ subscription });
   } catch (err) {
+    if (err instanceof StaffBillingSchemaUnavailableError)
+      return NextResponse.json({ error: err.message }, { status: 503 });
     const message = err instanceof Error ? err.message : "Error actualizando plan";
     return NextResponse.json({ error: message }, { status: 400 });
   }
@@ -71,6 +74,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ invoice }, { status: 201 });
   } catch (err) {
+    if (err instanceof StaffBillingSchemaUnavailableError)
+      return NextResponse.json({ error: err.message }, { status: 503 });
     const message = err instanceof Error ? err.message : "Error emitiendo factura";
     return NextResponse.json({ error: message }, { status: 400 });
   }

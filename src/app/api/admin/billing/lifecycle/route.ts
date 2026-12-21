@@ -1,3 +1,4 @@
+import { isStaffBillingSchemaReady } from "@/modules/admin/service";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -29,6 +30,8 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   const p = parsed.data;
   try {
+    if (!(await isStaffBillingSchemaReady()))
+      return NextResponse.json({ error: "Facturación SaaS en mantenimiento." }, { status: 503 });
     const result =
       p.action === "enroll"
         ? await enrollBilling(p.tenantId, auth.session.sub)
