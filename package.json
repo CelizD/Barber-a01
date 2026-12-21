@@ -24,6 +24,7 @@
     "test:e2e": "playwright test",
     "check:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "cron:recover": "tsx scripts/cron-recover.ts",
+    "audit:production-env": "tsx scripts/audit-production-env.ts",
     "validate:release": "tsx scripts/release-validation.ts"
   },
   "dependencies": {
