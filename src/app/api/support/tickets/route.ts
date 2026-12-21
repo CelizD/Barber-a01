@@ -35,6 +35,8 @@ const patchOwnerTicketSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
@@ -55,7 +57,7 @@ export async function GET() {
       createdAt: t.createdAt.toISOString(),
       updatedAt: t.updatedAt.toISOString(),
     })),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {

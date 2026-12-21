@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { saasSupportTickets, saasTicketMessages, tenants } from "@/db/schema";
+import { saasSupportTickets, saasTicketMessages, tenants, users } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -21,6 +21,8 @@ const patchSchema = z.object({
   assignedStaffUserId: z.string().uuid().nullable().optional(),
 });
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const auth = await requireStaffPermission("support:read");
   if ("error" in auth) return auth.error;
@@ -29,6 +31,7 @@ export async function GET() {
     .select({
       id: saasSupportTickets.id,
       tenantId: saasSupportTickets.tenantId,
+      assignedStaffUserId: saasSupportTickets.assignedStaffUserId,
       tenantName: tenants.name,
       tenantSlug: tenants.slug,
       category: saasSupportTickets.category,
@@ -75,7 +78,12 @@ export async function GET() {
         )
       : null;
 
+  const agents = await db.select({ id: users.id, name: users.fullName }).from(users).where(and(
+    eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true), inArray(users.staffRole, ["SUPER_ADMIN", "ADMIN", "SUPPORT"]),
+  ));
+
   return NextResponse.json({
+    agents,
     sla: {
       openCount: rows.filter((r) => r.status === "OPEN" || r.status === "IN_PROGRESS").length,
       resolvedCount: rows.filter((r) => r.status === "RESOLVED" || r.status === "CLOSED").length,
@@ -89,7 +97,7 @@ export async function GET() {
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
     })),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -158,13 +166,24 @@ export async function PATCH(request: Request) {
   }
   if (parsed.data.priority) updateFields.priority = parsed.data.priority;
   if (parsed.data.assignedStaffUserId !== undefined) {
-    updateFields.assignedStaffUserId = parsed.data.assignedStaffUserId;
+    const assignedId = parsed.data.assignedStaffUserId;
+    if (assignedId) {
+      const [agent] = await db.select({ id: users.id }).from(users).where(and(
+        eq(users.id, assignedId), eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true),
+        inArray(users.staffRole, ["SUPER_ADMIN", "ADMIN", "SUPPORT"]),
+      )).limit(1);
+      if (!agent) return NextResponse.json({ error: "Agente de soporte inválido" }, { status: 400 });
+    }
+    updateFields.assignedStaffUserId = assignedId;
   }
 
-  await db
-    .update(saasSupportTickets)
-    .set(updateFields)
-    .where(eq(saasSupportTickets.id, parsed.data.id));
+  const [updated] = await db.update(saasSupportTickets).set(updateFields)
+    .where(eq(saasSupportTickets.id, parsed.data.id)).returning({ tenantId: saasSupportTickets.tenantId });
+  if (!updated) return NextResponse.json({ error: "Ticket no encontrado" }, { status: 404 });
+  if (parsed.data.assignedStaffUserId !== undefined) {
+    await recordAuditLog({ tenantId: updated.tenantId, actorUserId: auth.session.sub,
+      action: "STAFF_TICKET_ASSIGNED", entityType: "saas_support_ticket", entityId: parsed.data.id });
+  }
 
   return NextResponse.json({ ok: true });
 }

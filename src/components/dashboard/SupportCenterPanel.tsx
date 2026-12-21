@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
 import { Headphones, MessageSquare, Send } from "lucide-react";
 
 type Ticket = {
@@ -19,9 +20,7 @@ async function readJson<T extends object>(response: Response): Promise<T & { err
 }
 
 export function SupportCenterPanel() {
-  const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selected, setSelected] = useState<string>("");
-  const [messages, setMessages] = useState<Message[]>([]);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [category, setCategory] = useState("TECHNICAL");
@@ -35,17 +34,16 @@ export function SupportCenterPanel() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
 
-  const loadTickets = useCallback(async () => {
-    const data = await readJson<{ tickets: Ticket[] }>(await fetch("/api/support/tickets", { cache: "no-store" }));
-    setTickets(data.tickets ?? []);
-    setSelected(current => current || data.tickets?.[0]?.id || "");
-  }, []);
-  async function loadMessages(id: string) {
-    const data = await readJson<{ messages: Message[] }>(await fetch(`/api/support/tickets/${id}/messages`, { cache: "no-store" }));
-    setMessages(data.messages ?? []);
-  }
-  useEffect(() => { void loadTickets().catch(e => setFeedback(e.message)); }, [loadTickets]);
-  useEffect(() => { if (selected) void loadMessages(selected).catch(e => setFeedback(e.message)); }, [selected]);
+  const ticketLive = useSupportLiveResource<{ tickets: Ticket[] }>("/api/support/tickets");
+  const tickets = ticketLive.data?.tickets ?? [];
+  const messageLive = useSupportLiveResource<{ messages: Message[] }>(
+    selected ? `/api/support/tickets/${selected}/messages` : null, 3000,
+  );
+  const messages = messageLive.data?.messages ?? [];
+  useEffect(() => {
+    if (ticketLive.data) setSelected(current => current && ticketLive.data!.tickets.some(t => t.id === current)
+      ? current : ticketLive.data!.tickets[0]?.id || "");
+  }, [ticketLive.data]);
 
   async function createTicket(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setFeedback("");
@@ -63,7 +61,7 @@ export function SupportCenterPanel() {
           errorCode, stepsToReproduce: steps, expectedBehavior: expected, actualBehavior: actual, diagnostics }),
       }));
       setSubject(""); setMessage(""); setErrorCode(""); setSteps(""); setExpected(""); setActual("");
-      await loadTickets(); setSelected(data.ticket.id); setFeedback("Ticket enviado al equipo de soporte Vorantheus.");
+      ticketLive.refresh(); setSelected(data.ticket.id); setFeedback("Ticket enviado al equipo de soporte Vorantheus.");
     } catch (e) { setFeedback(e instanceof Error ? e.message : "No se pudo crear el ticket."); }
     finally { setBusy(false); }
   }
@@ -74,7 +72,7 @@ export function SupportCenterPanel() {
       await readJson<{ ok: boolean }>(await fetch("/api/support/tickets", { method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "reply", ticketId: selected, body: reply }) }));
-      setReply(""); await loadMessages(selected); await loadTickets();
+      setReply(""); messageLive.refresh(); ticketLive.refresh();
     } catch (e) { setFeedback(e instanceof Error ? e.message : "No se pudo enviar la respuesta."); }
     finally { setBusy(false); }
   }
@@ -84,6 +82,7 @@ export function SupportCenterPanel() {
       <div className="rounded-xl border border-[#c9a45c]/30 bg-[#c9a45c]/10 p-3"><Headphones className="h-5 w-5 text-[#dfbe7a]" /></div>
       <div><h2 className="text-xl font-semibold">Soporte Vorantheus</h2><p className="text-xs text-[#a19d94]">Comunicación directa con el equipo de soporte de Barbertheus.</p></div>
     </header>
+    <p role="status" className="text-xs text-[#a19d94]">{ticketLive.status === "unauthorized" || messageLive.status === "unauthorized" ? "Sesión o permiso vencido. Vuelve a iniciar sesión." : ticketLive.status === "retrying" || messageLive.status === "retrying" ? "Reconectando soporte…" : ticketLive.status === "connected" ? "Actualización automática activa" : "Conectando con soporte…"}</p>
     {feedback && <p role="status" className="rounded-lg border border-white/10 p-3 text-sm">{feedback}</p>}
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <form onSubmit={createTicket} className="surface-card rounded-xl p-5 space-y-3">

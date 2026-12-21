@@ -11,6 +11,8 @@ const replySchema = z.object({
   isInternalNote: z.boolean().default(false),
 });
 
+export const dynamic = "force-dynamic";
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
@@ -39,7 +41,7 @@ export async function GET(
       ...m,
       createdAt: m.createdAt.toISOString(),
     })),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(

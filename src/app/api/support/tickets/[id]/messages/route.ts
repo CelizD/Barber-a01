@@ -4,6 +4,8 @@ import { db } from "@/db";
 import { saasSupportTickets, saasTicketMessages } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
@@ -19,5 +21,5 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     body: saasTicketMessages.body, createdAt: saasTicketMessages.createdAt,
   }).from(saasTicketMessages).where(and(eq(saasTicketMessages.ticketId, id), eq(saasTicketMessages.isInternalNote, false)))
     .orderBy(asc(saasTicketMessages.createdAt));
-  return NextResponse.json({ messages: messages.map(m => ({ ...m, createdAt: m.createdAt.toISOString() })) });
+  return NextResponse.json({ messages: messages.map(m => ({ ...m, createdAt: m.createdAt.toISOString() })) }, { headers: { "Cache-Control": "private, no-store" } });
 }

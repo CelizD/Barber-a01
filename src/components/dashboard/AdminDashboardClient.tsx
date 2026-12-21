@@ -44,6 +44,7 @@ import { StaffObservabilityPanel } from "./StaffObservabilityPanel";
 import { StaffApiKeysPanel } from "./StaffApiKeysPanel";
 import { StaffBackupsReleasesPanel } from "./StaffBackupsReleasesPanel";
 import { useDashboardMobileNav } from "./DashboardShell";
+import { SupportActivityBell } from "./SupportActivityBell";
 
 interface TenantRow {
   id: string;
@@ -551,6 +552,7 @@ export function AdminDashboardClient({
 
   return (
     <div className="space-y-6">
+      {staffPermissions.includes("support:read") && <SupportActivityBell staff onOpen={() => setTab("support")} />}
       {/* Global SaaS Metrics Strip — clean hairline bar (no cards) */}
       <div className="grid grid-cols-2 lg:grid-cols-5 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
         <div className="py-4 lg:px-4 first:lg:pl-0">
