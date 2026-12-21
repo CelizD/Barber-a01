@@ -17,7 +17,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const messages = await db.select({
     id: saasTicketMessages.id, senderRole: saasTicketMessages.senderRole,
     body: saasTicketMessages.body, createdAt: saasTicketMessages.createdAt,
-  }).from(saasTicketMessages).where(eq(saasTicketMessages.ticketId, id))
+  }).from(saasTicketMessages).where(and(eq(saasTicketMessages.ticketId, id), eq(saasTicketMessages.isInternalNote, false)))
     .orderBy(asc(saasTicketMessages.createdAt));
   return NextResponse.json({ messages: messages.map(m => ({ ...m, createdAt: m.createdAt.toISOString() })) });
 }
