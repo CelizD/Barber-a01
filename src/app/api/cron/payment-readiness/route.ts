@@ -1,3 +1,5 @@
+import { withCronJob } from "@/lib/cron/store";
+import { settleAll } from "@/lib/cron/coordinator";
 import { NextResponse } from "next/server";
 import { verifyCronAuthorization } from "@/lib/security/cron";
 import { runWebhookQueue } from "@/modules/payments/webhook-queue";
@@ -11,9 +13,15 @@ async function run(request: Request) {
   const err = verifyCronAuthorization(request);
   if (err) return err;
   try {
-    const [webhooks, accounts] = await Promise.all([runWebhookQueue(), runAccountMonitor()]);
+    const locked = await withCronJob("payment-readiness", async () => {
+      const [webhooks, accounts] = await settleAll([
+        runWebhookQueue(),
+        runAccountMonitor(),
+      ] as const);
+      return { webhooks, accounts };
+    });
     return NextResponse.json(
-      { ok: true, webhooks, accounts },
+      locked.acquired ? { ok: true, ...locked.result } : { ok: true, skipped: locked.reason },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

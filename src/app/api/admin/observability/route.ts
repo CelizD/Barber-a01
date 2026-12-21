@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
+import { latestCronRuns } from "@/lib/cron/store";
 import {
   authLoginAttempts,
   paymentWebhookEvents,
@@ -32,7 +33,7 @@ export async function GET() {
   await db.execute(sql`SELECT 1`);
   const dbLatencyMs = Date.now() - t0;
 
-  const [events, webhooks, lockouts, sessions, subs] = await Promise.all([
+  const [events, webhooks, lockouts, sessions, subs, cronRuns] = await Promise.all([
     db.select().from(saasSystemEvents).orderBy(desc(saasSystemEvents.createdAt)).limit(60),
     db
       .select()
@@ -52,6 +53,7 @@ export async function GET() {
       })
       .from(saasSubscriptions)
       .innerJoin(tenants, eq(saasSubscriptions.tenantId, tenants.id)),
+    latestCronRuns(),
   ]);
 
   const now = Date.now();
@@ -89,6 +91,7 @@ export async function GET() {
       churnRiskCount: churnRisks.length,
     },
     churnRisks,
+    cronRuns,
     recentWebhooks: webhooks.slice(0, 10).map((w) => ({
       id: w.id,
       provider: w.provider,

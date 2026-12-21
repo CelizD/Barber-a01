@@ -22,7 +22,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "check:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "check:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "cron:recover": "tsx scripts/cron-recover.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.44.0",

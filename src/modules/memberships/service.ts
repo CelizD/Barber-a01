@@ -397,12 +397,19 @@ export async function processMembershipAutoRenewals(now = new Date()) {
   let expiredCount = 0;
 
   for (const row of due) {
+    const unchanged = and(
+      eq(clientMemberships.id, row.membership.id),
+      eq(clientMemberships.tenantId, row.membership.tenantId),
+      eq(clientMemberships.status, "ACTIVE"),
+      eq(clientMemberships.currentPeriodEnd, row.membership.currentPeriodEnd),
+      eq(clientMemberships.autoRenew, row.membership.autoRenew),
+    );
     if (!row.membership.autoRenew || !row.plan.isActive) {
-      await db
+      const expired = await db
         .update(clientMemberships)
         .set({ status: "EXPIRED", updatedAt: now })
-        .where(eq(clientMemberships.id, row.membership.id));
-      expiredCount += 1;
+        .where(unchanged).returning({ id: clientMemberships.id });
+      expiredCount += expired.length;
       continue;
     }
 
@@ -412,8 +419,8 @@ export async function processMembershipAutoRenewals(now = new Date()) {
     const nextEnd = new Date(now.getTime() + row.plan.billingCycleDays * 24 * 60 * 60 * 1000);
     const resetCredits = row.plan.isUnlimited ? null : row.plan.includedCredits;
 
-    await db.transaction(async (tx) => {
-      await tx
+    const renewed = await db.transaction(async (tx) => {
+      const changed = await tx
         .update(clientMemberships)
         .set({
           creditsRemaining: resetCredits,
@@ -422,7 +429,8 @@ export async function processMembershipAutoRenewals(now = new Date()) {
           renewalsCount: row.membership.renewalsCount + 1,
           updatedAt: now,
         })
-        .where(eq(clientMemberships.id, row.membership.id));
+        .where(unchanged).returning({ id: clientMemberships.id });
+      if (!changed.length) return false;
 
       await tx.insert(membershipUsageLogs).values({
         tenantId: row.membership.tenantId,
@@ -432,7 +440,9 @@ export async function processMembershipAutoRenewals(now = new Date()) {
         creditsAfter: resetCredits,
         notes: `Renovación automática ciclo #${row.membership.renewalsCount + 1}`,
       });
+      return true;
     });
+    if (!renewed) continue;
 
     await dispatchNotification({
       tenantId: row.tenant.id,

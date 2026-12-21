@@ -1,21 +1,20 @@
+import { withCronJob } from "@/lib/cron/store";
 import { NextResponse } from "next/server";
 import { processMembershipAutoRenewals } from "@/modules/memberships/service";
-import { verifyCronAuthorization, withCronAdvisoryLock } from "@/lib/security/cron";
+import { verifyCronAuthorization } from "@/lib/security/cron";
 
 export const dynamic = "force-dynamic";
-
-const MEMBERSHIPS_LOCK_ID = 700102;
 
 async function handleRenewals(request: Request) {
   const authError = verifyCronAuthorization(request);
   if (authError) return authError;
 
-  const locked = await withCronAdvisoryLock(MEMBERSHIPS_LOCK_ID, async () => {
+  const locked = await withCronJob("memberships-renew", async () => {
     return processMembershipAutoRenewals();
   });
 
   if (!locked.acquired) {
-    return NextResponse.json({ ok: true, skipped: "already_running" });
+    return NextResponse.json({ ok: true, skipped: locked.reason });
   }
 
   return NextResponse.json({ ok: true, ...locked.result });

@@ -4,11 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   sync: vi.fn(),
   dispatch: vi.fn(),
-  connect: vi.fn(),
   query: vi.fn(),
-  release: vi.fn(),
 }));
-vi.mock("@/db", () => ({ pool: { connect: mocks.connect } }));
+vi.mock("@/db", () => ({ pool: { query: mocks.query } }));
 vi.mock("@/modules/loyalty/google-wallet", () => ({ runGoogleWalletSync: mocks.sync }));
 vi.mock("@/modules/loyalty/campaigns", () => ({ dispatchCampaigns: mocks.dispatch }));
 
@@ -27,8 +25,7 @@ beforeEach(() => {
   vi.stubEnv("LOYALTY_SCHEDULES_ENABLED", "");
   mocks.sync.mockResolvedValue({ synced: 1 });
   mocks.dispatch.mockResolvedValue(2);
-  mocks.query.mockResolvedValue({ rows: [{ locked: true }] });
-  mocks.connect.mockResolvedValue({ query: mocks.query, release: mocks.release });
+  mocks.query.mockResolvedValue({ rows: [{ id: "run-id" }], rowCount: 1 });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -79,7 +76,7 @@ describe("Vercel loyalty schedules rollout", () => {
     vi.stubEnv("CRON_SECRET", "");
     expect((await google(request(secret))).status).toBe(503);
     expect((await campaigns(request(secret))).status).toBe(503);
-    expect(mocks.connect).not.toHaveBeenCalled();
+    expect(mocks.query).not.toHaveBeenCalled();
     expect(mocks.sync).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
@@ -101,16 +98,18 @@ describe("Vercel loyalty schedules rollout", () => {
     expect(await (await campaigns(request(secret))).json()).toEqual({ ok: true, processed: 2 });
     expect(mocks.sync).toHaveBeenCalledTimes(1);
     expect(mocks.dispatch).toHaveBeenCalledTimes(1);
-    expect(mocks.release).toHaveBeenCalledOnce();
+    expect(mocks.query).toHaveBeenCalledTimes(2);
   });
-  it("does not run a second wallet worker when the PostgreSQL lock is held", async () => {
+  it("does not run a second wallet worker when the durable PostgreSQL claim is held", async () => {
     vi.stubEnv("LOYALTY_SCHEDULES_ENABLED", "true");
-    mocks.query.mockResolvedValueOnce({ rows: [{ locked: false }] });
+    mocks.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ stale: false }] });
     expect(await (await google(request(secret))).json()).toEqual({
       ok: true,
       skipped: "already_running",
     });
     expect(mocks.sync).not.toHaveBeenCalled();
-    expect(mocks.release).toHaveBeenCalledOnce();
+    expect(mocks.query).toHaveBeenCalledTimes(2);
   });
 });

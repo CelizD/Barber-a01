@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
 import { getJwtSecretString } from "@/lib/auth/jwt";
 import { isWebPushConfigured, sendCampaignPush, allowedPushEndpoint } from "@/modules/push/service";
-import { withCronAdvisoryLock } from "@/lib/security/cron";
+import { withCronJob } from "@/lib/cron/store";
 import { GrowthError } from "./growth";
 export const segmentSchema = z.enum([
   "ALL",
@@ -264,7 +264,7 @@ export async function dispatchCampaigns(
   limit = 5,
   transport: (d: Delivery) => Promise<DeliveryOutcome> = send,
 ) {
-  const lock = await withCronAdvisoryLock(700105, () => dispatchLocked(limit, transport));
+  const lock = await withCronJob("loyalty-campaigns", () => dispatchLocked(limit, transport));
   return lock.acquired ? lock.result : 0;
 }
 async function dispatchLocked(limit: number, transport: (d: Delivery) => Promise<DeliveryOutcome>) {
