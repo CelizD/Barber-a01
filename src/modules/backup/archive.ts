@@ -96,8 +96,8 @@ export function pgEnvironment(raw: string, caFile?: string) {
   };
 }
 
-export function runPg(command: "pg_dump" | "pg_restore", args: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(command, args, { env, stdio: ["pipe", "pipe", "pipe"] });
+export function runPg(command: "pg_dump" | "pg_restore", args: string[], env: Record<string, string | undefined>) {
+  const child = spawn(command, args, { env: { ...env, NODE_ENV: process.env.NODE_ENV ?? "development" }, stdio: ["pipe", "pipe", "pipe"] });
   // Never print subprocess stderr; it could contain sensitive schema/data.
   child.stderr.resume();
   child.stdin.on("error", () => {}); // pipeline still observes this error; avoid unhandled errors on failed spawn.

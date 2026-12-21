@@ -82,6 +82,11 @@ interface SubscriptionRow {
   planName: string;
   priceCents: number;
   maxBranches: number;
+  billingCycle?: string;
+  effectivePriceCents?: number;
+  currency?: string;
+  managed?: boolean;
+  currentPeriodEnd?: string;
   status: string;
 }
 
@@ -94,6 +99,7 @@ interface InvoiceRow {
   status: string;
   periodLabel: string;
   issuedAt: string;
+  managed?: boolean;
 }
 
 interface AuditRow {
@@ -469,7 +475,7 @@ export function AdminDashboardClient({
     const res = await fetch("/api/admin/billing", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenantId, periodLabel, markPaid: true }),
+      body: JSON.stringify({ tenantId, periodLabel, markPaid: false }),
     });
     if (res.ok) {
       const billingRes = await fetch("/api/admin/billing");
@@ -477,8 +483,35 @@ export function AdminDashboardClient({
         const b = await billingRes.json();
         setInvoices(b.invoices ?? []);
       }
-      setFeedback("Factura SaaS emitida y marcada como pagada.");
+      setFeedback("Factura SaaS emitida, pendiente de conciliación.");
+    } else setFeedback((await res.json()).error ?? "No se pudo emitir la factura.");
+  }
+
+  async function billingAction(body: Record<string, unknown>) {
+    const res = await fetch("/api/admin/billing/lifecycle", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const result=await res.json();
+    if(!res.ok){setFeedback(result.error ?? "No se pudo completar la acción.");return;}
+    if(typeof result.url==="string") window.prompt("Enlace Stripe TEST (no es un cobro real)",result.url);
+    const refreshed=await fetch("/api/admin/billing");
+    if(refreshed.ok){const data=await refreshed.json();setSubscriptions(data.subscriptions);setInvoices(data.invoices);}
+    setFeedback("Acción de facturación registrada.");
+  }
+
+  async function handleEnroll(tenantId:string) {
+    if(window.confirm("¿Activar el ciclo automático de esta barbería? Al vencer se emitirá una factura y, si continúa impaga, se suspenderá tras 3 días. Confirma que el contrato y sus períodos anteriores están conciliados.")) {
+      await billingAction({action:"enroll",tenantId,confirm:true});
     }
+  }
+
+  async function handleReconcile(inv:InvoiceRow) {
+    const reference=window.prompt("Referencia bancaria o comprobante único verificado.");
+    if(!reference)return;
+    const amount=window.prompt("Importe recibido en "+inv.currency+" (sin separador de miles, hasta 2 decimales).");
+    if(!amount || !/^\d+(\.\d{1,2})?$/.test(amount))return;
+    const cents=Math.round(Number(amount)*100);
+    if(cents!==inv.amountCents){setFeedback("El importe no coincide con la factura.");return;}
+    if(!window.confirm("Confirmar pago externo verificado de "+inv.invoiceNumber+"; no se efectuará un cargo."))return;
+    await billingAction({action:"reconcile",invoiceId:inv.id,reference,amountCents:cents,currency:inv.currency,confirm:true});
   }
 
   async function handleToggleUser(userId: string, isActive: boolean) {
@@ -896,7 +929,7 @@ export function AdminDashboardClient({
                     <th className="py-2.5 px-3">Máx. Sucursales</th>
                     <th className="py-2.5 px-3">Tarifa</th>
                     <th className="py-2.5 px-3">Cambiar Plan</th>
-                    <th className="py-2.5 px-3">Facturar</th>
+                    <th className="py-2.5 px-3">Ciclo y facturación</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
@@ -906,11 +939,14 @@ export function AdminDashboardClient({
                       <td className="py-3 px-3 text-[#c9a45c] font-semibold">{sub.planName}</td>
                       <td className="py-3 px-3">{sub.maxBranches}</td>
                       <td className="py-3 px-3">
-                        {formatCurrency(sub.priceCents, settings.defaultCurrency, settings.defaultLocale)}
+                        {formatCurrency(sub.effectivePriceCents ?? sub.priceCents, sub.currency ?? settings.defaultCurrency, settings.defaultLocale)}
+                        <div className="text-[#86868b]">{sub.billingCycle} · {sub.status}</div>
+                        {sub.currentPeriodEnd && <div>Vence {new Date(sub.currentPeriodEnd).toLocaleDateString("es-MX")}</div>}
                       </td>
                       <td className="py-3 px-3">
                         <select
                           value={sub.planCode}
+                          disabled={!staffPermissions.includes("billing:write") || (sub.managed && sub.status==="PAST_DUE")}
                           onChange={(e) => handleChangePlan(sub.tenantId, e.target.value)}
                           className="input-dark rounded px-2 py-1 text-xs"
                         >
@@ -922,13 +958,10 @@ export function AdminDashboardClient({
                         </select>
                       </td>
                       <td className="py-3 px-3">
-                        <button
-                          type="button"
-                          onClick={() => handleIssueInvoice(sub.tenantId)}
-                          className="btn-ghost px-2.5 py-1 rounded text-xs"
-                        >
-                          Emitir factura
-                        </button>
+                        {sub.managed ? <span className="text-emerald-300">Ciclo administrado</span> : staffPermissions.includes("billing:write") && <div className="flex gap-2 flex-wrap">
+                          <button type="button" onClick={() => handleIssueInvoice(sub.tenantId)} className="btn-ghost px-2.5 py-1 rounded text-xs">Emitir factura</button>
+                          <button type="button" onClick={() => handleEnroll(sub.tenantId)} className="btn-ghost px-2.5 py-1 rounded text-xs">Activar ciclo</button>
+                        </div>}
                       </td>
                     </tr>
                   ))}
@@ -954,6 +987,8 @@ export function AdminDashboardClient({
                     <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
                       {inv.status}
                     </span>
+                    {inv.status==="OPEN" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>handleReconcile(inv)}>Conciliar pago</button>}
+                    {process.env.NODE_ENV==="development" && inv.managed && inv.status==="OPEN" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>billingAction({action:"test_checkout",invoiceId:inv.id})}>Stripe TEST</button>}
                   </div>
                 </div>
               ))}

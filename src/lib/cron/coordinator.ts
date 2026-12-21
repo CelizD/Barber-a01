@@ -6,6 +6,7 @@ export const cronKeys = [
   "loyalty-campaigns",
   "payment-readiness",
   "booking-products",
+  "saas-billing",
 ] as const;
 export type CronKey = (typeof cronKeys)[number];
 export type FinishedStatus = "SUCCEEDED" | "FAILED" | "DEGRADED" | "SKIPPED";

@@ -50,9 +50,10 @@ export async function POST(request: Request) {
     if (process.env.BACKUP_REQUESTS_ENABLED !== "true") {
       return NextResponse.json({ error: "El worker de respaldos aún no está habilitado" }, { status: 503 });
     }
+    const label = parsed.data.label.trim();
     const backup = await db.transaction(async tx => {
       const [created] = await tx.insert(saasBackupSnapshots).values({
-        label: parsed.data.label.trim(), type: "MANUAL", status: "QUEUED",
+        label, type: "MANUAL", status: "QUEUED",
         checksumSha256: "", createdByUserId: auth.session.sub,
       }).onConflictDoNothing().returning();
       if (!created) return null;
