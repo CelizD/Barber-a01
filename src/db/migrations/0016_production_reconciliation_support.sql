@@ -36,6 +36,139 @@ ALTER TABLE global_settings
   ADD COLUMN IF NOT EXISTS maintenance_message text,
   ADD COLUMN IF NOT EXISTS default_trial_days integer NOT NULL DEFAULT 7;
 
+
+-- Reconcile all Staff OS v2.0 tables/columns in case 0013-0015 were
+-- recorded in _migrations even though a prior SQL run stopped part-way.
+CREATE TABLE IF NOT EXISTS saas_vouchers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code varchar(64) NOT NULL UNIQUE,
+  campaign_name varchar(120),
+  type varchar(24) NOT NULL DEFAULT 'FREE_MONTHS',
+  free_months integer NOT NULL DEFAULT 1,
+  discount_percent smallint NOT NULL DEFAULT 0,
+  fixed_credit_cents integer NOT NULL DEFAULT 0,
+  plan_code varchar(40),
+  target_tenant_id uuid REFERENCES tenants(id) ON DELETE SET NULL,
+  max_redemptions integer NOT NULL DEFAULT 1,
+  max_per_tenant integer NOT NULL DEFAULT 1,
+  redemptions_count integer NOT NULL DEFAULT 0,
+  expires_at timestamptz,
+  is_active boolean NOT NULL DEFAULT true,
+  recipient_label varchar(160),
+  created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saas_vouchers_active_idx ON saas_vouchers(is_active, created_at);
+
+CREATE TABLE IF NOT EXISTS saas_voucher_redemptions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  voucher_id uuid NOT NULL REFERENCES saas_vouchers(id) ON DELETE CASCADE,
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  redeemed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saas_voucher_redemptions_voucher_tenant_idx ON saas_voucher_redemptions(voucher_id, tenant_id);
+
+ALTER TABLE saas_subscriptions
+  ADD COLUMN IF NOT EXISTS billing_cycle varchar(20) NOT NULL DEFAULT 'MONTHLY',
+  ADD COLUMN IF NOT EXISTS trial_ends_at timestamptz,
+  ADD COLUMN IF NOT EXISTS effective_price_cents integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS applied_voucher_id uuid REFERENCES saas_vouchers(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS saas_announcements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title varchar(160) NOT NULL,
+  body text NOT NULL,
+  severity varchar(16) NOT NULL DEFAULT 'INFO',
+  is_active boolean NOT NULL DEFAULT true,
+  created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saas_announcements_active_idx ON saas_announcements(is_active, created_at);
+
+CREATE TABLE IF NOT EXISTS saas_notification_templates (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code varchar(64) NOT NULL UNIQUE,
+  name varchar(120) NOT NULL,
+  channel varchar(16) NOT NULL DEFAULT 'EMAIL',
+  subject varchar(180) NOT NULL,
+  body_template text NOT NULL,
+  variables_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  is_active boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS saas_affiliates (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name varchar(140) NOT NULL,
+  email varchar(180) NOT NULL UNIQUE,
+  referral_code varchar(48) NOT NULL UNIQUE,
+  commission_percent smallint NOT NULL DEFAULT 20,
+  is_active boolean NOT NULL DEFAULT true,
+  notes text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS saas_affiliate_referrals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  affiliate_id uuid NOT NULL REFERENCES saas_affiliates(id) ON DELETE CASCADE,
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  subscription_amount_cents integer NOT NULL DEFAULT 0,
+  commission_cents integer NOT NULL DEFAULT 0,
+  status varchar(16) NOT NULL DEFAULT 'PENDING',
+  paid_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saas_affiliate_referrals_aff_idx ON saas_affiliate_referrals(affiliate_id, status);
+
+CREATE TABLE IF NOT EXISTS saas_system_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  category varchar(32) NOT NULL DEFAULT 'API_ERROR',
+  severity varchar(16) NOT NULL DEFAULT 'INFO',
+  source varchar(120) NOT NULL,
+  message text NOT NULL,
+  metadata_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  status varchar(20) NOT NULL DEFAULT 'OPEN',
+  tenant_id uuid REFERENCES tenants(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saas_system_events_status_idx ON saas_system_events(status, severity, created_at);
+
+CREATE TABLE IF NOT EXISTS saas_api_keys (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  name varchar(120) NOT NULL,
+  key_prefix varchar(32) NOT NULL,
+  key_hash varchar(128) NOT NULL UNIQUE,
+  scopes_json jsonb NOT NULL DEFAULT '[ "bookings:read", "clients:read" ]'::jsonb,
+  rate_limit_per_min integer NOT NULL DEFAULT 60,
+  is_active boolean NOT NULL DEFAULT true,
+  last_used_at timestamptz,
+  created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saas_api_keys_tenant_idx ON saas_api_keys(tenant_id, is_active);
+
+CREATE TABLE IF NOT EXISTS saas_backup_snapshots (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  label varchar(140) NOT NULL,
+  type varchar(20) NOT NULL DEFAULT 'MANUAL',
+  status varchar(20) NOT NULL DEFAULT 'COMPLETED',
+  size_kb integer NOT NULL DEFAULT 0,
+  tables_count integer NOT NULL DEFAULT 0,
+  checksum_sha256 varchar(128) NOT NULL,
+  created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS saas_releases (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  version varchar(32) NOT NULL UNIQUE,
+  environment varchar(24) NOT NULL DEFAULT 'PRODUCTION',
+  summary text NOT NULL,
+  deployed_by varchar(120) NOT NULL DEFAULT 'Vorantheus CI',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Support tables are created defensively in case an earlier migration was only
 -- partially applied or the migration ledger was restored from another DB.
 CREATE TABLE IF NOT EXISTS saas_support_tickets (
