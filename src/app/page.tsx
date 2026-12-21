@@ -31,16 +31,16 @@ export default function HomePage() {
               Marketplace
             </Link>
             <Link
-              href="/b/vorantheus-club"
-              className="btn-ghost px-4 py-1.5 rounded-full text-xs sm:text-sm"
+              href="/clientes"
+              className="btn-ghost px-4 py-1.5 rounded-full text-xs sm:text-sm text-[#e6c88a] border-[#d4b06a]/30"
             >
-              Demo 24/7
+              Sesión de clientes
             </Link>
             <Link
               href="/login"
               className="btn-apple-white px-4 py-1.5 rounded-full text-xs sm:text-sm flex items-center gap-1.5"
             >
-              Iniciar sesión
+              Barberías
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </nav>
@@ -70,16 +70,16 @@ export default function HomePage() {
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
-              href="/b/vorantheus-club"
-              className="btn-ghost px-7 py-3.5 rounded-full text-sm sm:text-[15px]"
+              href="/clientes"
+              className="btn-ghost px-7 py-3.5 rounded-full text-sm sm:text-[15px] border-[#d4b06a]/35 text-[#e6c88a]"
             >
-              Probar reserva 24/7
+              Soy cliente · Crear cuenta
             </Link>
             <Link
-              href="/login"
+              href="/marketplace"
               className="text-sm text-[#86868b] hover:text-[#f5f5f7] px-3 py-2 transition-colors"
             >
-              Entrar a paneles →
+              Buscar barberías cerca →
             </Link>
           </div>
 

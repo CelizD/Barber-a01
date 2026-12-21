@@ -60,6 +60,7 @@ import { GiftCardsPanel } from "./GiftCardsPanel";
 import { PortfolioPanel } from "./PortfolioPanel";
 import { BillingReceiptsPanel } from "./BillingReceiptsPanel";
 import { SchedulesPanel } from "./SchedulesPanel";
+import { TenantLocationSettings } from "./TenantLocationSettings";
 
 interface AppointmentRow {
   id: string;
@@ -861,11 +862,12 @@ export function OwnerDashboardClient({
             </div>
           )}
 
-          <button type="submit" className="btn-gold px-5 py-2.5 rounded-md text-sm">
+          <button type="submit" className="btn-gold px-5 py-2.5 rounded-full text-sm">
             Guardar configuración
           </button>
         </form>
       )}
+      {tab === "settings" && !isReception && <TenantLocationSettings />}
 
       {/* TAB: POS / CAJA */}
       {tab === "pos" && (

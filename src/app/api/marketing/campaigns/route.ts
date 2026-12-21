@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { db } from "@/db";
+import { tenants } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { launchMarketingCampaign } from "@/modules/marketing/service";
+import { notifyShopFollowers } from "@/modules/client-portal/service";
 
 const campaignSchema = z.object({
   name: z.string().min(2).max(160),
@@ -29,6 +33,20 @@ export async function POST(request: Request) {
     actorUserId: auth.session.sub,
     ...parsed.data,
   });
+
+  const [shop] = await db
+    .select({ slug: tenants.slug, name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, auth.session.tenantId))
+    .limit(1);
+
+  await notifyShopFollowers({
+    tenantId: auth.session.tenantId,
+    title: `${shop?.name ?? "Tu barbería"}: ${parsed.data.name}`,
+    body: parsed.data.messageBody,
+    category: "CAMPAIGN",
+    actionUrl: shop ? `/b/${shop.slug}` : "/marketplace",
+  }).catch(() => {});
 
   return NextResponse.json({ campaign }, { status: 201 });
 }

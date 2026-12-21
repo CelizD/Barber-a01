@@ -1,5 +1,15 @@
 import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { db } from "@/db";
+import { clients } from "@/db/schema";
+import { getSession } from "@/lib/auth/session";
+import {
+  buildPublicBookingUrl,
+  formatAppointmentFolio,
+  generateBookingQrDataUrl,
+} from "@/lib/booking/folio";
+import { createClientNotification } from "@/modules/client-portal/service";
 import {
   BookingConflictError,
   BookingValidationError,
@@ -45,6 +55,29 @@ export async function POST(
       notes: parsed.data.notes || null,
     });
 
+    const folio = formatAppointmentFolio(result.appointment.manageToken);
+    const publicBookingUrl = buildPublicBookingUrl(slug, result.appointment.manageToken);
+    const qrDataUrl = await generateBookingQrDataUrl(publicBookingUrl);
+
+    // If the user is signed in as CLIENT, link the client record and emit a booking notification
+    const session = await getSession();
+    if (session?.role === "CLIENT") {
+      if (!result.client.userId) {
+        await db
+          .update(clients)
+          .set({ userId: session.sub })
+          .where(eq(clients.id, result.client.id));
+      }
+      await createClientNotification({
+        userId: session.sub,
+        tenantId: result.tenant.id,
+        title: `Cita confirmada · Folio ${folio}`,
+        body: `${result.service.name} con ${result.barber.displayName} en ${result.tenant.name}. Guarda tu QR para presentarlo al llegar.`,
+        category: "BOOKING",
+        actionUrl: `/b/${slug}/booking/${result.appointment.manageToken}`,
+      }).catch(() => {});
+    }
+
     return NextResponse.json(
       {
         appointment: {
@@ -56,11 +89,16 @@ export async function POST(
           depositCents: result.appointment.depositCents,
           depositStatus: result.appointment.depositStatus,
           manageToken: result.appointment.manageToken,
+          reviewToken: result.appointment.reviewToken,
+          folio,
         },
+        folio,
+        qrDataUrl,
         barberName: result.barber.displayName,
         serviceName: result.service.name,
         recognizedReturningClient: result.recognizedReturningClient,
         manageUrl: `/b/${slug}/booking/${result.appointment.manageToken}`,
+        reviewUrl: `/b/${slug}/review/${result.appointment.reviewToken}`,
       },
       { status: 201 },
     );

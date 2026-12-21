@@ -89,7 +89,10 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
     depositCents: number;
     recognizedReturningClient: boolean;
     manageUrl: string;
+    folio: string;
+    qrDataUrl: string;
   } | null>(null);
+  const [copiedFolio, setCopiedFolio] = useState(false);
 
   const selectedService = services.find((s) => s.id === selectedServiceId);
 
@@ -187,6 +190,8 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
         depositCents: data.appointment.depositCents,
         recognizedReturningClient: Boolean(data.recognizedReturningClient),
         manageUrl: data.manageUrl,
+        folio: data.folio ?? `VB-${String(data.appointment.manageToken ?? "").slice(0, 8).toUpperCase()}`,
+        qrDataUrl: data.qrDataUrl ?? "",
       });
     } catch {
       setError("Error de conexión al confirmar la cita.");
@@ -197,44 +202,93 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
 
   if (confirmation) {
     return (
-      <section className="surface-card rounded-xl p-8 max-w-2xl mx-auto">
-        <div className="flex items-center gap-3 text-[#c9a45c] mb-4">
-          <CheckCircle2 className="h-6 w-6" />
+      <section className="border-y border-white/[0.1] py-8 max-w-2xl mx-auto">
+        <div className="flex items-center gap-3 text-[#d4b06a] mb-3">
+          <CheckCircle2 className="h-5 w-5" />
           <span className="text-xs uppercase tracking-[0.2em] font-semibold">
             Cita confirmada 24/7
           </span>
         </div>
-        <h2 className="font-serif text-3xl font-semibold text-[#f4f1ea]">
+        <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7]">
           Tu lugar está reservado en {tenant.name}
         </h2>
         {confirmation.recognizedReturningClient && (
-          <div className="mt-4 flex items-center gap-2 rounded-md border border-[#c9a45c]/30 bg-[#c9a45c]/10 px-4 py-2.5 text-sm text-[#dfbe7a]">
+          <div className="mt-4 flex items-center gap-2 border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-2.5 text-xs text-[#e6c88a]">
             <UserCheck className="h-4 w-4 shrink-0" />
             <span>Te reconocimos automáticamente como cliente registrado. ¡Bienvenido de vuelta!</span>
           </div>
         )}
 
-        <dl className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4 border-y border-white/[0.08] py-5 text-sm">
+        {/* Folio + QR Pass */}
+        <div className="mt-6 py-6 border-y border-white/[0.1] flex flex-col sm:flex-row items-center gap-6">
+          {confirmation.qrDataUrl && (
+            <div className="shrink-0 flex flex-col items-center gap-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={confirmation.qrDataUrl}
+                alt={`QR de cita ${confirmation.folio}`}
+                className="h-40 w-40 rounded-2xl bg-white p-2"
+              />
+              <a
+                href={confirmation.qrDataUrl}
+                download={`cita-${confirmation.folio}.png`}
+                className="text-[11px] text-[#e6c88a] hover:underline"
+              >
+                Descargar QR
+              </a>
+            </div>
+          )}
+
+          <div className="flex-1 w-full space-y-3 text-center sm:text-left">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.18em] text-[#86868b]">
+                Folio de tu cita
+              </p>
+              <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                <code className="text-2xl sm:text-3xl font-mono font-semibold tracking-[0.08em] text-[#e6c88a]">
+                  {confirmation.folio}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(confirmation.folio);
+                    setCopiedFolio(true);
+                    setTimeout(() => setCopiedFolio(false), 1800);
+                  }}
+                  className="btn-ghost px-3 py-1 rounded-full text-xs"
+                >
+                  {copiedFolio ? "Copiado" : "Copiar folio"}
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-[#86868b] leading-relaxed">
+              Muestra este código QR o folio al llegar a la barbería. Al terminar tu corte, usa este
+              mismo folio en esta página para calificar a <strong className="text-[#f5f5f7]">{confirmation.barberName}</strong>.
+            </p>
+          </div>
+        </div>
+
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-b border-white/[0.1] py-5 text-sm">
           <div>
-            <dt className="text-[#a19d94]">Servicio</dt>
-            <dd className="font-medium text-[#f4f1ea] mt-0.5">{confirmation.serviceName}</dd>
+            <dt className="text-xs text-[#86868b]">Servicio</dt>
+            <dd className="font-medium text-[#f5f5f7] mt-0.5">{confirmation.serviceName}</dd>
           </div>
           <div>
-            <dt className="text-[#a19d94]">Barbero</dt>
-            <dd className="font-medium text-[#f4f1ea] mt-0.5">{confirmation.barberName}</dd>
+            <dt className="text-xs text-[#86868b]">Barbero</dt>
+            <dd className="font-medium text-[#f5f5f7] mt-0.5">{confirmation.barberName}</dd>
           </div>
           <div>
-            <dt className="text-[#a19d94]">Fecha y hora (UTC)</dt>
-            <dd className="font-medium text-[#f4f1ea] mt-0.5">
+            <dt className="text-xs text-[#86868b]">Fecha y hora</dt>
+            <dd className="font-medium text-[#f5f5f7] mt-0.5">
               {new Date(confirmation.startsAt).toLocaleString(tenant.locale)}
             </dd>
           </div>
           <div>
-            <dt className="text-[#a19d94]">Precio</dt>
-            <dd className="font-medium text-[#c9a45c] mt-0.5">
+            <dt className="text-xs text-[#86868b]">Precio</dt>
+            <dd className="font-medium text-[#d4b06a] mt-0.5">
               {formatCurrency(confirmation.priceCents, tenant.currency, tenant.locale)}
               {confirmation.depositCents > 0 && (
-                <span className="text-xs text-[#a19d94] ml-2">
+                <span className="text-xs text-[#86868b] ml-2">
                   (Anticipo: {formatCurrency(confirmation.depositCents, tenant.currency, tenant.locale)})
                 </span>
               )}
@@ -242,19 +296,14 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
           </div>
         </dl>
 
-        <p className="mt-4 text-xs text-[#a19d94]">
-          Enviamos recordatorio automático por WhatsApp y correo (modo sandbox activo). Puedes
-          cancelar o reprogramar sin cuenta desde tu enlace privado:
-        </p>
-
         <div className="mt-6 flex flex-wrap gap-3">
-          <Link href={confirmation.manageUrl} className="btn-gold px-5 py-2.5 rounded-md text-sm">
-            Gestionar / Reprogramar cita
+          <Link href={confirmation.manageUrl} className="btn-gold px-5 py-2.5 rounded-full text-sm">
+            Ver comprobante / Reprogramar
           </Link>
           <button
             type="button"
             onClick={() => setConfirmation(null)}
-            className="btn-ghost px-5 py-2.5 rounded-md text-sm"
+            className="btn-ghost px-5 py-2.5 rounded-full text-sm"
           >
             Agendar otra cita
           </button>

@@ -1,13 +1,18 @@
 import { notFound } from "next/navigation";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { Clock, MapPin, Phone, Star } from "lucide-react";
 import { db } from "@/db";
-import { barbers, services, tenants } from "@/db/schema";
+import { appointments, barbers, clients, reviews, services, tenants } from "@/db/schema";
+import { getSession } from "@/lib/auth/session";
+import { formatAppointmentFolio } from "@/lib/booking/folio";
+import { listFollowedTenantIds } from "@/modules/client-portal/service";
 import { getBarberRankings } from "@/modules/reviews/service";
 import { listTenantPortfolio } from "@/modules/portfolio/service";
 import { formatOpeningHoursSummary, getTenantOpeningHours } from "@/modules/schedules/service";
 import { PublicBookingFlow } from "@/components/booking/PublicBookingFlow";
 import { PublicStorefrontHeader } from "@/components/booking/PublicStorefrontHeader";
+import { BarbershopReviewModule } from "@/components/booking/BarbershopReviewModule";
+import { FollowShopButton } from "@/components/booking/FollowShopButton";
 
 export const dynamic = "force-dynamic";
 
@@ -26,19 +31,86 @@ export default async function PublicBarbershopPage(props: {
     notFound();
   }
 
-  const [activeServices, activeBarbers, rankings, portfolioItems, openingHours] = await Promise.all([
-    db
-      .select()
-      .from(services)
-      .where(and(eq(services.tenantId, tenant.id), eq(services.isActive, true))),
-    db
-      .select()
-      .from(barbers)
-      .where(and(eq(barbers.tenantId, tenant.id), eq(barbers.isActive, true))),
-    getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
-    listTenantPortfolio({ tenantId: tenant.id, onlyActiveBarbers: true }),
-    getTenantOpeningHours(tenant.id),
-  ]);
+  const [activeServices, activeBarbers, rankings, portfolioItems, openingHours, session] =
+    await Promise.all([
+      db
+        .select()
+        .from(services)
+        .where(and(eq(services.tenantId, tenant.id), eq(services.isActive, true))),
+      db
+        .select()
+        .from(barbers)
+        .where(and(eq(barbers.tenantId, tenant.id), eq(barbers.isActive, true))),
+      getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
+      listTenantPortfolio({ tenantId: tenant.id, onlyActiveBarbers: true }),
+      getTenantOpeningHours(tenant.id),
+      getSession(),
+    ]);
+
+  const isClientSignedIn = session?.role === "CLIENT";
+  let isFollowing = false;
+  let myCompletedBookings: {
+    folio: string;
+    barberName: string;
+    serviceName: string;
+    startsAt: string;
+  }[] = [];
+
+  if (isClientSignedIn && session) {
+    const [followedIds, clientRow] = await Promise.all([
+      listFollowedTenantIds(session.sub).catch(() => [] as string[]),
+      db
+        .select({ id: clients.id })
+        .from(clients)
+        .where(
+          and(
+            eq(clients.tenantId, tenant.id),
+            or(eq(clients.userId, session.sub), eq(clients.email, session.email)),
+          ),
+        )
+        .limit(1)
+        .then((r) => r[0] ?? null),
+    ]);
+    isFollowing = followedIds.includes(tenant.id);
+
+    if (clientRow) {
+      const [completedAppts, existingReviews] = await Promise.all([
+        db
+          .select({
+            id: appointments.id,
+            manageToken: appointments.manageToken,
+            startsAt: appointments.startsAt,
+            barberName: barbers.displayName,
+            serviceName: services.name,
+          })
+          .from(appointments)
+          .innerJoin(barbers, eq(appointments.barberId, barbers.id))
+          .innerJoin(services, eq(appointments.serviceId, services.id))
+          .where(
+            and(
+              eq(appointments.tenantId, tenant.id),
+              eq(appointments.clientId, clientRow.id),
+              eq(appointments.status, "COMPLETED"),
+            ),
+          )
+          .orderBy(desc(appointments.startsAt))
+          .limit(5),
+        db
+          .select({ appointmentId: reviews.appointmentId })
+          .from(reviews)
+          .where(eq(reviews.clientId, clientRow.id)),
+      ]);
+      const reviewedIds = new Set(existingReviews.map((r) => r.appointmentId));
+      myCompletedBookings = completedAppts
+        .filter((a) => !reviewedIds.has(a.id))
+        .map((a) => ({
+          folio: formatAppointmentFolio(a.manageToken),
+          barberName: a.barberName,
+          serviceName: a.serviceName,
+          startsAt: a.startsAt.toISOString(),
+        }));
+    }
+  }
 
   const openingHoursSummary = formatOpeningHoursSummary(openingHours);
   const rankingByBarber = new Map(rankings.map((r) => [r.barberId, r]));
@@ -74,7 +146,12 @@ export default async function PublicBarbershopPage(props: {
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2.5 text-xs text-[#86868b]">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#86868b]">
+            <FollowShopButton
+              tenantId={tenant.id}
+              initialFollowing={isFollowing}
+              isClientSignedIn={isClientSignedIn}
+            />
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] border border-white/[0.09] px-3.5 py-1.5 text-[#f5f5f7]">
               <Clock className="h-3.5 w-3.5 text-[#d4b06a]" />
               {openingHoursSummary}
@@ -107,6 +184,12 @@ export default async function PublicBarbershopPage(props: {
           services={activeServices}
           barbers={barbersWithRating}
           portfolioItems={portfolioItems}
+        />
+
+        <BarbershopReviewModule
+          slug={tenant.slug}
+          shopName={tenant.name}
+          myCompletedBookings={myCompletedBookings}
         />
 
         {tenant.publicRankingsEnabled && rankings.length > 0 && (
