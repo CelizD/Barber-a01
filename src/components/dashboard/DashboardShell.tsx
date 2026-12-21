@@ -2,8 +2,9 @@
 
 import { createContext, useContext, useState } from "react";
 import Link from "next/link";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { useRouter } from "next/navigation";
-import { ExternalLink, LogOut, Menu, QrCode, Scissors, ShieldAlert, X } from "lucide-react";
+import { ExternalLink, LogOut, Menu, QrCode, ShieldAlert, X } from "lucide-react";
 import { PwaControls } from "@/components/pwa/PwaControls";
 
 export interface MobileNavItem {
@@ -109,7 +110,7 @@ export function DashboardShell({
                 href="/"
                 className="h-9 w-9 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] shrink-0 transition-transform duration-200 hover:scale-105"
               >
-                <Scissors className="h-4 w-4" />
+                <BrandMark staff={roleLabel.startsWith("Staff")} className="h-9 w-9" />
               </Link>
               <div className="truncate">
                 <p className="text-[15px] font-semibold tracking-[-0.02em] leading-none text-[#f5f5f7] truncate">

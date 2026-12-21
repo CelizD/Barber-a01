@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Banknote, CreditCard, Link2, Receipt, Vault } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { useEffect, useRef, useState } from "react";
+import { Banknote, CreditCard, Delete, Link2, Plus, Receipt, ShoppingCart, Trash2, Vault } from "lucide-react";
 import type { DailyCashSummary } from "@/modules/pos/service";
 import type { ProductWithAlert } from "@/modules/inventory/service";
+import { cashBalance, formatPosCurrency as formatCurrency, MAX_POS_CENTS, parsePosAmount } from "@/modules/pos/cash";
 
 interface SaleRow {
   id: string;
@@ -12,10 +12,13 @@ interface SaleRow {
   paymentStatus: string;
   paymentLinkUrl: string | null;
   depositAppliedCents: number;
+  loyaltyDiscountCents:number;
   serviceSubtotalCents: number;
   productsSubtotalCents: number;
   tipCents: number;
   totalCents: number;
+  cashReceivedCents: number | null;
+  cashChangeCents: number | null;
   commissionCents: number;
   notes: string | null;
   createdAt: string;
@@ -27,6 +30,7 @@ interface ChargeableAppointment {
   id: string;
   clientName: string;
   serviceName: string;
+  serviceId: string;
   barberName: string;
   priceCents: number;
   depositCents: number;
@@ -35,6 +39,8 @@ interface ChargeableAppointment {
 }
 
 interface Props {
+  tenantId: string;
+  cashierUserId: string;
   currency: string;
   locale: string;
   initialSummary: DailyCashSummary;
@@ -42,10 +48,13 @@ interface Props {
   appointments: ChargeableAppointment[];
   barbers: { id: string; displayName: string }[];
   products: ProductWithAlert[];
+  clients: { id: string; fullName: string; phone: string }[];
   onDataChanged: () => void;
 }
 
 export function PosPanel({
+  tenantId,
+  cashierUserId,
   currency,
   locale,
   initialSummary,
@@ -53,6 +62,7 @@ export function PosPanel({
   appointments,
   barbers,
   products,
+  clients,
   onDataChanged,
 }: Props) {
   const [summary, setSummary] = useState(initialSummary);
@@ -62,14 +72,25 @@ export function PosPanel({
     (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
   );
 
+  const [clientId, setClientId] = useState("");
   const [appointmentId, setAppointmentId] = useState<string>("");
   const [barberId, setBarberId] = useState<string>(barbers[0]?.id ?? "");
   const [serviceAmount, setServiceAmount] = useState<string>("0");
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [productQty, setProductQty] = useState<number>(1);
+  const [cart, setCart] = useState<{ productId: string; quantity: number }[]>([]);
+  const [cashReceived, setCashReceived] = useState("");
+  const [lastCash, setLastCash] = useState<{ totalCents: number; receivedCents: number; changeCents: number } | null>(null);
+  const [retryPending, setRetryPending] = useState(false);
+  const pendingRequest = useRef<string | null>(null);
+  const submitting = useRef(false);
+  const pendingKey = `barbertheus-pos-pending:${tenantId}:${cashierUserId}`;
   const [tipAmount, setTipAmount] = useState<string>("0");
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "PAYMENT_LINK">("CARD");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "PAYMENT_LINK">("CASH");
   const [voucherCode, setVoucherCode] = useState("");
+  const [loyaltyToken,setLoyaltyToken]=useState("");
+  const [loyaltyQuote,setLoyaltyQuote]=useState<{key:string;discountCents:number;rewardName:string;pointsRequired:number}|null>(null);
+  const [validatingLoyalty,setValidatingLoyalty]=useState(false);
   const [voucherPreview, setVoucherPreview] = useState<{
     code: string;
     title: string;
@@ -77,6 +98,7 @@ export function PosPanel({
     discountCents: number;
     remainingCredits: number;
     remainingBalanceCents: number;
+    quoteKey: string;
   } | null>(null);
   const [voucherError, setVoucherError] = useState<string | null>(null);
   const [validatingVoucher, setValidatingVoucher] = useState(false);
@@ -92,113 +114,200 @@ export function PosPanel({
   const [closeNotes, setCloseNotes] = useState("");
   const [closing, setClosing] = useState(false);
 
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(pendingKey);
+      if (saved) {
+        const request = JSON.parse(saved);
+        if (typeof request.checkoutRequestId !== "string" || typeof request.expectedTotalCents !== "number") return;
+        pendingRequest.current = saved;
+        setRetryPending(true);
+        setFeedback("Hay un cobro sin confirmación de esta sesión. Reintenta la solicitud guardada antes de iniciar otra.");
+      }
+    } catch { /* Session storage may be disabled by browser policy. */ }
+  }, [pendingKey]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/pos/sales", { cache: "no-store" }).then(async (res) => {
+      if (!res.ok || !active) return;
+      const data = await res.json();
+      if (!active) return;
+      setSales(data.sales ?? []);
+      setSummary(data.summary);
+      setCountedCash(((data.summary.cashTotalCents + data.summary.cashAdjustmentCents) / 100).toFixed(2));
+    }).catch(() => { /* Initial server-rendered data remains available. */ });
+    return () => { active = false; };
+  }, [tenantId]);
+
+  function clearPending() {
+    pendingRequest.current = null;
+    setRetryPending(false);
+    try { sessionStorage.removeItem(pendingKey); } catch { /* Storage unavailable. */ }
+  }
+
   const selectedAppointment = chargeableAppointments.find((a) => a.id === appointmentId);
+  const serviceCents = selectedAppointment?.priceCents ?? parsePosAmount(serviceAmount);
+  const tipCents = parsePosAmount(tipAmount);
+  const cartRows = cart.map((item) => ({ ...item, product: products.find((p) => p.id === item.productId) }));
+  const cartInvalid = cartRows.some((row) => !row.product || row.quantity > row.product.stockQuantity);
+  const productsCents = cartRows.reduce((sum, row) => sum + (row.product?.priceCents ?? 0) * row.quantity, 0);
+  const gross = (serviceCents ?? 0) + productsCents + (tipCents ?? 0);
+  const deposit = selectedAppointment?.depositStatus === "PAID" ? selectedAppointment.depositCents : 0;
+  const depositUncertain = Boolean(selectedAppointment && selectedAppointment.depositCents > 0 && selectedAppointment.depositStatus !== "PAID");
+  const targetForVoucher = (serviceCents ?? 0) > 0 ? (serviceCents ?? 0) + productsCents : gross;
+  const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, selectedAppointment?.serviceId, targetForVoucher]);
+  const activeVoucher = voucherPreview?.quoteKey === quoteKey ? voucherPreview : null;
+  const loyaltyKey=JSON.stringify([loyaltyToken.trim(),appointmentId,clientId,serviceCents,paymentMethod,voucherCode]);
+  const activeLoyalty=loyaltyQuote?.key===loyaltyKey&&!voucherCode.trim()&&deposit===0&&paymentMethod!=="PAYMENT_LINK"?loyaltyQuote:null;
+  const discount = (activeVoucher?.discountCents ?? 0)+(activeLoyalty?.discountCents??0);
+  const total = Math.max(0, gross - deposit - discount);
+  const received = cashReceived === "" && total === 0 ? 0 : parsePosAmount(cashReceived);
+  const validAmounts = serviceCents !== null && tipCents !== null && gross > 0 && gross <= MAX_POS_CENTS && !cartInvalid && !depositUncertain && (!appointmentId || Boolean(selectedAppointment));
+  const balance = received !== null && total <= MAX_POS_CENTS ? cashBalance(total, received) : null;
+  const validVoucher = !voucherCode.trim() || (Boolean(activeVoucher) && deposit === 0);
+  const ready = !selectedProductId && validAmounts && validVoucher && (!loyaltyToken.trim()||Boolean(activeLoyalty)) && !validatingLoyalty && !validatingVoucher && (paymentMethod !== "CASH" || (balance !== null && balance.shortfallCents === 0));
+  const money = (value: number) => formatCurrency(value, currency, locale);
+  const savedTotal = retryPending && pendingRequest.current
+    ? (JSON.parse(pendingRequest.current) as { expectedTotalCents: number }).expectedTotalCents : null;
+
+  function invalidateTender() {
+    setCashReceived("");
+    setVoucherPreview(null);
+    setLoyaltyQuote(null);
+    setVoucherError(null);
+  }
+
   function handleAppointmentChange(id: string) {
     setAppointmentId(id);
-    const appt = chargeableAppointments.find((a) => a.id === id);
-    if (appt) {
-      setServiceAmount((appt.priceCents / 100).toFixed(2));
+    setClientId("");
+    setServiceAmount(((chargeableAppointments.find((a) => a.id === id)?.priceCents ?? 0) / 100).toFixed(2));
+    invalidateTender();
+  }
+
+  function addProduct() {
+    const product = products.find((p) => p.id === selectedProductId);
+    const existing = cart.find((p) => p.productId === selectedProductId)?.quantity ?? 0;
+    if (!product || !Number.isInteger(productQty) || productQty < 1 || existing + productQty > Math.min(100, product.stockQuantity)) {
+      setFeedback("Cantidad inválida o stock insuficiente.");
+      return;
     }
+    setCart((old) => existing ? old.map((p) => p.productId === selectedProductId ? { ...p, quantity: p.quantity + productQty } : p) : [...old, { productId: selectedProductId, quantity: productQty }]);
+    setSelectedProductId("");
+    setProductQty(1);
+    invalidateTender();
   }
 
   async function handleValidateVoucher() {
-    if (!voucherCode.trim()) return;
+    if (!voucherCode.trim() || deposit > 0 || !validAmounts) return;
     setValidatingVoucher(true);
     setVoucherError(null);
     setVoucherPreview(null);
     try {
-      const selectedProduct = products.find((p) => p.id === selectedProductId);
-      const targetAmountCents =
-        Math.round(Number(serviceAmount || 0) * 100) +
-        (selectedProduct ? selectedProduct.priceCents * Math.max(1, productQty) : 0);
-
       const res = await fetch("/api/giftcards/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: voucherCode.trim(),
-          targetAmountCents,
-        }),
+        body: JSON.stringify({ code: voucherCode.trim(), targetAmountCents: targetForVoucher, serviceId: selectedAppointment?.serviceId ?? null }),
       });
       const data = await res.json();
       if (!res.ok) {
         setVoucherError(data.error ?? "Código no válido");
         return;
       }
-      setVoucherPreview(data.validation);
+      setVoucherPreview({ ...data.validation, quoteKey });
+      setCashReceived("");
+    } catch {
+      setVoucherError("No se pudo validar el código.");
     } finally {
       setValidatingVoucher(false);
     }
   }
 
+  async function validateLoyalty(){
+    if(!loyaltyToken.trim()||!serviceCents||deposit>0||voucherCode.trim()||paymentMethod==="PAYMENT_LINK"||validatingLoyalty)return;
+    setValidatingLoyalty(true);setLoyaltyQuote(null);setFeedback(null);setCashReceived("");
+    try{const r=await fetch("/api/pos/loyalty",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:loyaltyToken.trim(),appointmentId:appointmentId||null,clientId:appointmentId?null:clientId||null,serviceSubtotalCents:serviceCents})});
+      const data=await r.json();if(!r.ok){setFeedback(data.error??"No fue posible validar código");return;}setLoyaltyQuote({...data,key:loyaltyKey});setCashReceived("");
+    }catch{setFeedback("Error al validar recompensa");}finally{setValidatingLoyalty(false);}
+  }
   async function handleCheckout(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current || (!ready && !pendingRequest.current)) return;
+    submitting.current = true;
     setBusy(true);
     setFeedback(null);
     setLastLink(null);
-
+    setLastCash(null);
     try {
-      const serviceSubtotalCents = Math.round(Number(serviceAmount || 0) * 100);
-      const tipCents = Math.round(Number(tipAmount || 0) * 100);
-      const items = selectedProductId
-        ? [{ productId: selectedProductId, quantity: Math.max(1, productQty) }]
-        : [];
-
-      const res = await fetch("/api/pos/sales", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      if (!pendingRequest.current) {
+        pendingRequest.current = JSON.stringify({
           appointmentId: appointmentId || null,
+          clientId: appointmentId ? null : clientId || null,
           barberId: appointmentId ? null : barberId || null,
-          serviceSubtotalCents,
-          items,
+          serviceSubtotalCents: serviceCents,
+          items: cart,
           tipCents,
           paymentMethod,
           voucherCode: voucherCode.trim() || null,
+          loyaltyToken:loyaltyToken.trim()||null,
           notes,
-        }),
-      });
+          expectedTotalCents: total,
+          cashReceivedCents: paymentMethod === "CASH" ? received : null,
+          checkoutRequestId: crypto.randomUUID(),
+        });
+        try { sessionStorage.setItem(pendingKey, pendingRequest.current); } catch { /* The in-memory request still protects retries. */ }
+      }
+      const res = await fetch("/api/pos/sales", { method: "POST", headers: { "Content-Type": "application/json" }, body: pendingRequest.current });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status >= 500 || res.status === 401 || res.status === 403) throw new Error("Resultado desconocido");
+        clearPending();
         setFeedback(data.error ?? "Error al registrar cobro");
+        onDataChanged();
         return;
       }
-
+      if (!data.sale?.id || !data.summary) throw new Error("Respuesta incompleta");
+      clearPending();
       setSummary(data.summary);
-      setCountedCash(
-        ((data.summary.cashTotalCents + data.summary.cashAdjustmentCents) / 100).toFixed(2),
-      );
-      if (data.sale.paymentLinkUrl) {
-        setLastLink(data.sale.paymentLinkUrl);
-      }
-
-      const listRes = await fetch("/api/pos/sales");
-      if (listRes.ok) {
-        const listData = await listRes.json();
-        setSales(listData.sales ?? []);
-      }
-
+      setCountedCash(((data.summary.cashTotalCents + data.summary.cashAdjustmentCents) / 100).toFixed(2));
+      if (data.sale.paymentLinkUrl) setLastLink(data.sale.paymentLinkUrl);
+      if (data.sale.cashReceivedCents != null) setLastCash({ totalCents: data.sale.totalCents, receivedCents: data.sale.cashReceivedCents, changeCents: data.sale.cashChangeCents });
       setAppointmentId("");
+      setClientId("");
+      setServiceAmount("0");
       setSelectedProductId("");
+      setCart([]);
       setProductQty(1);
       setTipAmount("0");
+      setCashReceived("");
       setVoucherCode("");
+      setLoyaltyToken("");setLoyaltyQuote(null);
       setVoucherPreview(null);
       setVoucherError(null);
       setNotes("");
-      setFeedback(
-        data.sale.paymentStatus === "PENDING_LINK"
-          ? "Enlace generado. Venta pendiente de confirmación del pago."
-          : "Cobro registrado, comisión calculada e inventario actualizado.",
-      );
+      setFeedback(data.sale.paymentStatus === "PENDING_LINK" ? "Enlace generado. Venta pendiente de confirmación del pago." : "Cobro registrado, comisión calculada e inventario actualizado.");
+      // An error refreshing history must not be confused with an unconfirmed payment.
+      try {
+        const listRes = await fetch("/api/pos/sales");
+        if (listRes.ok) setSales((await listRes.json()).sales ?? []);
+      } catch { /* The sale is already confirmed. */ }
       onDataChanged();
+    } catch {
+      if (pendingRequest.current) {
+        setRetryPending(true);
+        setFeedback("No se confirmó la respuesta. Reintenta este mismo cobro sin volver a recibir dinero; no se duplicará si ya fue registrado.");
+      } else {
+        setFeedback("No se pudieron actualizar los datos. Consulta las ventas recientes antes de cobrar otra vez.");
+      }
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
 
   async function handleCashClose(e: React.FormEvent) {
     e.preventDefault();
+    if (busy || retryPending) return;
     setClosing(true);
     setFeedback(null);
     try {
@@ -264,6 +373,13 @@ export function PosPanel({
       {feedback && (
         <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a] space-y-1">
           <p>{feedback}</p>
+          {lastCash && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-sm" role="status">
+              <span>Total: <strong>{money(lastCash.totalCents)}</strong></span>
+              <span>Recibido: <strong>{money(lastCash.receivedCents)}</strong></span>
+              <span className="text-emerald-300">Cambio confirmado: <strong className="text-xl">{money(lastCash.changeCents)}</strong></span>
+            </div>
+          )}
           {lastLink && (
             <p className="font-mono text-[11px] break-all">Enlace generado: {lastLink}</p>
           )}
@@ -274,17 +390,20 @@ export function PosPanel({
         {/* Checkout Form */}
         <form
           onSubmit={handleCheckout}
-          className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4"
+          className="lg:col-span-12 surface-card rounded-xl p-4 sm:p-6 space-y-4"
         >
           <h2 className="font-serif text-2xl font-semibold flex items-center gap-2">
             <Receipt className="h-5 w-5 text-[#c9a45c]" />
             Cobrar cita o venta rápida
           </h2>
 
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(300px,400px)] gap-6">
+          <fieldset disabled={busy || retryPending} className="min-w-0 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs text-[#a19d94] mb-1">Cita pendiente (opcional)</label>
               <select
+                aria-label="Cita pendiente"
                 value={appointmentId}
                 onChange={(e) => handleAppointmentChange(e.target.value)}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
@@ -317,6 +436,16 @@ export function PosPanel({
             )}
           </div>
 
+          {!appointmentId && (
+            <div>
+              <label htmlFor="pos-client" className="block text-xs text-[#a19d94] mb-1">Cliente de la venta (opcional)</label>
+              <select id="pos-client" value={clientId} onChange={(e) => { setClientId(e.target.value); invalidateTender(); }} className="input-dark w-full rounded-md px-3 py-2 text-sm">
+                <option value="">Venta de mostrador sin cliente</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.fullName} · {c.phone}</option>)}
+              </select>
+            </div>
+          )}
+
           {selectedAppointment && selectedAppointment.depositCents > 0 && (
             <div className="rounded border border-white/10 p-3 text-sm">
               {selectedAppointment.depositStatus === "PAID" ? (
@@ -347,9 +476,10 @@ export function PosPanel({
                 type="number"
                 min={0}
                 step="0.01"
+                aria-label="Subtotal servicio"
                 value={serviceAmount}
                 readOnly={Boolean(appointmentId)}
-                onChange={(e) => setServiceAmount(e.target.value)}
+                onChange={(e) => { setServiceAmount(e.target.value); invalidateTender(); }}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
               />
             </div>
@@ -361,8 +491,9 @@ export function PosPanel({
                 type="number"
                 min={0}
                 step="0.01"
+                aria-label="Propina"
                 value={tipAmount}
-                onChange={(e) => setTipAmount(e.target.value)}
+                onChange={(e) => { setTipAmount(e.target.value); invalidateTender(); }}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
               />
             </div>
@@ -371,9 +502,10 @@ export function PosPanel({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div className="sm:col-span-2">
               <label className="block text-xs text-[#a19d94] mb-1">
-                Agregar producto de inventario (descuento automático)
+                Producto de inventario
               </label>
               <select
+                aria-label="Producto de inventario"
                 value={selectedProductId}
                 onChange={(e) => setSelectedProductId(e.target.value)}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
@@ -392,7 +524,8 @@ export function PosPanel({
               <input
                 type="number"
                 min={1}
-                max={20}
+                max={100}
+                aria-label="Cantidad de producto"
                 value={productQty}
                 onChange={(e) => setProductQty(Number(e.target.value))}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
@@ -400,6 +533,17 @@ export function PosPanel({
             </div>
           </div>
 
+          <button type="button" onClick={addProduct} disabled={!selectedProductId} className="btn-ghost px-4 py-2 rounded-lg text-sm flex items-center gap-2"><Plus className="h-4 w-4" /> Añadir producto</button>
+          {cartRows.length > 0 && <div className="rounded-xl border border-white/10 divide-y divide-white/10">
+            {cartRows.map(row => <div key={row.productId} className="flex items-center gap-3 p-3 text-sm">
+              <ShoppingCart className="w-4 h-4 text-[#c9a45c]" />
+              <div className="flex-1 min-w-0"><p className="truncate">{row.product?.name ?? "Producto no disponible"}</p><p className="text-xs text-[#a19d94]">{row.quantity} × {money(row.product?.priceCents ?? 0)}</p></div>
+              <strong className="tabular-nums">{money((row.product?.priceCents ?? 0) * row.quantity)}</strong>
+              <button type="button" aria-label={"Quitar " + (row.product?.name ?? "producto")} onClick={() => { setCart(old => old.filter(p => p.productId !== row.productId)); invalidateTender(); }} className="p-2 rounded-md hover:bg-white/10"><Trash2 className="h-4 w-4" /></button>
+            </div>)}
+          </div>}
+          {selectedProductId && <p className="text-xs text-amber-300">Añade o deselecciona el producto antes de cobrar.</p>}
+          {cartInvalid && <p role="alert" className="text-red-300 text-xs">Revisa el stock de los productos añadidos.</p>}
           <div>
             <label className="block text-xs text-[#a19d94] mb-1.5">Método de pago</label>
             <div className="grid grid-cols-3 gap-2.5">
@@ -411,7 +555,7 @@ export function PosPanel({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setPaymentMethod(m.id as "CASH" | "CARD" | "PAYMENT_LINK")}
+                  onClick={() => { setPaymentMethod(m.id as "CASH" | "CARD" | "PAYMENT_LINK"); setCashReceived(""); }}
                   className={`py-2.5 px-3 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 border ${
                     paymentMethod === m.id
                       ? "bg-[#c9a45c] text-[#09090b] border-[#c9a45c] font-semibold"
@@ -436,6 +580,7 @@ export function PosPanel({
                   setVoucherCode(e.target.value.toUpperCase());
                   setVoucherPreview(null);
                   setVoucherError(null);
+                  setCashReceived("");
                 }}
                 placeholder="Ej. GFT-XXXX-XXXX o PKG-XXXX-XXXX"
                 className="input-dark flex-1 rounded-md px-3 py-1.5 text-xs font-mono uppercase"
@@ -443,24 +588,31 @@ export function PosPanel({
               <button
                 type="button"
                 onClick={handleValidateVoucher}
-                disabled={validatingVoucher || !voucherCode.trim()}
+                disabled={validatingVoucher || !voucherCode.trim() || deposit > 0 || !validAmounts}
                 className="btn-ghost px-3 py-1.5 rounded-md text-xs font-medium"
               >
                 {validatingVoucher ? "Validando..." : "Validar"}
               </button>
             </div>
             {voucherError && <p className="text-[11px] text-red-300">{voucherError}</p>}
-            {voucherPreview && (
+            {deposit > 0 && <p className="text-xs text-amber-300">No se combina una tarjeta de regalo con un anticipo aplicado.</p>}
+            {activeVoucher && (
               <p className="text-[11px] text-emerald-300">
-                ✓ {voucherPreview.title} — descuento aplicado:{" "}
-                <strong>{formatCurrency(voucherPreview.discountCents, currency, locale)}</strong>
-                {voucherPreview.type === "PREPAID_PACKAGE"
-                  ? ` (quedarán ${Math.max(0, voucherPreview.remainingCredits - 1)} usos)`
+                ✓ {activeVoucher.title} — descuento aplicado:{" "}
+                <strong>{formatCurrency(activeVoucher.discountCents, currency, locale)}</strong>
+                {activeVoucher.type === "PREPAID_PACKAGE"
+                  ? ` (quedarán ${Math.max(0, activeVoucher.remainingCredits - 1)} usos)`
                   : ""}
               </p>
             )}
           </div>
 
+          <div className="rounded-lg border border-white/10 p-3 space-y-2">
+            <label htmlFor="loyalty-token" className="block text-xs text-[#a19d94]">Recompensa de fidelidad (QR del cliente)</label>
+            <div className="flex gap-2"><input id="loyalty-token" className="input-dark min-w-0 flex-1 rounded px-3 py-2 text-xs font-mono" value={loyaltyToken} onChange={e=>{setLoyaltyToken(e.target.value);setLoyaltyQuote(null);setCashReceived("");}} placeholder="Escanea o pega código BT-..." autoComplete="off" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void validateLoyalty();}}}/><button type="button" className="btn-ghost rounded px-3 py-2 text-xs" disabled={validatingLoyalty||!loyaltyToken.trim()||!serviceCents||deposit>0||!!voucherCode.trim()||paymentMethod==="PAYMENT_LINK"} onClick={validateLoyalty}>Validar</button></div>
+            {activeLoyalty&&<p className="text-xs text-emerald-300">{activeLoyalty.rewardName}: −{money(activeLoyalty.discountCents)} · {activeLoyalty.pointsRequired} pts al confirmar.</p>}
+            <p className="text-xs text-[#a19d94]">Solo servicio, efectivo o tarjeta presencial. No se combina con anticipos ni otro cupón.</p>
+          </div>
           <input
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
@@ -468,19 +620,62 @@ export function PosPanel({
             className="input-dark w-full rounded-md px-3 py-2 text-sm"
           />
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="btn-gold w-full py-2.5 rounded-md text-sm"
-          >
-            {busy ? "Registrando venta..." : "Confirmar cobro"}
-          </button>
+          </fieldset>
+          <div className="rounded-2xl border border-white/10 bg-[#111115] p-4 sm:p-5 h-fit space-y-4">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-widest text-[#a19d94]">Total a cobrar</p>
+              <p className="text-4xl md:text-5xl text-[#dfbe7a] font-semibold tabular-nums tracking-tight break-all">{money(savedTotal ?? total)}</p>
+              {!retryPending && <div className="text-sm space-y-1 pt-3 text-[#a19d94]">
+                <div className="flex justify-between gap-2"><span>Servicio</span><span>{money(serviceCents ?? 0)}</span></div>
+                <div className="flex justify-between gap-2"><span>Productos</span><span>{money(productsCents)}</span></div>
+                <div className="flex justify-between gap-2"><span>Propina</span><span>{money(tipCents ?? 0)}</span></div>
+                {deposit > 0 && <div className="flex justify-between text-emerald-300"><span>Anticipo estimado</span><span>−{money(deposit)}</span></div>}
+                {discount > 0 && <div className="flex justify-between text-emerald-300"><span>Descuento</span><span>−{money(discount)}</span></div>}
+              </div>}
+            </div>
+            {!retryPending && (paymentMethod === "CASH" ? (
+              <fieldset disabled={busy || retryPending} className="min-w-0 space-y-3 border-t border-white/10 pt-4">
+                <label htmlFor="cash-received" className="block text-sm font-medium">Efectivo recibido ({currency})</label>
+                <input id="cash-received" inputMode="decimal" autoComplete="off" value={cashReceived} onChange={e => setCashReceived(e.target.value)} placeholder="0.00" className="input-dark w-full rounded-xl px-4 py-3 text-3xl font-semibold tabular-nums" />
+                <div className="grid grid-cols-3 gap-2">
+                  <button type="button" onClick={() => setCashReceived((total/100).toFixed(2))} className="btn-ghost rounded-lg py-2 text-xs col-span-3">Importe exacto · {money(total)}</button>
+                  {(currency.toUpperCase() === "MXN" ? [50,100,200,500,1000] : [5,10,20,50,100]).map(value => <button type="button" key={value} onClick={() => setCashReceived((value).toFixed(2))} className="btn-ghost rounded-lg py-2 text-sm">{money(value*100)}</button>)}
+                  <button type="button" onClick={() => setCashReceived("")} className="btn-ghost rounded-lg py-2 text-sm">Limpiar</button>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {["1","2","3","4","5","6","7","8","9",".","0","borrar"].map(key => <button
+                    key={key} type="button" aria-label={key === "borrar" ? "Borrar último dígito" : key}
+                    onClick={() => setCashReceived(old => {
+                      if (key === "borrar") return old.slice(0, -1);
+                      const next = key === "." && !old ? "0." : old + key;
+                      return parsePosAmount(next) !== null ? next : old;
+                    })}
+                    className="rounded-lg border border-white/10 bg-white/[0.06] hover:bg-white/[0.13] h-11 flex items-center justify-center text-lg font-medium tabular-nums">
+                    {key === "borrar" ? <Delete className="w-5 h-5" /> : key}
+                  </button>)}
+                </div>
+                <div aria-live="polite" className={"rounded-xl p-4 border " + (balance && balance.shortfallCents === 0 ? "bg-emerald-950/60 border-emerald-600/40 text-emerald-300" : "bg-amber-950/30 border-amber-600/30 text-amber-200")}>
+                  <p className="text-xs uppercase tracking-wider">{balance && balance.shortfallCents === 0 ? "Cambio a entregar" : "Efectivo faltante"}</p>
+                  <p className="text-3xl font-semibold tabular-nums">{money(balance ? balance.shortfallCents || balance.changeCents : total)}</p>
+                  {received === null && cashReceived !== "" && <p className="text-xs">Ingresa un importe válido con hasta dos decimales.</p>}
+                </div>
+                <p className="text-xs text-[#a19d94]">Entrega el cambio después de confirmar el cobro.</p>
+              </fieldset>
+            ) : <p className="text-xs text-[#a19d94] border-t border-white/10 pt-3">{paymentMethod === "CARD" ? "Confirma únicamente después del pago en terminal." : "La venta quedará pendiente hasta que el proveedor confirme el pago."}</p>)}
+            {retryPending && <p role="alert" className="text-sm text-amber-300">Cobro sin respuesta: conserva el efectivo y reintenta la solicitud guardada por {money(savedTotal ?? 0)}. No recibas dinero otra vez.</p>}
+            {!validVoucher && !retryPending && <p role="alert" className="text-xs text-amber-300">Valida o elimina el cupón antes de cobrar.</p>}
+            {depositUncertain && <p role="alert" className="text-xs text-amber-300">Concilia el anticipo antes de cobrar.</p>}
+            <button type="submit" disabled={busy || closing || (!ready && !retryPending)} className="btn-gold w-full py-3.5 rounded-xl text-base font-semibold">
+              {busy ? "Registrando venta..." : retryPending ? "Reintentar mismo cobro" : paymentMethod === "PAYMENT_LINK" ? "Generar enlace de pago" : "Confirmar cobro · " + money(total)}
+            </button>
+          </div>
+          </div>
         </form>
 
         {/* Cash Register Close */}
         <form
           onSubmit={handleCashClose}
-          className="lg:col-span-5 surface-card rounded-xl p-6 space-y-4 h-fit"
+          className="lg:col-span-12 surface-card rounded-xl p-6 space-y-4 h-fit"
         >
           <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
             <Vault className="h-5 w-5 text-[#c9a45c]" />
@@ -532,7 +727,7 @@ export function PosPanel({
           />
           <button
             type="submit"
-            disabled={closing}
+            disabled={closing || busy || retryPending}
             className="btn-ghost w-full py-2.5 rounded-md text-xs font-semibold border-[#c9a45c]/40 text-[#dfbe7a]"
           >
             {closing ? "Cerrando turno..." : "Ejecutar cierre de caja"}
@@ -597,6 +792,9 @@ export function PosPanel({
                   </td>
                   <td className="py-3 px-4 font-semibold text-[#c9a45c]">
                     {formatCurrency(s.totalCents, currency, locale)}
+                    {s.cashReceivedCents !== null && (
+                      <div className="text-xs font-normal text-[#a19d94]">Recibido: {money(s.cashReceivedCents)} · Cambio: {money(s.cashChangeCents ?? 0)}</div>
+                    )}
                     {s.depositAppliedCents > 0 && (
                       <div className="text-xs text-[#a19d94]">
                         Anticipo aplicado: {formatCurrency(s.depositAppliedCents, currency, locale)}

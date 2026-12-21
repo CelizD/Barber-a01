@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Lock } from "lucide-react";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
+import { Eye, EyeOff } from "lucide-react";
 
 export default function StaffGatePage() {
   const router = useRouter();
@@ -40,11 +41,9 @@ export default function StaffGatePage() {
     <div className="min-h-screen bg-black text-[#f5f5f7] flex flex-col items-center justify-center px-6 py-12">
       <div className="w-full max-w-[380px]">
         <div className="flex flex-col items-center text-center pb-8 border-b border-white/[0.1]">
-          <span className="h-11 w-11 rounded-2xl bg-white/[0.06] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] mb-4">
-            <Lock className="h-5 w-5" />
-          </span>
+          <BrandMark staff className="h-20 w-20 mb-4" />
           <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-[#d4b06a]">
-            Vorantheus Staff
+            BARBERTHEUS Staff
           </p>
           <h1 className="text-2xl sm:text-[28px] font-semibold tracking-[-0.03em] mt-2">
             Verificación de acceso

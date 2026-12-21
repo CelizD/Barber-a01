@@ -73,6 +73,7 @@ export default async function OwnerDashboardPage() {
         clientName: clients.fullName,
         clientPhone: clients.phone,
         clientFrequent: clients.isFrequent,
+        serviceId: services.id,
         serviceName: services.name,
       })
       .from(appointments)
@@ -119,6 +120,7 @@ export default async function OwnerDashboardPage() {
     >
       {!session.impersonatedByAdminId && <ClientHistoryReviewPanel />}
       <OwnerDashboardClient
+        cashierUserId={session.sub}
         allowPaymentOperations={!session.impersonatedByAdminId}
         tenant={tenant}
         initialAppointments={apptRows.map((a) => ({

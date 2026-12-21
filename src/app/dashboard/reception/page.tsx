@@ -62,7 +62,8 @@ export default async function ReceptionDashboardPage() {
         clientName: clients.fullName,
         clientPhone: clients.phone,
         clientFrequent: clients.isFrequent,
-        serviceName: services.name,
+        serviceId: services.id,
+      serviceName: services.name,
       })
       .from(appointments)
       .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
@@ -99,6 +100,7 @@ export default async function ReceptionDashboardPage() {
       publicSlug={tenant.slug}
     >
       <OwnerDashboardClient
+        cashierUserId={session.sub}
         roleMode="RECEPTIONIST"
         tenant={tenant}
         initialAppointments={apptRows.map((a) => ({
@@ -119,6 +121,7 @@ export default async function ReceptionDashboardPage() {
         initialPayouts={[]}
         initialProducts={inventoryData.products}
         initialMarketingOverview={{
+          program: null,
           rewards: [],
           balances: [],
           promos: [],

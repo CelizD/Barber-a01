@@ -1,7 +1,9 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   clients,
+  loyaltyPrograms,
+  auditLogs,
   loyaltyRewards,
   loyaltyTransactions,
   marketingCampaigns,
@@ -10,6 +12,8 @@ import {
   type CampaignType,
 } from "@/db/schema";
 import { dispatchNotification } from "@/lib/integrations/notifications";
+import { expireBalance } from "@/modules/loyalty/pos";
+import { loyaltyTier } from "@/modules/loyalty/types";
 import { recordAuditLog } from "@/lib/audit";
 
 export class MarketingError extends Error {
@@ -26,6 +30,7 @@ export interface ClientLoyaltyBalance {
   email: string | null;
   visitsCount: number;
   pointsBalance: number;
+  tier: number;
   lastVisitAt: string | null;
 }
 
@@ -67,15 +72,18 @@ export function findApplicableOffPeakPromo(
 }
 
 export async function getMarketingOverview(tenantId: string) {
-  const [rewards, txs, tenantClients, promos, campaigns] = await Promise.all([
+  const [rewards, txs, tenantClients, promos, campaigns, programs] = await Promise.all([
     db
       .select()
       .from(loyaltyRewards)
       .where(and(eq(loyaltyRewards.tenantId, tenantId), eq(loyaltyRewards.isActive, true))),
     db
-      .select()
-      .from(loyaltyTransactions)
-      .where(eq(loyaltyTransactions.tenantId, tenantId)),
+      .select({
+        clientId: clients.id,
+        points: sql<string>`public.loyalty_available_balance(${clients.tenantId},${clients.id})`,
+      })
+      .from(clients)
+      .where(eq(clients.tenantId, tenantId)),
     db.select().from(clients).where(eq(clients.tenantId, tenantId)),
     db
       .select()
@@ -88,11 +96,12 @@ export async function getMarketingOverview(tenantId: string) {
       .where(eq(marketingCampaigns.tenantId, tenantId))
       .orderBy(desc(marketingCampaigns.sentAt))
       .limit(30),
+    db.select().from(loyaltyPrograms).where(eq(loyaltyPrograms.tenantId, tenantId)),
   ]);
 
   const pointsByClient = new Map<string, number>();
   for (const tx of txs) {
-    pointsByClient.set(tx.clientId, (pointsByClient.get(tx.clientId) ?? 0) + tx.pointsDelta);
+    pointsByClient.set(tx.clientId, Number(tx.points));
   }
 
   const balances: ClientLoyaltyBalance[] = tenantClients
@@ -103,6 +112,7 @@ export async function getMarketingOverview(tenantId: string) {
       email: c.email,
       visitsCount: c.visitsCount,
       pointsBalance: Math.max(0, pointsByClient.get(c.id) ?? 0),
+      tier: loyaltyTier(pointsByClient.get(c.id) ?? 0, programs[0]),
       lastVisitAt: c.lastVisitAt ? c.lastVisitAt.toISOString() : null,
     }))
     .sort((a, b) => b.pointsBalance - a.pointsBalance);
@@ -114,6 +124,7 @@ export async function getMarketingOverview(tenantId: string) {
 
   return {
     rewards,
+    program: programs[0] ?? null,
     balances,
     promos,
     campaigns: campaigns.map((c) => ({
@@ -124,94 +135,147 @@ export async function getMarketingOverview(tenantId: string) {
   };
 }
 
-export async function awardLoyaltyPoints(params: {
+type LoyaltyAction = {
   tenantId: string;
   clientId: string;
-  points: number;
-  reason: string;
   actorUserId: string;
-}) {
-  if (params.points <= 0) {
-    throw new MarketingError("Los puntos a otorgar deben ser mayores a cero");
-  }
-
-  const [created] = await db
-    .insert(loyaltyTransactions)
-    .values({
-      tenantId: params.tenantId,
-      clientId: params.clientId,
-      type: "BONUS",
-      pointsDelta: params.points,
-      reason: params.reason.trim() || "Puntos otorgados manualmente",
-      actorUserId: params.actorUserId,
-    })
-    .returning();
-
-  return created;
+  requestId?: string;
+};
+async function lockLoyaltyClient(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  p: LoyaltyAction,
+) {
+  const [client] = await tx
+    .select({ id: clients.id })
+    .from(clients)
+    .where(and(eq(clients.id, p.clientId), eq(clients.tenantId, p.tenantId)))
+    .for("update");
+  if (!client) throw new MarketingError("Cliente no encontrado");
 }
-
-export async function redeemLoyaltyReward(params: {
-  tenantId: string;
-  clientId: string;
-  rewardId: string;
-  actorUserId: string;
-}) {
-  const [reward] = await db
-    .select()
-    .from(loyaltyRewards)
-    .where(
-      and(
-        eq(loyaltyRewards.id, params.rewardId),
-        eq(loyaltyRewards.tenantId, params.tenantId),
-        eq(loyaltyRewards.isActive, true),
-      ),
-    )
-    .limit(1);
-
-  if (!reward) {
-    throw new MarketingError("Recompensa no encontrada");
-  }
-
-  const clientTxs = await db
-    .select({ pointsDelta: loyaltyTransactions.pointsDelta })
-    .from(loyaltyTransactions)
-    .where(
-      and(
-        eq(loyaltyTransactions.tenantId, params.tenantId),
-        eq(loyaltyTransactions.clientId, params.clientId),
-      ),
-    );
-
-  const balance = clientTxs.reduce((acc, t) => acc + t.pointsDelta, 0);
-  if (balance < reward.pointsRequired) {
-    throw new MarketingError(
-      `Puntos insuficientes (saldo: ${balance}, requerido: ${reward.pointsRequired})`,
-    );
-  }
-
-  const [tx] = await db
-    .insert(loyaltyTransactions)
-    .values({
+export async function awardLoyaltyPoints(
+  params: LoyaltyAction & { points: number; reason: string },
+) {
+  if (!Number.isInteger(params.points) || params.points <= 0 || params.points > 10000)
+    throw new MarketingError("Los puntos deben estar entre 1 y 10000");
+  return db.transaction(async (tx) => {
+    await lockLoyaltyClient(tx, params);
+    const reason = params.reason.trim() || "Puntos otorgados manualmente";
+    if (params.requestId) {
+      const [prior] = await tx
+        .select()
+        .from(loyaltyTransactions)
+        .where(
+          and(
+            eq(loyaltyTransactions.tenantId, params.tenantId),
+            eq(loyaltyTransactions.requestId, params.requestId),
+          ),
+        );
+      if (prior) {
+        if (
+          prior.type !== "BONUS" ||
+          prior.clientId !== params.clientId ||
+          prior.actorUserId !== params.actorUserId ||
+          prior.pointsDelta !== params.points ||
+          prior.reason !== reason
+        )
+          throw new MarketingError("Solicitud ya utilizada");
+        return prior;
+      }
+    }
+    const [created] = await tx
+      .insert(loyaltyTransactions)
+      .values({
+        tenantId: params.tenantId,
+        clientId: params.clientId,
+        type: "BONUS",
+        pointsDelta: params.points,
+        reason,
+        actorUserId: params.actorUserId,
+        requestId: params.requestId,
+      })
+      .returning();
+    await tx.insert(auditLogs).values({
       tenantId: params.tenantId,
-      clientId: params.clientId,
-      rewardId: reward.id,
-      type: "REDEEM",
-      pointsDelta: -reward.pointsRequired,
-      reason: `Canje: ${reward.name}`,
       actorUserId: params.actorUserId,
-    })
-    .returning();
-
-  await recordAuditLog({
-    tenantId: params.tenantId,
-    actorUserId: params.actorUserId,
-    action: "LOYALTY_REWARD_REDEEMED",
-    entityType: "loyalty_transaction",
-    entityId: tx.id,
-    metadata: { clientId: params.clientId, rewardId: reward.id, points: reward.pointsRequired },
+      action: "LOYALTY_POINTS_AWARDED",
+      entityType: "loyalty_transaction",
+      entityId: created.id,
+      metadataJson: { clientId: params.clientId, points: params.points },
+    });
+    return created;
   });
-
-  return { transaction: tx, remainingBalance: balance - reward.pointsRequired };
+}
+export async function redeemLoyaltyReward(params: LoyaltyAction & { rewardId: string }) {
+  return db.transaction(async (tx) => {
+    await lockLoyaltyClient(tx, params);
+    const balance = await expireBalance(tx, params.tenantId, params.clientId);
+    if (params.requestId) {
+      const [prior] = await tx
+        .select()
+        .from(loyaltyTransactions)
+        .where(
+          and(
+            eq(loyaltyTransactions.tenantId, params.tenantId),
+            eq(loyaltyTransactions.requestId, params.requestId),
+          ),
+        );
+      if (prior) {
+        if (
+          prior.type !== "REDEEM" ||
+          prior.clientId !== params.clientId ||
+          prior.actorUserId !== params.actorUserId ||
+          prior.rewardId !== params.rewardId
+        )
+          throw new MarketingError("Solicitud ya utilizada");
+        return { transaction: prior, remainingBalance: balance };
+      }
+    }
+    const [reward] = await tx
+      .select()
+      .from(loyaltyRewards)
+      .where(
+        and(
+          eq(loyaltyRewards.id, params.rewardId),
+          eq(loyaltyRewards.tenantId, params.tenantId),
+          eq(loyaltyRewards.isActive, true),
+        ),
+      )
+      .for("share");
+    if (!reward) throw new MarketingError("Recompensa no encontrada");
+    const [program] = await tx
+      .select()
+      .from(loyaltyPrograms)
+      .where(eq(loyaltyPrograms.tenantId, params.tenantId));
+    if (reward.minTier > loyaltyTier(balance, program))
+      throw new MarketingError("Nivel de fidelización insuficiente");
+    if (balance < reward.pointsRequired) throw new MarketingError("Puntos insuficientes");
+    const [movement] = await tx
+      .insert(loyaltyTransactions)
+      .values({
+        tenantId: params.tenantId,
+        clientId: params.clientId,
+        rewardId: reward.id,
+        type: "REDEEM",
+        pointsDelta: -reward.pointsRequired,
+        reason: `Canje: ${reward.name}`,
+        actorUserId: params.actorUserId,
+        requestId: params.requestId,
+      })
+      .returning();
+    await tx.insert(auditLogs).values({
+      tenantId: params.tenantId,
+      actorUserId: params.actorUserId,
+      action: "LOYALTY_REWARD_REDEEMED",
+      entityType: "loyalty_transaction",
+      entityId: movement.id,
+      metadataJson: {
+        clientId: params.clientId,
+        rewardId: reward.id,
+        points: reward.pointsRequired,
+      },
+    });
+    return { transaction: movement, remainingBalance: balance - reward.pointsRequired };
+  });
 }
 
 export async function createOffPeakPromotion(params: {

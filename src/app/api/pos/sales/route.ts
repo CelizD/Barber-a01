@@ -27,7 +27,11 @@ const createSaleSchema = z.object({
   tipCents: z.number().int().min(0).max(2147483647).default(0),
   paymentMethod: z.enum(["CASH", "CARD", "PAYMENT_LINK"]),
   voucherCode: z.string().max(32).optional().nullable(),
+  loyaltyToken:z.string().regex(/^BT-[0-9a-f]{48}$/).optional().nullable(),
   notes: z.string().max(400).optional(),
+  cashReceivedCents: z.number().int().min(0).max(2147483647).nullable().optional(),
+  expectedTotalCents: z.number().int().min(0).max(2147483647).optional(),
+  checkoutRequestId: z.string().uuid().optional(),
 });
 
 export async function GET() {
@@ -67,6 +71,11 @@ export async function POST(request: Request) {
       );
     }
 
+    if (parsed.data.paymentMethod === "CASH" &&
+      (parsed.data.cashReceivedCents == null || parsed.data.expectedTotalCents === undefined || !parsed.data.checkoutRequestId)) {
+      return NextResponse.json({ error: "Indica el efectivo recibido y confirma el total. Si tienes una versión anterior, recarga la caja." }, { status: 400 });
+    }
+    if(parsed.data.loyaltyToken && request.headers.get("origin")!==new URL(request.url).origin)return NextResponse.json({error:"Origen no permitido"},{status:403});
     const sale = await createPosSale({
       tenantId: auth.session.tenantId,
       cashierUserId: auth.session.sub,
@@ -75,7 +84,9 @@ export async function POST(request: Request) {
 
     const summary = await getCurrentShiftSummary(auth.session.tenantId);
 
-    return NextResponse.json({ sale, summary }, { status: 201 });
+    // The request fingerprint is an internal deduplication detail.
+    const publicSale = { ...sale, checkoutRequestHash: undefined };
+    return NextResponse.json({ sale: publicSale, summary }, { status: 201 });
   } catch (err) {
     if (err instanceof PosError || err instanceof InventoryError || err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });

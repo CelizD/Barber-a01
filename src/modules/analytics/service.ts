@@ -111,7 +111,7 @@ export async function getBusinessReports(params: {
 
   for (const s of salesRows) {
     totalRevenueCents += s.totalCents;
-    serviceRevenueCents += s.serviceSubtotalCents;
+    serviceRevenueCents += s.serviceSubtotalCents - s.loyaltyDiscountCents;
     productsRevenueCents += s.productsSubtotalCents;
     tipsTotalCents += s.tipCents;
     byPaymentMethod[s.paymentMethod] += s.totalCents;

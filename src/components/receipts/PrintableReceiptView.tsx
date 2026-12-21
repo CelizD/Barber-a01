@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Download, FileText, Printer, Receipt } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { formatPosCurrency as formatCurrency } from "@/modules/pos/cash";
 
 interface Props {
   data: {
@@ -43,9 +43,12 @@ interface Props {
     sale: {
       paymentMethod: string;
       serviceSubtotalCents: number;
+      loyaltyDiscountCents:number;
       productsSubtotalCents: number;
       tipCents: number;
       totalCents: number;
+      cashReceivedCents: number | null;
+      cashChangeCents: number | null;
       notes: string | null;
       barberName: string | null;
       items: {
@@ -174,6 +177,7 @@ export function PrintableReceiptView({ data }: Props) {
                 <span>{formatCurrency(sale.serviceSubtotalCents, tenant.currency, tenant.locale)}</span>
               </div>
             )}
+            {sale.loyaltyDiscountCents>0&&<div className="flex justify-between text-[10px]"><span>Recompensa fidelidad</span><span>−{formatCurrency(sale.loyaltyDiscountCents,tenant.currency,tenant.locale)}</span></div>}
             {sale.items.map((item, idx) => (
               <div key={idx} className="flex justify-between">
                 <span>
@@ -204,6 +208,13 @@ export function PrintableReceiptView({ data }: Props) {
               <span>{formatCurrency(receipt.totalCents, tenant.currency, tenant.locale)}</span>
             </div>
           </div>
+
+          {sale.paymentMethod === "CASH" && sale.cashReceivedCents !== null && sale.cashChangeCents !== null && (
+            <div className="py-2 border-b border-dashed border-black/40 space-y-1">
+              <div className="flex justify-between"><span>EFECTIVO RECIBIDO:</span><span>{formatCurrency(sale.cashReceivedCents, tenant.currency, tenant.locale)}</span></div>
+              <div className="flex justify-between font-bold"><span>CAMBIO:</span><span>{formatCurrency(sale.cashChangeCents, tenant.currency, tenant.locale)}</span></div>
+            </div>
+          )}
 
           {receipt.cfdiUuid && (
             <div className="py-2 border-b border-dashed border-black/40 text-[9px] break-all">
@@ -305,6 +316,7 @@ export function PrintableReceiptView({ data }: Props) {
                   </td>
                 </tr>
               )}
+              {sale.loyaltyDiscountCents>0&&<tr><td className="py-2.5">1</td><td/><td>Recompensa fidelidad</td><td className="text-right">−{formatCurrency(sale.loyaltyDiscountCents,tenant.currency,tenant.locale)}</td></tr>}
               {sale.items.map((item, idx) => (
                 <tr key={idx}>
                   <td className="py-2.5">{item.quantity}</td>

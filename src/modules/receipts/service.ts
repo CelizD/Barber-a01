@@ -366,12 +366,12 @@ export async function issueSaleReceipt(params: {
     amountCents: number;
   }[] = [];
 
-  if (sale.serviceSubtotalCents - sale.depositAppliedCents > 0) {
+  if (sale.serviceSubtotalCents - sale.depositAppliedCents - sale.loyaltyDiscountCents > 0) {
     conceptos.push({
       description: sale.depositAppliedCents>0?"Saldo del servicio (anticipo aplicado)":"Servicio de barbería y cuidado personal",
       quantity: 1,
-      unitValueCents: sale.serviceSubtotalCents-sale.depositAppliedCents,
-      amountCents: sale.serviceSubtotalCents-sale.depositAppliedCents,
+      unitValueCents: sale.serviceSubtotalCents-sale.depositAppliedCents-sale.loyaltyDiscountCents,
+      amountCents: sale.serviceSubtotalCents-sale.depositAppliedCents-sale.loyaltyDiscountCents,
     });
   }
   for (const line of saleLines) {
@@ -618,9 +618,12 @@ export async function getReceiptByShareToken(shareToken: string) {
     sale: {
       paymentMethod: sale.paymentMethod,
       serviceSubtotalCents: sale.serviceSubtotalCents,
+      loyaltyDiscountCents:sale.loyaltyDiscountCents,
       productsSubtotalCents: sale.productsSubtotalCents,
       tipCents: sale.tipCents,
       totalCents: sale.totalCents,
+      cashReceivedCents: sale.cashReceivedCents,
+      cashChangeCents: sale.cashChangeCents,
       notes: null, // Internal POS notes are not part of public receipts.
       barberName,
       items: saleLines.map((l) => ({

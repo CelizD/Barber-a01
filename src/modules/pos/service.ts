@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, type Database } from "@/db";
 import {
@@ -24,6 +24,8 @@ import { InventoryError } from "@/modules/inventory/service";
 import { createCheckoutLink } from "@/lib/integrations/payments";
 import { appendEntry, verifiedDepositCredit } from "@/modules/payments/ledger";
 import { redeemGiftCardInTx } from "@/modules/giftcards/service";
+import { redeemPosReward, LoyaltyPosError } from "@/modules/loyalty/pos";
+import { cashBalance } from "./cash";
 
 export class PosError extends Error {
   constructor(message: string) {
@@ -53,11 +55,18 @@ export async function createPosSale(params: {
   tipCents?: number;
   paymentMethod: PaymentMethod;
   voucherCode?: string | null;
+  loyaltyToken?: string | null;
+  cashReceivedCents?: number | null;
+  expectedTotalCents?: number;
+  checkoutRequestId?: string;
   notes?: string | null;
 }) {
   const safeMoney = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
   const tipCents = params.tipCents ?? 0;
   if (!safeMoney(tipCents) || !safeMoney(params.serviceSubtotalCents ?? 0)) throw new PosError("Importe inválido");
+  if (params.expectedTotalCents !== undefined && !safeMoney(params.expectedTotalCents)) throw new PosError("Total esperado inválido");
+  if (params.cashReceivedCents != null && (params.paymentMethod !== "CASH" || !safeMoney(params.cashReceivedCents))) throw new PosError("Efectivo recibido inválido");
+  if(params.loyaltyToken && (!params.checkoutRequestId || params.expectedTotalCents===undefined || params.paymentMethod==="PAYMENT_LINK" || params.voucherCode?.trim() || (params.paymentMethod==="CASH"&&params.cashReceivedCents==null))) throw new PosError("El canje requiere cobro presencial confirmado, sin otro cupón");
   const grouped = new Map<string, number>();
   if ((params.items?.length ?? 0) > 100) throw new PosError("Demasiadas partidas");
   for (const item of params.items ?? []) {
@@ -69,11 +78,27 @@ export async function createPosSale(params: {
   }
   const items = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([productId, quantity]) => ({ productId, quantity }));
 
-  const result = await db.transaction(async (tx) => {
+  const requestHash = params.checkoutRequestId ? createHash("sha256").update(JSON.stringify({
+    actor: params.cashierUserId, appointmentId: params.appointmentId ?? null, barberId: params.barberId ?? null,
+    clientId: params.clientId ?? null, serviceSubtotalCents: params.serviceSubtotalCents ?? null,
+    items, tipCents, paymentMethod: params.paymentMethod, voucherCode: params.voucherCode?.trim().toUpperCase() || null,
+    notes: params.notes?.trim() || null, cashReceivedCents: params.cashReceivedCents ?? null,
+    expectedTotalCents: params.expectedTotalCents ?? null,
+    ...(params.loyaltyToken ? {loyaltyToken:params.loyaltyToken} : {}),
+  })).digest("hex") : null;
+
+  const { sale: result, created } = await db.transaction(async (tx) => {
     // Serialize sales, closures and payment settlement within the same tenant.
     const [tenant] = await tx.select({ id: tenants.id, currency: tenants.currency }).from(tenants)
       .where(and(eq(tenants.id, params.tenantId), eq(tenants.status, "ACTIVE"))).limit(1).for("update");
     if (!tenant) throw new PosError("Barbería no disponible");
+    if (params.checkoutRequestId) {
+      const [prior] = await tx.select().from(posSales).where(and(eq(posSales.tenantId, params.tenantId), eq(posSales.checkoutRequestId, params.checkoutRequestId))).limit(1);
+      if (prior) {
+        if (prior.checkoutRequestHash !== requestHash || prior.cashierUserId !== params.cashierUserId) throw new PosError("Solicitud de cobro ya utilizada con otros datos");
+        return { sale: prior, created: false };
+      }
+    }
     const saleId = randomUUID();
     let resolvedBarberId = params.barberId ?? null;
     let resolvedClientId = params.clientId ?? null;
@@ -255,8 +280,24 @@ export async function createPosSale(params: {
           : `[Gift Card ${redeemed.code}: -$${(redeemed.discountCents / 100).toFixed(2)}]`;
     }
 
-    const totalCents = Math.max(0, grossTotalCents - voucherDiscountCents - depositAppliedCents);
-    const commissionCents = computeCommissionCents(serviceSubtotalCents, commissionRate);
+    let loyaltyDiscountCents=0;
+    if(params.loyaltyToken){
+      if(!resolvedClientId||depositAppliedCents>0)throw new PosError("El canje requiere cliente y no admite anticipos");
+      try {loyaltyDiscountCents=await redeemPosReward(tx,{tenantId:params.tenantId,clientId:resolvedClientId,token:params.loyaltyToken,serviceSubtotalCents,saleId,cashierUserId:params.cashierUserId});}
+      catch(e){if(e instanceof LoyaltyPosError)throw new PosError(e.message);throw e;}
+    }
+    const totalCents = Math.max(0, grossTotalCents - voucherDiscountCents - depositAppliedCents - loyaltyDiscountCents);
+    if (params.expectedTotalCents !== undefined && params.expectedTotalCents !== totalCents) {
+      throw new PosError("El total cambió. Actualiza los datos de la venta antes de recibir o devolver dinero.");
+    }
+    const cashReceivedCents = params.cashReceivedCents ?? null;
+    let cashChangeCents: number | null = null;
+    if (cashReceivedCents !== null) {
+      const balance = cashBalance(totalCents, cashReceivedCents);
+      if (balance.shortfallCents > 0) throw new PosError("El efectivo recibido no cubre el total");
+      cashChangeCents = balance.changeCents;
+    }
+    const commissionCents = computeCommissionCents(serviceSubtotalCents-loyaltyDiscountCents, commissionRate);
 
     const checkoutLink =
       params.paymentMethod === "PAYMENT_LINK" && totalCents > 0
@@ -287,10 +328,15 @@ export async function createPosSale(params: {
         createdAt: new Date(),
         paymentLinkUrl,
         depositAppliedCents,
+        loyaltyDiscountCents,
         serviceSubtotalCents,
         productsSubtotalCents,
         tipCents,
         totalCents,
+        cashReceivedCents,
+        cashChangeCents,
+        checkoutRequestId: params.checkoutRequestId ?? null,
+        checkoutRequestHash: requestHash,
         commissionRateSnapshot: commissionRate,
         commissionCents,
         notes: mergedNotes,
@@ -346,10 +392,10 @@ export async function createPosSale(params: {
       });
     }
 
-    return sale;
+    return { sale, created: true };
   });
 
-  await recordAuditLog({
+  if (created) await recordAuditLog({
     tenantId: params.tenantId,
     actorUserId: params.cashierUserId,
     action: "POS_SALE_RECORDED",
@@ -360,6 +406,8 @@ export async function createPosSale(params: {
       totalCents: result.totalCents,
       tipCents: result.tipCents,
       commissionCents: result.commissionCents,
+      cashReceivedCents: result.cashReceivedCents,
+      cashChangeCents: result.cashChangeCents,
     },
   });
 
@@ -501,10 +549,13 @@ export async function listRecentPosSales(tenantId: string) {
       paymentStatus: posSales.paymentStatus,
       paymentLinkUrl: posSales.paymentLinkUrl,
       depositAppliedCents: posSales.depositAppliedCents,
+      loyaltyDiscountCents:posSales.loyaltyDiscountCents,
       serviceSubtotalCents: posSales.serviceSubtotalCents,
       productsSubtotalCents: posSales.productsSubtotalCents,
       tipCents: posSales.tipCents,
       totalCents: posSales.totalCents,
+      cashReceivedCents: posSales.cashReceivedCents,
+      cashChangeCents: posSales.cashChangeCents,
       commissionCents: posSales.commissionCents,
       notes: posSales.notes,
       createdAt: posSales.createdAt,

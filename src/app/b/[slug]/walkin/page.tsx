@@ -1,7 +1,7 @@
 import Link from "next/link";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
-import { Scissors } from "lucide-react";
 import { db } from "@/db";
 import { barbers, services, tenants } from "@/db/schema";
 import { getTenantWalkInQueue, maskClientName } from "@/modules/walkin/service";
@@ -38,9 +38,7 @@ export default async function PublicWalkInPage(props: {
       <header className="border-b border-white/[0.08] bg-[#09090b]/90 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link href={`/b/${tenant.slug}`} className="flex items-center gap-2.5">
-            <span className="h-8 w-8 rounded-md bg-[#c9a45c]/15 border border-[#c9a45c]/35 flex items-center justify-center text-[#c9a45c]">
-              <Scissors className="h-4 w-4" />
-            </span>
+            <BrandMark />
             <span className="font-serif text-lg font-semibold tracking-wide">{tenant.name}</span>
           </Link>
           <Link href={`/b/${tenant.slug}`} className="btn-ghost px-3 py-1.5 rounded text-xs">
