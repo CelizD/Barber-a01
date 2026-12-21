@@ -1,7 +1,18 @@
 import { z } from "zod";
+import { db } from "@/db";
+import {
+  providerContext,
+  type ProviderContext,
+  type QueryExecutor,
+} from "./provider-account-context";
+import { refundExecutionRollout } from "./payment-rollout";
+import { PaymentReconciliationError } from "./payment-errors";
+export { PaymentReconciliationError } from "./payment-errors";
 export type PaymentReferenceType = "pos_sale" | "appointment_deposit";
 export type PaymentBinding = {
   provider: "stripe" | "mercadopago";
+  tenantId?: string;
+  providerAccountId?: string | null;
   externalId: string;
   referenceType: PaymentReferenceType;
   referenceId: string;
@@ -13,19 +24,12 @@ export type ProviderEvidence = {
   detail: string;
   paymentId?: string;
   refundIds?: string[];
-  refunds?: { id: string; amountCents: number }[];
+  refunds?: { id: string; amountCents: number; executionId?: string }[];
+  collectorId?: string;
   requestedAmountCents?: number;
   refundBaselineCents?: number;
   preferenceExpired?: boolean;
 };
-export class PaymentReconciliationError extends Error {
-  constructor(
-    message: string,
-    public status = 409,
-  ) {
-    super(message);
-  }
-}
 function check(
   ok: unknown,
   message = "La respuesta del proveedor no coincide; requiere revisión manual",
@@ -43,17 +47,13 @@ const money = (n: number) => {
 };
 async function call(
   provider: PaymentBinding["provider"],
+  ctx: ProviderContext,
   path: string,
   method: "GET" | "POST" | "PUT" = "GET",
   body?: object | URLSearchParams,
   key?: string,
 ) {
-  if (process.env.PAYMENTS_MODE !== "live")
-    throw new PaymentReconciliationError("Operaciones reales deshabilitadas", 503);
-  const token = (
-    provider === "stripe" ? process.env.STRIPE_SECRET_KEY : process.env.MERCADOPAGO_ACCESS_TOKEN
-  )?.trim();
-  if (!token) throw new PaymentReconciliationError("Proveedor no configurado", 503);
+  const token = ctx.token;
   try {
     const res = await fetch(
       (provider === "stripe" ? "https://api.stripe.com/v1" : "https://api.mercadopago.com") + path,
@@ -61,6 +61,7 @@ async function call(
         method,
         headers: {
           Authorization: "Bearer " + token,
+          ...ctx.headers,
           Accept: "application/json",
           ...(body
             ? {
@@ -98,7 +99,11 @@ const stripeSession = z.object({
   payment_status: z.enum(["paid", "unpaid", "no_payment_required"]),
   amount_total: z.number().int().positive(),
   currency: z.string(),
-  metadata: z.object({ referenceType: z.string(), referenceId: z.string() }),
+  metadata: z.object({
+    referenceType: z.string(),
+    referenceId: z.string(),
+    providerAccountId: z.string().optional(),
+  }),
   payment_intent: ident.nullable(),
   after_expiration: z
     .object({ recovery: z.object({ enabled: z.boolean() }).nullable() })
@@ -115,14 +120,16 @@ const stripeIntent = z.object({
   amount_received: z.number().int().nonnegative(),
   latest_charge: ident.nullable().optional(),
 });
-async function session(b: PaymentBinding) {
+async function session(b: PaymentBinding, ctx: ProviderContext) {
   const mode = process.env.STRIPE_SECRET_KEY?.trim().match(/^(?:sk|rk)_(live|test)_/)?.[1];
   check(
     mode &&
       /^cs_(?:live|test)_[a-zA-Z0-9_]{1,170}$/.test(b.externalId) &&
       b.externalId.startsWith("cs_" + mode + "_"),
   );
-  const r = stripeSession.safeParse(await call("stripe", "/checkout/sessions/" + b.externalId));
+  const r = stripeSession.safeParse(
+    await call("stripe", ctx, "/checkout/sessions/" + b.externalId),
+  );
   check(r.success);
   const s = r.data;
   check(
@@ -132,13 +139,14 @@ async function session(b: PaymentBinding) {
       s.currency.toUpperCase() === b.currency &&
       s.metadata.referenceType === b.referenceType &&
       s.metadata.referenceId === b.referenceId &&
+      (!b.providerAccountId || s.metadata.providerAccountId === b.providerAccountId) &&
       !s.after_expiration?.recovery?.enabled,
   );
   return s;
 }
-async function intent(b: PaymentBinding, id: string, live: boolean) {
+async function intent(b: PaymentBinding, id: string, live: boolean, ctx: ProviderContext) {
   check(/^pi_[a-zA-Z0-9_]+$/.test(id));
-  const r = stripeIntent.safeParse(await call("stripe", "/payment_intents/" + id));
+  const r = stripeIntent.safeParse(await call("stripe", ctx, "/payment_intents/" + id));
   check(
     r.success &&
       r.data.id === id &&
@@ -148,16 +156,17 @@ async function intent(b: PaymentBinding, id: string, live: boolean) {
   );
   return r.data;
 }
-export async function confirmStripeCheckoutExpired(b: PaymentBinding) {
+export async function confirmStripeCheckoutExpired(b: PaymentBinding, x: QueryExecutor = db) {
+  const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);
   check(b.provider === "stripe");
-  let s = await session(b);
+  let s = await session(b, ctx);
   check(
     s.payment_status === "unpaid" && s.status !== "complete",
     "El pago ya fue cobrado o está en proceso",
   );
   if (s.status === "open") {
     if (s.payment_intent) {
-      const p = await intent(b, s.payment_intent, s.livemode);
+      const p = await intent(b, s.payment_intent, s.livemode, ctx);
       check(
         ["requires_payment_method", "canceled"].includes(p.status) && p.amount_received === 0,
         "El intento de pago está activo",
@@ -166,6 +175,7 @@ export async function confirmStripeCheckoutExpired(b: PaymentBinding) {
     try {
       await call(
         "stripe",
+        ctx,
         "/checkout/sessions/" + b.externalId + "/expire",
         "POST",
         undefined,
@@ -174,14 +184,14 @@ export async function confirmStripeCheckoutExpired(b: PaymentBinding) {
     } catch {
       /* reconsultar incluso tras timeout */
     }
-    s = await session(b);
+    s = await session(b, ctx);
   }
   check(
     s.status === "expired" && s.payment_status === "unpaid",
     "Stripe aún no confirma la expiración",
   );
   if (s.payment_intent) {
-    const p = await intent(b, s.payment_intent, s.livemode);
+    const p = await intent(b, s.payment_intent, s.livemode, ctx);
     check(p.status === "canceled" && p.amount_received === 0, "El intento no está cancelado");
   }
 }
@@ -198,22 +208,22 @@ const chargeSchema = z.object({
   refunded: z.boolean(),
   disputed: z.boolean(),
 });
-async function inspectStripe(b: PaymentBinding): Promise<ProviderEvidence> {
-  const s = await session(b);
+async function inspectStripe(b: PaymentBinding, ctx: ProviderContext): Promise<ProviderEvidence> {
+  const s = await session(b, ctx);
   if (s.status !== "complete" || s.payment_status !== "paid")
     return {
       state: s.status === "open" && !s.payment_intent ? "OPEN" : "REVIEW",
       detail: "Sesión no liquidada; verificar antes de revertir",
     };
   check(s.payment_intent);
-  const pi = await intent(b, s.payment_intent, s.livemode);
+  const pi = await intent(b, s.payment_intent, s.livemode, ctx);
   check(
     pi.status === "succeeded" &&
       pi.amount_received === b.amountCents &&
       pi.latest_charge &&
       /^ch_/.test(pi.latest_charge),
   );
-  const charge = chargeSchema.safeParse(await call("stripe", "/charges/" + pi.latest_charge));
+  const charge = chargeSchema.safeParse(await call("stripe", ctx, "/charges/" + pi.latest_charge));
   check(charge.success);
   const c = charge.data;
   check(
@@ -241,11 +251,14 @@ async function inspectStripe(b: PaymentBinding): Promise<ProviderEvidence> {
             amount: z.number().int().positive(),
             currency: z.string(),
             status: z.string(),
+            metadata: z
+              .object({ barbertheus_execution_id: z.string().uuid().optional() })
+              .optional(),
           }),
         )
         .max(100),
     })
-    .safeParse(await call("stripe", "/refunds?charge=" + c.id + "&limit=100"));
+    .safeParse(await call("stripe", ctx, "/refunds?charge=" + c.id + "&limit=100"));
   check(
     list.success &&
       !list.data.has_more &&
@@ -275,11 +288,18 @@ async function inspectStripe(b: PaymentBinding): Promise<ProviderEvidence> {
     detail: "Cobro Stripe verificado",
     paymentId: pi.id,
     refundIds: good.map((r) => r.id),
-    refunds: good.map((r) => ({ id: r.id, amountCents: r.amount })),
+    refunds: good.map((r) => ({
+      id: r.id,
+      amountCents: r.amount,
+      ...(r.metadata?.barbertheus_execution_id
+        ? { executionId: r.metadata.barbertheus_execution_id }
+        : {}),
+    })),
   };
 }
 const pref = z.object({
   id: ident,
+  collector_id: numberId.optional(),
   external_reference: z.string(),
   expires: z.boolean(),
   expiration_date_from: z.string().nullable().optional(),
@@ -295,20 +315,21 @@ const pref = z.object({
     .min(1)
     .max(100),
 });
-async function preference(b: PaymentBinding) {
+async function preference(b: PaymentBinding, ctx: ProviderContext) {
   check(ident.safeParse(b.externalId).success);
-  const p = pref.safeParse(await call("mercadopago", "/checkout/preferences/" + b.externalId));
+  const p = pref.safeParse(await call("mercadopago", ctx, "/checkout/preferences/" + b.externalId));
   check(
     p.success &&
       p.data.id === b.externalId &&
+      (!ctx.account || p.data.collector_id === ctx.account.remoteAccountId) &&
       p.data.external_reference === b.referenceType + ":" + b.referenceId &&
       p.data.items.every((i) => i.currency_id === b.currency) &&
       p.data.items.reduce((a, i) => a + i.quantity * money(i.unit_price), 0) === b.amountCents,
   );
   return p.data;
 }
-async function inspectMP(b: PaymentBinding): Promise<ProviderEvidence> {
-  const p = await preference(b);
+async function inspectMP(b: PaymentBinding, ctx: ProviderContext): Promise<ProviderEvidence> {
+  const p = await preference(b, ctx);
   const expired =
     p.expires && !!p.expiration_date_to && Date.parse(p.expiration_date_to) <= Date.now();
   const q = new URLSearchParams({
@@ -321,7 +342,7 @@ async function inspectMP(b: PaymentBinding): Promise<ProviderEvidence> {
       paging: z.object({ total: z.number().int().nonnegative() }),
       results: z.array(z.object({ id: numberId })).max(50),
     })
-    .safeParse(await call("mercadopago", "/v1/payments/search?" + q));
+    .safeParse(await call("mercadopago", ctx, "/v1/payments/search?" + q));
   check(l.success);
   if (l.data.paging.total !== 1 || l.data.results.length !== 1)
     return {
@@ -336,17 +357,19 @@ async function inspectMP(b: PaymentBinding): Promise<ProviderEvidence> {
       id: numberId,
       status: z.string(),
       live_mode: z.boolean(),
+      collector_id: numberId.optional(),
       external_reference: z.string(),
       currency_id: z.string(),
       transaction_amount: z.number(),
       transaction_amount_refunded: z.number(),
       order: z.object({ id: numberId, type: z.literal("mercadopago") }),
     })
-    .safeParse(await call("mercadopago", "/v1/payments/" + id));
+    .safeParse(await call("mercadopago", ctx, "/v1/payments/" + id));
   check(
     r.success &&
       r.data.id === id &&
-      r.data.live_mode &&
+      r.data.live_mode === ctx.liveMode &&
+      (!ctx.account || r.data.collector_id === ctx.account.remoteAccountId) &&
       r.data.external_reference === b.referenceType + ":" + b.referenceId &&
       r.data.currency_id === b.currency &&
       money(r.data.transaction_amount) === b.amountCents,
@@ -359,7 +382,7 @@ async function inspectMP(b: PaymentBinding): Promise<ProviderEvidence> {
       external_reference: z.string(),
       payments: z.array(z.object({ id: numberId })),
     })
-    .safeParse(await call("mercadopago", "/merchant_orders/" + m.order.id));
+    .safeParse(await call("mercadopago", ctx, "/merchant_orders/" + m.order.id));
   check(
     order.success &&
       order.data.id === m.order.id &&
@@ -387,7 +410,7 @@ async function inspectMP(b: PaymentBinding): Promise<ProviderEvidence> {
       }),
     )
     .max(100)
-    .safeParse(await call("mercadopago", "/v1/payments/" + id + "/refunds"));
+    .safeParse(await call("mercadopago", ctx, "/v1/payments/" + id + "/refunds"));
   check(
     refunds.success &&
       new Set(refunds.data.map((r) => r.id)).size === refunds.data.length &&
@@ -412,18 +435,24 @@ async function inspectMP(b: PaymentBinding): Promise<ProviderEvidence> {
           : "PARTIAL",
     detail: "Cobro y orden Mercado Pago verificados",
     paymentId: id,
+    collectorId: m.collector_id,
     refundIds: approved.map((r) => r.id),
     refunds: approved.map((r) => ({ id: r.id, amountCents: money(r.amount) })),
     preferenceExpired: expired,
   };
 }
-export async function inspectPayment(b: PaymentBinding) {
-  return b.provider === "stripe" ? inspectStripe(b) : inspectMP(b);
+export async function inspectPayment(b: PaymentBinding, x: QueryExecutor = db) {
+  const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);
+  return b.provider === "stripe" ? inspectStripe(b, ctx) : inspectMP(b, ctx);
 }
-export async function expireMercadoPagoPreference(b: PaymentBinding): Promise<ProviderEvidence> {
+export async function expireMercadoPagoPreference(
+  b: PaymentBinding,
+  x: QueryExecutor = db,
+): Promise<ProviderEvidence> {
+  const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);
   check(b.provider === "mercadopago");
-  const p = await preference(b),
-    before = await inspectMP(b);
+  const p = await preference(b, ctx),
+    before = await inspectMP(b, ctx);
   if (["PAID", "REFUNDED", "PARTIAL"].includes(before.state) || before.preferenceExpired)
     return before;
   const end = new Date(Date.now() - 1000),
@@ -433,12 +462,12 @@ export async function expireMercadoPagoPreference(b: PaymentBinding): Promise<Pr
         end.getTime() - 86400000,
       ),
     );
-  await call("mercadopago", "/checkout/preferences/" + b.externalId, "PUT", {
+  await call("mercadopago", ctx, "/checkout/preferences/" + b.externalId, "PUT", {
     expires: true,
     expiration_date_from: start.toISOString(),
     expiration_date_to: end.toISOString(),
   });
-  const after = await inspectMP(b);
+  const after = await inspectMP(b, ctx);
   check(after.preferenceExpired, "Mercado Pago no confirmó vencimiento");
   return {
     ...after,
@@ -453,8 +482,10 @@ export async function submitProviderRefund(
   paymentId: string,
   amountCents: number,
   executionId: string,
+  x: QueryExecutor = db,
 ) {
-  check(process.env.REFUND_EXECUTION_ENABLED === "true", "Ejecución de reembolsos deshabilitada");
+  const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);
+  check(refundExecutionRollout(b.tenantId), "Ejecución de reembolsos deshabilitada");
   check(
     b.currency === "MXN" &&
       Number.isSafeInteger(amountCents) &&
@@ -478,7 +509,7 @@ export async function submitProviderRefund(
         amount: z.number().int(),
         status: z.string(),
       })
-      .safeParse(await call("stripe", "/refunds", "POST", fields, executionId));
+      .safeParse(await call("stripe", ctx, "/refunds", "POST", fields, executionId));
     check(
       r.success &&
         /^re_/.test(r.data.id) &&
@@ -495,6 +526,7 @@ export async function submitProviderRefund(
     .safeParse(
       await call(
         "mercadopago",
+        ctx,
         "/v1/payments/" + paymentId + "/refunds",
         "POST",
         { amount: amountCents / 100 },
@@ -508,4 +540,36 @@ export async function submitProviderRefund(
       ["approved", "pending", "in_process"].includes(r.data.status),
   );
   return r.data.id;
+}
+
+/** Refuse to move money against an unexpected account. Account IDs are not credentials.
+ * Provider account ownership remains centrally configured; this is not Stripe Connect/OAuth. */
+export async function verifyRefundProviderAccount(
+  b: PaymentBinding,
+  e: ProviderEvidence,
+  x: QueryExecutor = db,
+) {
+  const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);
+  if (b.provider === "stripe") {
+    const expected = ctx.account?.remoteAccountId ?? process.env.STRIPE_REFUND_ACCOUNT_ID?.trim();
+    check(
+      expected && /^acct_[a-zA-Z0-9]+$/.test(expected),
+      "Configura la cuenta Stripe autorizada para reembolsos",
+    );
+    const r = z
+      .object({ id: ident, object: z.literal("account"), country: z.literal("MX") })
+      .safeParse(await call("stripe", ctx, "/account"));
+    check(r.success && r.data.id === expected, "Cuenta Stripe no coincide con la autorizada");
+  } else {
+    const expected =
+      ctx.account?.remoteAccountId ?? process.env.MERCADOPAGO_REFUND_COLLECTOR_ID?.trim();
+    check(expected && /^\d{1,24}$/.test(expected), "Configura el cobrador Mercado Pago autorizado");
+    const r = z
+      .object({ id: numberId, site_id: z.literal("MLM") })
+      .safeParse(await call("mercadopago", ctx, "/users/me"));
+    check(
+      r.success && r.data.id === expected && e.collectorId === expected,
+      "Cuenta o cobrador Mercado Pago no coincide",
+    );
+  }
 }

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, or, lte, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointmentPaymentLinks,
@@ -12,10 +12,12 @@ import {
   refundExecutionAttempts,
   financialEntries,
   paymentWebhookEvents,
+  paymentWebhookJobs,
   posPaymentLinks,
   posSaleItems,
   posSales,
   tenants,
+  tenantPaymentAccounts,
   users,
 } from "@/db/schema";
 import { createCheckoutLink, getActivePaymentProvider } from "@/lib/integrations/payments";
@@ -24,11 +26,13 @@ import {
   expireMercadoPagoPreference,
   inspectPayment,
   submitProviderRefund,
+  verifyRefundProviderAccount,
   PaymentReconciliationError,
   type PaymentBinding,
   type PaymentReferenceType,
   type ProviderEvidence,
 } from "@/lib/integrations/payment-reconciliation";
+import { refundExecutionRollout } from "@/lib/integrations/payment-rollout";
 import { authorizeFinancialAction, financialIdentity } from "./mfa";
 import { hasStaffPermission, resolveStaffRole } from "@/lib/security/staff-permissions";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
@@ -111,6 +115,8 @@ async function subject(x: Executor, a: Ref, currency: string, lock = false): Pro
         l && l.provider !== "sandbox"
           ? {
               provider: l.provider,
+              tenantId: a.tenantId,
+              providerAccountId: l.providerAccountId,
               externalId: l.externalId,
               referenceType: a.referenceType,
               referenceId: sale.id,
@@ -146,6 +152,8 @@ async function subject(x: Executor, a: Ref, currency: string, lock = false): Pro
     binding: l
       ? {
           provider: l.provider,
+          tenantId: a.tenantId,
+          providerAccountId: l.providerAccountId,
           externalId: l.externalId,
           referenceType: a.referenceType,
           referenceId: appt.id,
@@ -397,13 +405,17 @@ export async function issueAppointmentDepositLink(i: Actor & { appointmentId: st
       "Configura proveedor antes de crear anticipos",
       503,
     );
-    const link = await createCheckoutLink({
-      referenceType: "appointment_deposit",
-      referenceId: s.id,
-      amountCents: s.appt.depositCents,
-      currency: t.currency,
-      description: "Anticipo BARBERTHEUS",
-    });
+    const link = await createCheckoutLink(
+      {
+        tenantId: i.tenantId,
+        referenceType: "appointment_deposit",
+        referenceId: s.id,
+        amountCents: s.appt.depositCents,
+        currency: t.currency,
+        description: "Anticipo BARBERTHEUS",
+      },
+      tx,
+    );
     assert(
       link.provider !== "sandbox" && /^[a-zA-Z0-9_-]{1,180}$/.test(link.externalId),
       "Respuesta de checkout inválida",
@@ -416,7 +428,7 @@ export async function issueAppointmentDepositLink(i: Actor & { appointmentId: st
         !url.password &&
         (link.provider === "stripe"
           ? url.hostname === "checkout.stripe.com"
-          : /^(?:www\.)?mercadopago\.(?:com|com\.mx|com\.ar|com\.br|cl|com\.co|com\.pe|com\.uy)$/.test(
+          : /^(?:www\.|sandbox\.)?mercadopago\.(?:com|com\.mx|com\.ar|com\.br|cl|com\.co|com\.pe|com\.uy)$/.test(
               url.hostname,
             )),
       "URL de checkout inválida",
@@ -426,6 +438,7 @@ export async function issueAppointmentDepositLink(i: Actor & { appointmentId: st
       appointmentId: s.id,
       tenantId: i.tenantId,
       provider: link.provider,
+      providerAccountId: link.providerAccountId,
       externalId: link.externalId,
       checkoutUrl: url.toString(),
       amountCents: s.appt.depositCents,
@@ -627,7 +640,7 @@ export async function requestRefundReview(i: Action & { amountCents?: number }) 
       !discrepancy,
       "Existe una inconsistencia abierta. Concilia antes de solicitar devolución",
     );
-    const evidence = await inspectPayment(s.binding);
+    const evidence = await inspectPayment(s.binding, tx);
     assert(["PAID", "PARTIAL"].includes(evidence.state), "No se confirma saldo reembolsable");
     const remaining =
       s.binding.amountCents - (evidence.refunds ?? []).reduce((a, r) => a + r.amountCents, 0);
@@ -678,7 +691,7 @@ export async function reconcilePayment(i: Action) {
       const tenant = await owner(tx, i, true);
       const current = await subject(tx, i, tenant.currency, true);
       same(s, current);
-      const evidence = await inspectPayment(current.binding!);
+      const evidence = await inspectPayment(current.binding!, tx);
       if (current.binding && ["PAID", "PARTIAL", "REFUNDED"].includes(evidence.state)) {
         const recorded = await recordEvidence(tx, i.tenantId, current.binding, evidence);
         if (!recorded)
@@ -791,10 +804,18 @@ export async function listPaymentOperations(i: Actor) {
     executions,
     mfaEnabled: Boolean(mfa?.enabled),
     refundExecutionEnabled:
-      process.env.REFUND_EXECUTION_ENABLED === "true" && process.env.PAYMENTS_MODE === "live",
+      refundExecutionRollout(i.tenantId),
     sales,
     appointments: appts.filter((a) => a.amountCents > 0),
     financialEntries: await listFinancialEntries(i.tenantId),
+    paymentAccounts: await db
+      .select({
+        id: tenantPaymentAccounts.id,
+        provider: tenantPaymentAccounts.provider,
+        remoteAccountId: tenantPaymentAccounts.remoteAccountId,
+      })
+      .from(tenantPaymentAccounts)
+      .where(eq(tenantPaymentAccounts.tenantId, i.tenantId)),
   };
 }
 
@@ -808,7 +829,7 @@ type ExecutionInput = Ref & {
 };
 export async function executeRefund(i: ExecutionInput) {
   assert(
-    process.env.REFUND_EXECUTION_ENABLED === "true" && process.env.PAYMENTS_MODE === "live",
+    refundExecutionRollout(i.tenantId),
     "Ejecución de reembolsos deshabilitada",
     503,
   );
@@ -866,7 +887,7 @@ export async function executeRefund(i: ExecutionInput) {
     await assertExecutionScope(tx, i, s);
     const mfa = await authorizeFinancialAction(tx, i, { password: i.password, code: i.code });
     if ("error" in mfa) return mfa;
-    const evidence = await inspectPayment(binding);
+    const evidence = await inspectPayment(binding, tx);
     assert(
       ["PAID", "PARTIAL"].includes(evidence.state) &&
         evidence.paymentId &&
@@ -878,6 +899,7 @@ export async function executeRefund(i: ExecutionInput) {
       await recordEvidence(tx, i.tenantId, binding, evidence),
       "Historial financiero inconsistente",
     );
+    await verifyRefundProviderAccount(binding, evidence, tx);
     const [attempt] = await tx
       .insert(refundExecutionAttempts)
       .values({
@@ -887,6 +909,7 @@ export async function executeRefund(i: ExecutionInput) {
         actorUserId: i.actorUserId,
         caseId: i.caseId,
         provider: binding.provider,
+        providerAccountId: binding.providerAccountId,
         paymentId: evidence.paymentId,
         amountCents: i.amountCents,
         baselineCents: i.baselineCents,
@@ -894,21 +917,19 @@ export async function executeRefund(i: ExecutionInput) {
         state: "DISPATCHING",
       })
       .returning();
-    await tx
-      .insert(auditLogs)
-      .values({
-        tenantId: i.tenantId,
-        actorUserId: i.actorUserId,
-        action: "REFUND_EXECUTION_AUTHORIZED",
-        entityType: i.referenceType,
-        entityId: i.referenceId,
-        metadataJson: {
-          executionId: attempt.id,
-          caseId: i.caseId,
-          amountCents: i.amountCents,
-          baselineCents: i.baselineCents,
-        },
-      });
+    await tx.insert(auditLogs).values({
+      tenantId: i.tenantId,
+      actorUserId: i.actorUserId,
+      action: "REFUND_EXECUTION_AUTHORIZED",
+      entityType: i.referenceType,
+      entityId: i.referenceId,
+      metadataJson: {
+        executionId: attempt.id,
+        caseId: i.caseId,
+        amountCents: i.amountCents,
+        baselineCents: i.baselineCents,
+      },
+    });
     return { attempt, binding } as const;
   });
   if ("error" in reservation)
@@ -927,9 +948,21 @@ export async function executeRefund(i: ExecutionInput) {
         s.status === "PAID" && JSON.stringify(s.binding) === JSON.stringify(binding),
         "Vinculación cambió",
       );
-      await financialIdentity(tx, i);
+      const currentIdentity = await financialIdentity(tx, i);
+      assert(
+        !currentIdentity.m.pendingRotationSecret ||
+          !currentIdentity.m.pendingExpiresAt ||
+          currentIdentity.m.pendingExpiresAt <= new Date(),
+        "Renovación MFA pendiente",
+      );
+      const [dispatch] = await tx
+        .select({ state: refundExecutionAttempts.state })
+        .from(refundExecutionAttempts)
+        .where(eq(refundExecutionAttempts.id, attempt.id))
+        .for("update");
+      assert(dispatch?.state === "DISPATCHING", "La ejecución ya fue investigada o cambió");
       await assertExecutionScope(tx, i, s, attempt.id);
-      const before = await inspectPayment(binding);
+      const before = await inspectPayment(binding, tx);
       assert(
         ["PAID", "PARTIAL"].includes(before.state) &&
           before.paymentId === attempt.paymentId &&
@@ -937,26 +970,26 @@ export async function executeRefund(i: ExecutionInput) {
             attempt.baselineCents,
         "Saldo cambió; ejecución bloqueada",
       );
+      await verifyRefundProviderAccount(binding, before, tx);
       const providerRefundId = await submitProviderRefund(
         binding,
         attempt.paymentId,
         attempt.amountCents,
         attempt.id,
+        tx,
       );
       await tx
         .update(refundExecutionAttempts)
         .set({ providerRefundId, state: "SUBMITTED", updatedAt: new Date() })
         .where(eq(refundExecutionAttempts.id, attempt.id));
-      await tx
-        .insert(auditLogs)
-        .values({
-          tenantId: i.tenantId,
-          actorUserId: i.actorUserId,
-          action: "REFUND_EXECUTION_SUBMITTED",
-          entityType: i.referenceType,
-          entityId: i.referenceId,
-          metadataJson: { executionId: attempt.id, providerRefundId },
-        });
+      await tx.insert(auditLogs).values({
+        tenantId: i.tenantId,
+        actorUserId: i.actorUserId,
+        action: "REFUND_EXECUTION_SUBMITTED",
+        entityType: i.referenceType,
+        entityId: i.referenceId,
+        metadataJson: { executionId: attempt.id, providerRefundId },
+      });
     });
   } catch {
     // Even a failed HTTP/network result can mean accepted upstream. No second POST.
@@ -1071,6 +1104,9 @@ export async function listStaffFinancialAlerts() {
   const executions = await db
     .select({
       id: refundExecutionAttempts.id,
+      tenantId: refundExecutionAttempts.tenantId,
+      provider: refundExecutionAttempts.provider,
+      providerAccountId: refundExecutionAttempts.providerAccountId,
       tenantName: tenants.name,
       referenceType: refundExecutionAttempts.referenceType,
       referenceId: refundExecutionAttempts.referenceId,
@@ -1083,7 +1119,25 @@ export async function listStaffFinancialAlerts() {
     .where(inArray(refundExecutionAttempts.state, ["DISPATCHING", "SUBMITTED", "UNCERTAIN"]))
     .orderBy(desc(refundExecutionAttempts.createdAt))
     .limit(100);
-  return { cases, executions };
+  const accounts = await db.select({
+    id:tenantPaymentAccounts.id, tenantName:tenants.name, provider:tenantPaymentAccounts.provider,
+    healthStatus:tenantPaymentAccounts.healthStatus, refreshState:tenantPaymentAccounts.refreshState,
+    expiresAt:tenantPaymentAccounts.expiresAt, healthCheckedAt:tenantPaymentAccounts.healthCheckedAt,
+  }).from(tenantPaymentAccounts).innerJoin(tenants,eq(tenants.id,tenantPaymentAccounts.tenantId))
+    .where(or(inArray(tenantPaymentAccounts.healthStatus,["CHECK_FAILED","EXPIRING","RECONNECT_REQUIRED"]),
+      inArray(tenantPaymentAccounts.refreshState,["IN_FLIGHT","RECONNECT"]),
+      and(isNotNull(tenantPaymentAccounts.expiresAt),lte(tenantPaymentAccounts.expiresAt,new Date(Date.now()+7*86400000)))))
+    .orderBy(desc(tenantPaymentAccounts.healthCheckedAt)).limit(100);
+  const webhookAlerts = await db.select({
+    id:paymentWebhookJobs.id,tenantName:tenants.name,provider:paymentWebhookJobs.provider,
+    status:paymentWebhookJobs.status,attempts:paymentWebhookJobs.attempts,
+    lastHttpStatus:paymentWebhookJobs.lastHttpStatus,updatedAt:paymentWebhookJobs.updatedAt,
+  }).from(paymentWebhookJobs).leftJoin(tenants,eq(tenants.id,paymentWebhookJobs.tenantId))
+    .where(or(eq(paymentWebhookJobs.status,"DEAD"),
+      and(eq(paymentWebhookJobs.status,"PENDING"),gt(paymentWebhookJobs.attempts,0)),
+      and(eq(paymentWebhookJobs.status,"RUNNING"),lte(paymentWebhookJobs.leaseUntil,new Date()))))
+    .orderBy(desc(paymentWebhookJobs.updatedAt)).limit(100);
+  return { cases, executions, accounts, webhookAlerts };
 }
 export async function resolveStaffFinancialAlert(i: {
   actorUserId: string;
@@ -1161,7 +1215,7 @@ export async function resolveStaffFinancialAlert(i: {
       { password: i.password, code: i.code },
     );
     if ("error" in auth) return auth;
-    const evidence = await inspectPayment(s.binding);
+    const evidence = await inspectPayment(s.binding, tx);
     assert(
       (s.status === "PAID" && ["PAID", "PARTIAL"].includes(evidence.state)) ||
         (s.status === "REFUNDED" && evidence.state === "REFUNDED"),
@@ -1199,7 +1253,10 @@ export async function resolveStaffFinancialAlert(i: {
         capture[0].amountCents === s.binding.amountCents &&
         journal.length === 1 + refunds.length &&
         journal.every(
-          (r) => r.method === s.binding!.provider && r.currency === s.binding!.currency,
+          (r) =>
+            r.method === s.binding!.provider &&
+            r.currency === s.binding!.currency &&
+            r.providerAccountId === (s.binding!.providerAccountId ?? null),
         ) &&
         refunds.every((r) =>
           journal.some(
@@ -1226,17 +1283,110 @@ export async function resolveStaffFinancialAlert(i: {
       })
       .where(eq(paymentReviewCases.id, alert.id))
       .returning();
-    await tx
-      .insert(auditLogs)
-      .values({
-        tenantId: i.tenantId,
-        actorUserId: i.actorUserId,
-        action: "STAFF_FINANCIAL_ALERT_RESOLVED",
-        entityType: alert.referenceType,
-        entityId: alert.referenceId,
-        metadataJson: { caseId: alert.id, note, prior: alert.evidenceJson },
-      });
+    await tx.insert(auditLogs).values({
+      tenantId: i.tenantId,
+      actorUserId: i.actorUserId,
+      action: "STAFF_FINANCIAL_ALERT_RESOLVED",
+      entityType: alert.referenceType,
+      entityId: alert.referenceId,
+      metadataJson: { caseId: alert.id, note, prior: alert.evidenceJson },
+    });
     return { ok: true, id: resolved.id } as const;
+  });
+  if ("error" in result) throw new PaymentReconciliationError(result.error, result.status);
+  return result;
+}
+
+/** Staff may recheck an existing execution, never dispatch one. An unknown MP refund
+ * cannot be attributed from amount alone; leave it blocked until independently proven. */
+export async function recheckStaffRefundExecution(i: {
+  actorUserId: string;
+  sessionJti: string;
+  tenantId: string;
+  executionId: string;
+  password: string;
+  code: string;
+}) {
+  const result = await db.transaction(async (tx) => {
+    const [tenant] = await tx
+      .select()
+      .from(tenants)
+      .where(eq(tenants.id, i.tenantId))
+      .for("update");
+    assert(tenant, "Barbería no encontrada", 404);
+    const identity = await financialIdentity(tx, { ...i, tenantId: null });
+    const role = resolveStaffRole(identity.u.staffRole);
+    assert(role && hasStaffPermission(role, "billing:write"), "Permisos insuficientes", 403);
+    const [attempt] = await tx
+      .select()
+      .from(refundExecutionAttempts)
+      .where(
+        and(
+          eq(refundExecutionAttempts.id, i.executionId),
+          eq(refundExecutionAttempts.tenantId, i.tenantId),
+        ),
+      )
+      .for("update");
+    assert(attempt, "Ejecución no encontrada", 404);
+    if (attempt.state === "CONFIRMED") return { ok: true, state: "CONFIRMED" } as const;
+    const ref = { ...i, referenceType: attempt.referenceType, referenceId: attempt.referenceId };
+    const s = await subject(tx, ref, tenant.currency, true);
+    const b = s.binding;
+    assert(
+      b &&
+        b.provider === attempt.provider &&
+        (b.providerAccountId ?? null) === attempt.providerAccountId &&
+        b.currency === attempt.currency,
+      "Vínculo de pago cambió",
+    );
+    const auth = await authorizeFinancialAction(tx, { ...i, tenantId: null }, i);
+    if ("error" in auth) return auth;
+    const e = await inspectPayment(b, tx);
+    await verifyRefundProviderAccount(b, e, tx);
+    assert(
+      e.paymentId === attempt.paymentId && ["PARTIAL", "REFUNDED"].includes(e.state) && e.refunds,
+      "El proveedor no confirma una devolución",
+    );
+    const matches = e.refunds.filter(
+      (r) =>
+        r.amountCents === attempt.amountCents &&
+        (attempt.providerRefundId
+          ? r.id === attempt.providerRefundId
+          : attempt.provider === "stripe" && r.executionId === attempt.id),
+    );
+    const exact =
+      matches.length === 1 &&
+      e.refunds.reduce((sum, r) => sum + r.amountCents, 0) ===
+        attempt.baselineCents + attempt.amountCents;
+    assert(exact, "No existe evidencia inequívoca de esta ejecución; no repetir la devolución");
+    assert(await recordEvidence(tx, i.tenantId, b, e), "Diario inconsistente");
+    if (attempt.state !== "SUBMITTED") {
+      await tx
+        .update(refundExecutionAttempts)
+        .set({ state: "CONFIRMED", providerRefundId: matches[0].id, updatedAt: new Date() })
+        .where(eq(refundExecutionAttempts.id, attempt.id));
+    }
+    await reconcileRefundReview(tx, {
+      ...ref,
+      reason: "Reconsulta financiera de Staff",
+      evidence: e,
+      localStatus: s.status,
+    });
+    await tx.insert(auditLogs).values({
+      tenantId: i.tenantId,
+      actorUserId: i.actorUserId,
+      action: "STAFF_REFUND_EXECUTION_RECHECKED",
+      entityType: b.referenceType,
+      entityId: b.referenceId,
+      metadataJson: {
+        executionId: attempt.id,
+        previousState: attempt.state,
+        providerRefundId: matches[0].id,
+        amountCents: attempt.amountCents,
+      },
+    });
+    // Sticky discrepancy is deliberately left open for the independent ledger review.
+    return { ok: true, state: "CONFIRMED" } as const;
   });
   if ("error" in result) throw new PaymentReconciliationError(result.error, result.status);
   return result;

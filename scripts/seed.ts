@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, pool } from "../src/db";
 import {
@@ -16,6 +16,7 @@ import {
   reviews,
   auditLogs,
 } from "../src/db/schema";
+import { sealTotpSecret } from "../src/lib/auth/totp-storage";
 import { hashPassword } from "../src/lib/auth/password";
 
 function token(prefix: string): string {
@@ -97,9 +98,11 @@ async function seed() {
   }
 
   // 3. Super Admin (with 2FA enabled; dev TOTP secret documented in README)
+  const superAdminId = randomUUID();
   const [superAdmin] = await db
     .insert(users)
     .values({
+      id:superAdminId,
       tenantId: null,
       email: "admin@vorantheus.com",
       passwordHash: hashPassword("Admin123!"),
@@ -108,7 +111,7 @@ async function seed() {
       staffRole: "SUPER_ADMIN",
       isActive: true,
       totpEnabled: true,
-      totpSecret: "JBSWY3DPEHPK3PXP",
+      totpSecret: sealTotpSecret("JBSWY3DPEHPK3PXP",superAdminId),
     })
     .returning();
 

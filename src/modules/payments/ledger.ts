@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
@@ -46,6 +46,7 @@ export async function appendEntry(tx: Tx, entry: Entry) {
     prior.amountCents !== entry.amountCents ||
     prior.currency !== entry.currency ||
     prior.method !== entry.method ||
+    prior.providerAccountId !== (entry.providerAccountId ?? null) ||
     prior.reason !== (entry.reason ?? null) ||
     prior.actorUserId !== (entry.actorUserId ?? null)
   )
@@ -67,6 +68,7 @@ export async function recordCapture(
     referenceId: b.referenceId,
     kind: "CAPTURE",
     method: b.provider,
+    providerAccountId: b.providerAccountId,
     amountCents: b.amountCents,
     currency: b.currency,
     resourceId: paymentId,
@@ -82,6 +84,7 @@ export async function recordEvidence(
 ) {
   if (!["PAID", "PARTIAL", "REFUNDED"].includes(e.state) || !e.paymentId || !e.refunds)
     return false;
+  if (b.providerAccountId && b.tenantId !== tenantId) return false;
   const refunds = e.refunds;
   const total = refunds.reduce((a, r) => a + r.amountCents, 0);
   if (
@@ -105,6 +108,7 @@ export async function recordEvidence(
     );
   // A delayed snapshot cannot remove or change prior successful refunds.
   if (
+    prior.some((p) => p.providerAccountId !== (b.providerAccountId ?? null)) ||
     prior.some(
       (p) =>
         p.kind === "REFUND" &&
@@ -120,6 +124,7 @@ export async function recordEvidence(
       referenceId: b.referenceId,
       kind: "REFUND",
       method: b.provider,
+      providerAccountId: b.providerAccountId,
       amountCents: -r.amountCents,
       currency: b.currency,
       resourceId: r.id,
@@ -134,6 +139,9 @@ export async function recordEvidence(
           eq(refundExecutionAttempts.referenceType, b.referenceType),
           eq(refundExecutionAttempts.referenceId, b.referenceId),
           eq(refundExecutionAttempts.provider, b.provider),
+          b.providerAccountId
+            ? eq(refundExecutionAttempts.providerAccountId, b.providerAccountId)
+            : isNull(refundExecutionAttempts.providerAccountId),
           eq(refundExecutionAttempts.paymentId, e.paymentId),
           eq(refundExecutionAttempts.providerRefundId, r.id),
           eq(refundExecutionAttempts.amountCents, r.amountCents),
@@ -142,15 +150,13 @@ export async function recordEvidence(
       )
       .returning({ id: refundExecutionAttempts.id });
     for (const a of confirmed)
-      await tx
-        .insert(auditLogs)
-        .values({
-          tenantId,
-          action: "REFUND_EXECUTION_CONFIRMED",
-          entityType: b.referenceType,
-          entityId: b.referenceId,
-          metadataJson: { executionId: a.id, providerRefundId: r.id, amountCents: r.amountCents },
-        });
+      await tx.insert(auditLogs).values({
+        tenantId,
+        action: "REFUND_EXECUTION_CONFIRMED",
+        entityType: b.referenceType,
+        entityId: b.referenceId,
+        metadataJson: { executionId: a.id, providerRefundId: r.id, amountCents: r.amountCents },
+      });
   }
   if (e.state === "REFUNDED") {
     if (b.referenceType === "pos_sale")
@@ -206,14 +212,19 @@ export async function verifiedDepositCredit(
     a.depositCents > a.priceCents
   )
     throw new PaymentReconciliationError("Anticipo sin vinculación verificable");
-  const evidence = await inspectPayment({
-    provider: link.provider,
-    referenceType: "appointment_deposit",
-    referenceId: a.id,
-    externalId: link.externalId,
-    amountCents: link.amountCents,
-    currency: link.currency,
-  });
+  const evidence = await inspectPayment(
+    {
+      provider: link.provider,
+      tenantId: a.tenantId,
+      providerAccountId: link.providerAccountId,
+      referenceType: "appointment_deposit",
+      referenceId: a.id,
+      externalId: link.externalId,
+      amountCents: link.amountCents,
+      currency: link.currency,
+    },
+    tx,
+  );
   if (
     evidence.state !== "PAID" ||
     !(await recordEvidence(
@@ -221,6 +232,8 @@ export async function verifiedDepositCredit(
       a.tenantId,
       {
         provider: link.provider,
+        tenantId: a.tenantId,
+        providerAccountId: link.providerAccountId,
         referenceType: "appointment_deposit",
         referenceId: a.id,
         externalId: link.externalId,
@@ -263,6 +276,7 @@ export async function verifiedDepositCredit(
     rows[0].kind !== "CAPTURE" ||
     rows[0].amountCents !== a.depositCents ||
     rows[0].method !== link.provider ||
+    rows[0].providerAccountId !== link.providerAccountId ||
     rows[0].currency !== currency
   )
     throw new PaymentReconciliationError(
@@ -332,6 +346,7 @@ export async function reconcileProviderNotification(
   provider: PaymentBinding["provider"],
   paymentId: string,
   reference?: { referenceType: string; referenceId: string },
+  providerAccountId?: string | null,
 ) {
   const [known] = await db
     .select()
@@ -339,6 +354,9 @@ export async function reconcileProviderNotification(
     .where(
       and(
         eq(financialEntries.method, provider),
+        providerAccountId
+          ? eq(financialEntries.providerAccountId, providerAccountId)
+          : isNull(financialEntries.providerAccountId),
         eq(financialEntries.kind, "CAPTURE"),
         eq(financialEntries.resourceId, paymentId),
       ),
@@ -358,10 +376,17 @@ export async function reconcileProviderNotification(
             .from(appointmentPaymentLinks)
             .where(eq(appointmentPaymentLinks.appointmentId, ref.referenceId))
         )[0];
-  if (!link || link.provider !== provider || (known && known.tenantId !== link.tenantId))
+  if (
+    !link ||
+    link.provider !== provider ||
+    link.providerAccountId !== (providerAccountId ?? null) ||
+    (known && known.tenantId !== link.tenantId)
+  )
     return false;
   const b: PaymentBinding = {
     provider,
+    tenantId: link.tenantId,
+    providerAccountId: link.providerAccountId,
     referenceType,
     referenceId: ref.referenceId,
     externalId: link.externalId,
@@ -377,7 +402,7 @@ export async function reconcileProviderNotification(
       .for("update");
     let e: ProviderEvidence;
     try {
-      e = await inspectPayment(b);
+      e = await inspectPayment(b, tx);
     } catch (err) {
       if (!(err instanceof PaymentReconciliationError) || err.status !== 409) throw err;
       e = { state: "REVIEW", detail: err.message };

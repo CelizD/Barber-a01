@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -10,6 +10,9 @@ import {
   clients,
   financialEntries,
   financialMfaState,
+  financialRecoveryCodes,
+  tenantPaymentAccounts,
+  paymentOauthStates,
   refundExecutionAttempts,
   userSessions,
   giftCards,
@@ -18,6 +21,7 @@ import {
   inventoryProducts,
   paymentReviewCases,
   paymentWebhookEvents,
+  paymentWebhookJobs,
   posPaymentLinks,
   posSaleItems,
   posSales,
@@ -35,6 +39,7 @@ import {
 import {
   executeRefund,
   resolveStaffFinancialAlert,
+  recheckStaffRefundExecution,
   issueAppointmentDepositLink,
   listPaymentOperations,
   reconcilePayment,
@@ -43,9 +48,29 @@ import {
 } from "@/modules/payments/service";
 import { POST as webhook } from "@/app/api/webhooks/payments/route";
 import { GET as operationsGet, POST as operationsPost } from "@/app/api/payments/operations/route";
+import {
+  beginAccountOAuth,
+  finishAccountOAuth,
+  listConnectedAccounts,
+  manageConnectedAccount,
+} from "@/modules/payments/accounts";
+import { openTotpSecret, openPendingTotpSecret, sealTotpSecret } from "@/lib/auth/totp-storage";
+import { monitorPaymentAccount } from "@/modules/payments/account-health";
+import { GET as paymentReadinessCron } from "@/app/api/cron/payment-readiness/route";
+import { financialReport, reportQuerySchema } from "@/modules/payments/reporting";
+import { GET as ownerReport } from "@/app/api/payments/reconciliation-report/route";
+import { GET as staffReport } from "@/app/api/admin/reconciliation-report/route";
+import { tenantAccountRollout } from "@/lib/integrations/payment-rollout";
+import { runWebhookQueue } from "@/modules/payments/webhook-queue";
+import {
+  providerContext,
+  sealMPCredential,
+  openMPCredential,
+} from "@/lib/integrations/provider-account-context";
+import { encryptSensitive } from "@/lib/security/crypto";
 import { hashPassword } from "@/lib/auth/password";
 import { generateTotpSecret, generateCurrentTotpCode } from "@/lib/auth/totp";
-import { enrollOwnerFinancialMfa } from "@/modules/payments/mfa";
+import { enrollOwnerFinancialMfa, maintainOwnerFinancialMfa } from "@/modules/payments/mfa";
 import { signSessionToken } from "@/lib/auth/jwt";
 const cookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("next/headers", () => ({
@@ -185,6 +210,9 @@ let provider: "stripe" | "mercadopago",
   expiration: string | null;
 let pi: string, charge: string, mpId: string, orderId: string;
 let partialSeen = false;
+let connected: { id: string; remoteAccountId: string; provider: "stripe" | "mercadopago" } | null =
+  null;
+const connectSecret = "b8-connected-webhook-fixture";
 let refundPosts = 0,
   refundTimeout = false,
   refundKey = "";
@@ -192,9 +220,10 @@ function config(p: "stripe" | "mercadopago") {
   provider = p;
   vi.stubEnv("PAYMENTS_PROVIDER", p);
 }
-function signed(id = sessionId) {
+function signed(id = sessionId, account?: string, signingSecret = secret) {
   const raw = JSON.stringify({
     id: randomUUID(),
+    ...(account ? { account, livemode: false } : {}),
     type: "checkout.session.completed",
     data: {
       object: {
@@ -208,7 +237,7 @@ function signed(id = sessionId) {
     },
   });
   const t = Math.floor(Date.now() / 1000),
-    sig = createHmac("sha256", secret)
+    sig = createHmac("sha256", signingSecret)
       .update(t + "." + raw)
       .digest("hex");
   return new Request("https://example.test/api/webhooks/payments", {
@@ -233,23 +262,37 @@ function signedRefund() {
     body: raw,
   });
 }
-function signedMP() {
+function signedMP(account?: string) {
   const rid = randomUUID(),
     ts = String(Date.now()),
-    sig = createHmac("sha256", secret)
+    sig = createHmac("sha256", account ? connectSecret : secret)
       .update("id:" + mpId + ";request-id:" + rid + ";ts:" + ts + ";")
       .digest("hex");
-  return new Request("https://example.test/api/webhooks/payments?type=payment&data.id=" + mpId, {
-    method: "POST",
-    headers: { "x-signature": "ts=" + ts + ",v1=" + sig, "x-request-id": rid },
-  });
+  return new Request(
+    "https://example.test/api/webhooks/payments?type=payment&data.id=" +
+      mpId +
+      (account ? "&account=" + account : ""),
+    {
+      method: "POST",
+      headers: { "x-signature": "ts=" + ts + ",v1=" + sig, "x-request-id": rid },
+    },
+  );
 }
 beforeEach(async () => {
   ids = [];
+  connected = null;
+  vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ENABLED", "false");
+  vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ROLLOUT", "all");
+  vi.stubEnv("REFUND_EXECUTION_ROLLOUT", "all");
+  vi.stubEnv("BARBER_CHECKOUT_PAUSED", "false");
+  vi.stubEnv("PAYMENT_WEBHOOK_QUEUE_ENABLED", "false");
+  vi.stubEnv("PAYMENT_ACCOUNT_MONITOR_ENABLED", "false");
   a = await fixture();
   b = await fixture();
   vi.stubEnv("PAYMENTS_MODE", "live");
   vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_b3_fixture");
+  vi.stubEnv("STRIPE_REFUND_ACCOUNT_ID", "acct_fixture");
+  vi.stubEnv("MERCADOPAGO_REFUND_COLLECTOR_ID", "98765");
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret);
   vi.stubEnv("MERCADOPAGO_ACCESS_TOKEN", "TEST-fixture");
   vi.stubEnv("MERCADOPAGO_WEBHOOK_SECRET", secret);
@@ -289,11 +332,26 @@ beforeEach(async () => {
       if (down) return new Response("Unavailable", { status: 503 });
       expect(u.hostname).toBe(provider === "stripe" ? "api.stripe.com" : "api.mercadopago.com");
       expect((init.headers as Record<string, string>).Authorization).toBe(
-        provider === "stripe" ? "Bearer sk_test_b3_fixture" : "Bearer TEST-fixture",
+        provider === "stripe"
+          ? "Bearer sk_test_b3_fixture"
+          : connected
+            ? "Bearer TEST-linked-fixture"
+            : "Bearer TEST-fixture",
       );
       if (provider === "stripe") {
+        if (connected)
+          expect((init.headers as Record<string, string>)["Stripe-Account"]).toBe(
+            connected.remoteAccountId,
+          );
+        if (p === "/v1/account")
+          return Response.json({
+            id: connected?.remoteAccountId ?? "acct_fixture",
+            object: "account",
+            country: "MX",
+          });
         if (p === "/v1/checkout/sessions" && init.method === "POST") {
           const q = new URLSearchParams(String(init.body));
+          if (connected) expect(q.get("metadata[providerAccountId]")).toBe(connected.id);
           refType = q.get("metadata[referenceType]")!;
           refId = q.get("metadata[referenceId]")!;
           amount = Number(q.get("line_items[0][price_data][unit_amount]"));
@@ -318,7 +376,11 @@ beforeEach(async () => {
             payment_status: status === "complete" ? "paid" : "unpaid",
             amount_total: amount,
             currency: currency.toLowerCase(),
-            metadata: { referenceType: refType, referenceId: wrong ? randomUUID() : refId },
+            metadata: {
+              referenceType: refType,
+              referenceId: wrong ? randomUUID() : refId,
+              ...(connected ? { providerAccountId: connected.id } : {}),
+            },
             payment_intent: status === "complete" ? pi : null,
             after_expiration: null,
             payment_link: null,
@@ -384,6 +446,7 @@ beforeEach(async () => {
                             amount: amount / 2,
                             currency: currency.toLowerCase(),
                             status: "succeeded",
+                            metadata: refundKey ? { barbertheus_execution_id: refundKey } : {},
                           },
                         ]
                       : []),
@@ -403,8 +466,12 @@ beforeEach(async () => {
                   ],
           });
       } else {
+        if (p === "/users/me")
+          return Response.json({ id: connected?.remoteAccountId ?? "98765", site_id: "MLM" });
         if (p === "/checkout/preferences" && init.method === "POST") {
           const q = JSON.parse(String(init.body));
+          if (connected)
+            expect(new URL(q.notification_url).searchParams.get("account")).toBe(connected.id);
           [refType, refId] = q.external_reference.split(":");
           amount = Math.round(q.items[0].unit_price * 100);
           currency = q.items[0].currency_id;
@@ -412,6 +479,8 @@ beforeEach(async () => {
           return Response.json({
             id: sessionId,
             init_point: "https://www.mercadopago.com.mx/checkout/v1/redirect?pref_id=" + sessionId,
+            sandbox_init_point:
+              "https://sandbox.mercadopago.com.mx/checkout/v1/redirect?pref_id=" + sessionId,
           });
         }
         if (p === "/checkout/preferences/" + sessionId) {
@@ -422,6 +491,7 @@ beforeEach(async () => {
           return Response.json({
             id: sessionId,
             external_reference: refType + ":" + (wrong ? randomUUID() : refId),
+            collector_id: connected?.remoteAccountId ?? "98765",
             expires: !!expiration,
             expiration_date_to: expiration,
             items: [{ quantity: 1, currency_id: currency, unit_price: amount / 100 }],
@@ -436,7 +506,8 @@ beforeEach(async () => {
           return Response.json({
             id: mpId,
             status: full ? "refunded" : "approved",
-            live_mode: true,
+            live_mode: !connected,
+            collector_id: connected?.remoteAccountId ?? "98765",
             external_reference: refType + ":" + refId,
             currency_id: currency,
             transaction_amount: amount / 100,
@@ -455,6 +526,7 @@ beforeEach(async () => {
           refundKey = (init.headers as Record<string, string>)["X-Idempotency-Key"];
           expect(JSON.parse(String(init.body))).toEqual({ amount: amount / 200 });
           refund = "partial";
+          if (refundTimeout) throw Error("MP response lost");
           return Response.json({
             id: String(BigInt(mpId) + 1n),
             payment_id: mpId,
@@ -495,13 +567,29 @@ afterEach(async () => {
   const refs = [...sales, ...appts].map((x) => x.id);
   if (refs.length)
     await db.delete(paymentWebhookEvents).where(inArray(paymentWebhookEvents.referenceId, refs));
+  await db.delete(paymentWebhookJobs).where(inArray(paymentWebhookJobs.tenantId, ids));
   await db.delete(auditLogs).where(inArray(auditLogs.tenantId, ids));
   await db.delete(giftCardRedemptions).where(inArray(giftCardRedemptions.tenantId, ids));
   await db.delete(inventoryMovements).where(inArray(inventoryMovements.tenantId, ids));
   await db.delete(posSaleItems).where(inArray(posSaleItems.tenantId, ids));
   await db.delete(posSales).where(inArray(posSales.tenantId, ids));
   await db.delete(appointments).where(inArray(appointments.tenantId, ids));
-  await db.delete(tenants).where(inArray(tenants.id, ids));
+  const retained = await db
+    .select({ tenantId: tenantPaymentAccounts.tenantId })
+    .from(tenantPaymentAccounts)
+    .where(inArray(tenantPaymentAccounts.tenantId, ids));
+  const disposable = ids.filter((id) => !retained.some((r) => r.tenantId === id));
+  if (retained.length)
+    await db
+      .update(tenants)
+      .set({ status: "SUSPENDED" })
+      .where(
+        inArray(
+          tenants.id,
+          retained.map((r) => r.tenantId),
+        ),
+      );
+  if (disposable.length) await db.delete(tenants).where(inArray(tenants.id, disposable));
 });
 describe("B2/B3 local payment lifecycle", () => {
   it("restores Stripe stock and gift balance exactly once, audits late payment", async () => {
@@ -996,7 +1084,7 @@ describe("B2/B3 local payment lifecycle", () => {
     ).toMatchObject({ ok: true, qrDataUrl: expect.stringContaining("data:image/") });
     const [u] = await db.select().from(users).where(eq(users.id, a.owner.id));
     expect(u.totpEnabled).toBe(false);
-    const code = generateCurrentTotpCode(u.totpSecret!, u.email);
+    const code = generateCurrentTotpCode(openTotpSecret(u.totpSecret!, u.id), u.email);
     await expect(
       enrollOwnerFinancialMfa(i, { action: "confirm", password: i.password, code: "not-code" }),
     ).rejects.toMatchObject({ status: 401 });
@@ -1010,6 +1098,1022 @@ describe("B2/B3 local payment lifecycle", () => {
     await expect(
       enrollOwnerFinancialMfa(i, { action: "start", password: i.password }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  async function financialStaff() {
+    const password = "LocalBillingFixturePassword!",
+      secret = generateTotpSecret(),
+      sessionJti = randomUUID();
+    const [u] = await db
+      .insert(users)
+      .values({
+        email: randomUUID() + "@example.test",
+        fullName: "Billing",
+        role: "SUPER_ADMIN",
+        staffRole: "BILLING",
+        passwordHash: hashPassword(password),
+        totpEnabled: true,
+        totpSecret: secret,
+      })
+      .returning();
+    await db
+      .insert(userSessions)
+      .values({ userId: u.id, jti: sessionJti, expiresAt: new Date(Date.now() + 600000) });
+    return {
+      actorUserId: u.id,
+      sessionJti,
+      password,
+      code: generateCurrentTotpCode(secret, u.email),
+      async cleanup() {
+        await db.delete(auditLogs).where(eq(auditLogs.actorUserId, u.id));
+        await db.delete(users).where(eq(users.id, u.id));
+      },
+    };
+  }
+  it("B7 recovers lost Stripe response only from matching UUID, exact amount and provider account", async () => {
+    const i = await prepareExecution();
+    refundTimeout = true;
+    const result = await executeRefund(i);
+    expect(result.state).toBe("UNCERTAIN");
+    const staff = await financialStaff();
+    try {
+      const action = { ...staff, tenantId: a.t.id, executionId: result.id };
+      await expect(
+        recheckStaffRefundExecution({ ...action, tenantId: b.t.id }),
+      ).rejects.toMatchObject({ status: 404 });
+      const key = refundKey;
+      refundKey = randomUUID();
+      await expect(recheckStaffRefundExecution(action)).rejects.toMatchObject({ status: 409 });
+      refundKey = key;
+      vi.stubEnv("STRIPE_REFUND_ACCOUNT_ID", "acct_other");
+      await expect(recheckStaffRefundExecution(action)).rejects.toMatchObject({ status: 409 });
+      vi.stubEnv("STRIPE_REFUND_ACCOUNT_ID", "acct_fixture");
+      expect(await recheckStaffRefundExecution(action)).toMatchObject({ state: "CONFIRMED" });
+      expect(refundPosts).toBe(1);
+      expect((await review(i.referenceId, "DISCREPANCY")).status).toBe("REVIEW_REQUIRED");
+      expect(
+        (
+          await db
+            .select()
+            .from(refundExecutionAttempts)
+            .where(eq(refundExecutionAttempts.id, result.id))
+        )[0].providerRefundId,
+      ).toBe("re_" + pi + "_a");
+    } finally {
+      await staff.cleanup();
+    }
+  });
+  it("B7 unknown MP refund remains blocked even when amounts match; no second POST", async () => {
+    const i = await prepareExecution("mercadopago");
+    refundTimeout = true;
+    const result = await executeRefund(i);
+    const staff = await financialStaff();
+    try {
+      await expect(
+        recheckStaffRefundExecution({ ...staff, tenantId: a.t.id, executionId: result.id }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect((await executeRefund(i)).state).toBe("UNCERTAIN");
+      expect(refundPosts).toBe(1);
+    } finally {
+      await staff.cleanup();
+    }
+  });
+  it("B7 rejects wrong MP collector before creating a dispatch", async () => {
+    const i = await prepareExecution("mercadopago");
+    vi.stubEnv("MERCADOPAGO_REFUND_COLLECTOR_ID", "1234");
+    await expect(executeRefund(i)).rejects.toMatchObject({ status: 409 });
+    expect(refundPosts).toBe(0);
+    expect(
+      await db
+        .select()
+        .from(refundExecutionAttempts)
+        .where(eq(refundExecutionAttempts.tenantId, a.t.id)),
+    ).toHaveLength(0);
+  });
+
+  function enableB8() {
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ENABLED", "true");
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ENV", "test");
+    vi.stubEnv("APP_URL", "https://example.test");
+    vi.stubEnv("STRIPE_CONNECT_CLIENT_ID", "ca_fixture");
+    vi.stubEnv("MERCADOPAGO_OAUTH_CLIENT_ID", "12345");
+    vi.stubEnv("MERCADOPAGO_OAUTH_CLIENT_SECRET", "fixture-app-secret");
+    vi.stubEnv("STRIPE_CONNECT_WEBHOOK_SECRET", connectSecret);
+    vi.stubEnv("MERCADOPAGO_CONNECT_WEBHOOK_SECRET", connectSecret);
+  }
+  async function linked(p: "stripe" | "mercadopago", shop = a, select = true) {
+    enableB8();
+    config(p);
+    const remoteAccountId =
+      p === "stripe"
+        ? "acct_" + randomUUID().replaceAll("-", "")
+        : String(BigInt("0x" + randomUUID().replaceAll("-", "").slice(0, 12)));
+    const applicationId = p === "stripe" ? "ca_fixture" : "12345";
+    const [row] = await db
+      .insert(tenantPaymentAccounts)
+      .values({
+        tenantId: shop.t.id,
+        provider: p,
+        remoteAccountId,
+        applicationId,
+        liveMode: false,
+        ready: true,
+        selected: select,
+        accessCiphertext:
+          p === "mercadopago"
+            ? encryptSensitive(
+                JSON.stringify({
+                  tenantId: shop.t.id,
+                  remoteAccountId,
+                  applicationId,
+                  liveMode: false,
+                  token: "TEST-linked-fixture",
+                }),
+              )
+            : null,
+        expiresAt: p === "mercadopago" ? new Date(Date.now() + 600000) : null,
+      })
+      .returning();
+    return row;
+  }
+  it("B8 Connect pins checkout, signed settlement, journal and refund to the original barber account", async () => {
+    const linkedA = await linked("stripe");
+    const linkedB = await linked("stripe", b);
+    connected = linkedA;
+    const i = await financialOwner();
+    const s = await sale();
+    const [link] = await db.select().from(posPaymentLinks).where(eq(posPaymentLinks.saleId, s.id));
+    expect(link.providerAccountId).toBe(linkedA.id);
+    status = "complete";
+    expect((await webhook(signed())).status).toBe(422);
+    expect((await webhook(signed(sessionId, linkedA.remoteAccountId))).status).toBe(401);
+    expect((await webhook(signed(sessionId, linkedB.remoteAccountId, connectSecret))).status).toBe(
+      422,
+    );
+    expect((await current(s.id)).paymentStatus).toBe("PENDING_LINK");
+    expect((await webhook(signed(sessionId, linkedA.remoteAccountId, connectSecret))).status).toBe(
+      200,
+    );
+    expect((await current(s.id)).paymentStatus).toBe("PAID");
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ selected: false })
+      .where(eq(tenantPaymentAccounts.id, linkedA.id));
+    await expect(sale()).rejects.toThrow();
+    vi.stubEnv("REFUND_EXECUTION_ENABLED", "true");
+    const request = await requestRefundReview({ ...sr(s.id), amountCents: 5000 });
+    expect(
+      await executeRefund({
+        ...sr(s.id),
+        ...i,
+        caseId: request.id,
+        amountCents: 5000,
+        baselineCents: 0,
+      }),
+    ).toMatchObject({ state: "CONFIRMED" });
+    expect(refundPosts).toBe(1);
+    const ledger = await db
+      .select()
+      .from(financialEntries)
+      .where(eq(financialEntries.referenceId, s.id));
+    expect(ledger).toHaveLength(2);
+    expect(ledger.every((r) => r.providerAccountId === linkedA.id)).toBe(true);
+    expect(
+      (
+        await db
+          .select()
+          .from(refundExecutionAttempts)
+          .where(eq(refundExecutionAttempts.caseId, request.id))
+      )[0].providerAccountId,
+    ).toBe(linkedA.id);
+    await expect(
+      db
+        .update(posPaymentLinks)
+        .set({ providerAccountId: linkedB.id })
+        .where(eq(posPaymentLinks.saleId, s.id)),
+    ).rejects.toThrow();
+    await expect(
+      db
+        .update(tenantPaymentAccounts)
+        .set({ remoteAccountId: linkedB.remoteAccountId })
+        .where(eq(tenantPaymentAccounts.id, linkedA.id)),
+    ).rejects.toThrow();
+  });
+  it("B8 Mercado Pago uses OAuth seller token, collector and scoped webhook for test-mode settlement", async () => {
+    connected = await linked("mercadopago");
+    const s = await sale();
+    status = "complete";
+    expect((await webhook(signedMP(connected.id))).status).toBe(200);
+    expect((await current(s.id)).paymentStatus).toBe("PAID");
+    expect(
+      (await db.select().from(financialEntries).where(eq(financialEntries.referenceId, s.id)))[0]
+        .providerAccountId,
+    ).toBe(connected.id);
+    const i = await financialOwner();
+    vi.stubEnv("REFUND_EXECUTION_ENABLED", "true");
+    const request = await requestRefundReview({ ...sr(s.id), amountCents: 5000 });
+    expect(
+      await executeRefund({
+        ...sr(s.id),
+        ...i,
+        caseId: request.id,
+        amountCents: 5000,
+        baselineCents: 0,
+      }),
+    ).toMatchObject({ state: "CONFIRMED" });
+    expect(refundPosts).toBe(1);
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(tenantPaymentAccounts.id, connected.id));
+    await expect(sale()).rejects.toThrow();
+    await expect(providerContext("mercadopago", connected.id, b.t.id)).rejects.toThrow();
+  });
+  it("B8 OAuth state is session-bound, one-use, and account selection requires financial MFA", async () => {
+    enableB8();
+    const i = await financialOwner();
+    const start = await beginAccountOAuth(i, "stripe", i);
+    const state = new URL(start.url).searchParams.get("state")!;
+    expect(state).toHaveLength(43);
+    const [reserved] = await db
+      .select()
+      .from(paymentOauthStates)
+      .where(eq(paymentOauthStates.tenantId, a.t.id));
+    expect(reserved.stateHash).not.toBe(state);
+    await expect(
+      finishAccountOAuth({ ...i, sessionJti: randomUUID() }, state, "code"),
+    ).rejects.toThrow();
+    const remote = "acct_" + randomUUID().replaceAll("-", "");
+    const network = vi.fn(async (url: string, init: RequestInit) => {
+      if (url === "https://connect.stripe.com/oauth/token")
+        return Response.json({ stripe_user_id: remote, livemode: false, scope: "read_write" });
+      const account = (init.headers as Record<string, string>)["Stripe-Account"];
+      return Response.json({
+        id: account || "acct_platform",
+        object: "account",
+        country: "MX",
+        charges_enabled: true,
+        payouts_enabled: true,
+        details_submitted: true,
+      });
+    });
+    vi.stubGlobal("fetch", network);
+    const done = await finishAccountOAuth(i, state, "fixture-code");
+    await expect(finishAccountOAuth(i, state, "fixture-code")).rejects.toThrow();
+    expect(network).toHaveBeenCalledTimes(3);
+    const data = await listConnectedAccounts(i);
+    expect(data.accounts[0]).toMatchObject({
+      selected: false,
+      remoteAccountId: remote,
+      ready: true,
+    });
+    expect(data.accounts[0]).not.toHaveProperty("accessCiphertext");
+    await expect(manageConnectedAccount(i, done.id, "select", i)).rejects.toMatchObject({
+      status: 401,
+    });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31000);
+    try {
+      expect(
+        await manageConnectedAccount(i, done.id, "select", {
+          ...i,
+          code: generateCurrentTotpCode(i.secret, a.owner.email),
+        }),
+      ).toMatchObject({ ok: true });
+    } finally {
+      clock.mockRestore();
+    }
+    expect((await listConnectedAccounts(i)).accounts[0].selected).toBe(true);
+  });
+  it("B8 Mercado Pago PKCE requires exact verifier and stores only encrypted account credentials", async () => {
+    enableB8();
+    const i = await financialOwner();
+    const url = new URL((await beginAccountOAuth(i, "mercadopago", i)).url),
+      state = url.searchParams.get("state")!;
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    const remote = String(BigInt("0x" + randomUUID().replaceAll("-", "").slice(0, 12)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (urlStr: string, init: RequestInit) => {
+        if (urlStr.endsWith("/oauth/token")) {
+          const body = JSON.parse(String(init.body));
+          const expected = createHash("sha256").update(body.code_verifier).digest("base64url");
+          expect(expected).toBe(url.searchParams.get("code_challenge"));
+          expect(body.test_token).toBe(true);
+          return Response.json({
+            user_id: remote,
+            access_token: "TEST-linked-fixture",
+            refresh_token: "refresh-fixture",
+            live_mode: false,
+            expires_in: 3600,
+            scope: "read write offline_access",
+          });
+        }
+        return Response.json({ id: remote, site_id: "MLM" });
+      }),
+    );
+    const result = await finishAccountOAuth(i, state, "fixture-code");
+    const [row] = await db
+      .select()
+      .from(tenantPaymentAccounts)
+      .where(eq(tenantPaymentAccounts.id, result.id));
+    expect(row.accessCiphertext).not.toContain("TEST-linked-fixture");
+    expect(row.accessCiphertext).not.toContain("refresh-fixture");
+    expect(openMPCredential(row).refreshToken).toBe("refresh-fixture");
+    expect((await providerContext("mercadopago", row.id, a.t.id)).token).toBe(
+      "TEST-linked-fixture",
+    );
+    const stateRow = (
+      await db.select().from(paymentOauthStates).where(eq(paymentOauthStates.tenantId, a.t.id))
+    )[0];
+    expect(stateRow.verifierCiphertext).toBeNull();
+    expect(stateRow.consumedAt).not.toBeNull();
+    await expect(providerContext("mercadopago", row.id, b.t.id)).rejects.toThrow();
+    await expect(finishAccountOAuth(i, state, "fixture-code")).rejects.toThrow();
+  });
+  it("B8 missing/paused account fails closed and never falls back to platform after linking", async () => {
+    enableB8();
+    await expect(sale()).rejects.toThrow();
+    const a1 = await linked("stripe", a, false);
+    await expect(sale()).rejects.toThrow();
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ENABLED", "false");
+    await expect(sale()).rejects.toThrow();
+    expect(
+      await db.select().from(posPaymentLinks).where(eq(posPaymentLinks.tenantId, a.t.id)),
+    ).toHaveLength(0);
+    await expect(
+      db.delete(tenantPaymentAccounts).where(eq(tenantPaymentAccounts.id, a1.id)),
+    ).rejects.toThrow();
+    const protectedTables = await db.execute(
+      sql`SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('public.tenant_payment_accounts'::regclass,'public.payment_oauth_states'::regclass)`,
+    );
+    expect(protectedTables.rows).toHaveLength(2);
+    expect(protectedTables.rows.every((r) => r.relrowsecurity === true)).toBe(true);
+  });
+  const reportDates = () => ({
+    from: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
+    to: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+  });
+  const query = (
+    account = "all",
+    format: "json" | "journal_csv" | "issues_csv" | "audit_csv" = "json",
+  ) => reportQuerySchema.parse({ ...reportDates(), account, format });
+  it("B10 limits pilot checkout to approved shops and never falls back after linking", async () => {
+    const linkedA = await linked("stripe");
+    connected = linkedA;
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ROLLOUT", "pilot");
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_PILOT_IDS", a.t.id);
+    const s = await sale();
+    expect(
+      (await db.select().from(posPaymentLinks).where(eq(posPaymentLinks.saleId, s.id)))[0]
+        .providerAccountId,
+    ).toBe(linkedA.id);
+    expect(tenantAccountRollout(b.t.id)).toBe(false);
+    connected = null;
+    sessionId = "cs_test_" + randomUUID().replaceAll("-", "");
+    const legacy = await createPosSale({
+      ...b.actor,
+      cashierUserId: b.owner.id,
+      paymentMethod: "PAYMENT_LINK",
+      items: [{ productId: b.product.id, quantity: 1 }],
+    });
+    expect(
+      (await db.select().from(posPaymentLinks).where(eq(posPaymentLinks.saleId, legacy.id)))[0]
+        .providerAccountId,
+    ).toBeNull();
+    const linkedB = await linked("stripe", b);
+    expect(linkedB.id).not.toBe(linkedA.id);
+    await expect(
+      createPosSale({
+        ...b.actor,
+        cashierUserId: b.owner.id,
+        paymentMethod: "PAYMENT_LINK",
+        items: [{ productId: b.product.id, quantity: 1 }],
+      }),
+    ).rejects.toMatchObject({ status: 503 });
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_PILOT_IDS", "not-a-uuid");
+    await expect(sale()).rejects.toMatchObject({ status: 503 });
+  });
+  it("B10 pauses new barber checkout while preserving historical connected settlement outside the pilot", async () => {
+    connected = await linked("stripe");
+    const s = await sale();
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_ROLLOUT", "pilot");
+    vi.stubEnv("TENANT_PAYMENT_ACCOUNTS_PILOT_IDS", b.t.id);
+    vi.stubEnv("BARBER_CHECKOUT_PAUSED", "true");
+    await expect(sale()).rejects.toMatchObject({ status: 503 });
+    expect(await stock()).toBe(8);
+    status = "complete";
+    expect(
+      (await webhook(signed(sessionId, connected.remoteAccountId, connectSecret))).status,
+    ).toBe(200);
+    expect((await current(s.id)).paymentStatus).toBe("PAID");
+    expect(
+      (await db.select().from(financialEntries).where(eq(financialEntries.referenceId, s.id)))[0]
+        .providerAccountId,
+    ).toBe(connected.id);
+  });
+  it("B10 audit CSV omits sensitive metadata and enforces export limit and audit RLS", async () => {
+    const action = "PAYMENT_TEST_AUDIT";
+    await db.insert(auditLogs).values({
+      tenantId: a.t.id,
+      action,
+      entityType: "=unsafe-formula",
+      entityId: randomUUID(),
+      metadataJson: { token: "private-fixture-token" },
+      ipAddress: "192.0.2.1",
+    });
+    await db
+      .insert(auditLogs)
+      .values({ tenantId: b.t.id, action: "PAYMENT_OTHER_TENANT", entityType: "fixture" });
+    const result = await financialReport(a.t.id, query("all", "audit_csv"));
+    expect(result.csv).toContain("'=unsafe-formula");
+    expect(result.csv).not.toContain("private-fixture-token");
+    expect(result.csv).not.toContain("192.0.2.1");
+    expect(result.csv).not.toContain("PAYMENT_OTHER_TENANT");
+    const scope = await db.execute(
+      sql`select relrowsecurity, case when exists(select 1 from pg_roles where rolname='anon') then has_table_privilege('anon','public.audit_logs','SELECT') else false end as anon_read from pg_class where oid='public.audit_logs'::regclass`,
+    );
+    expect(scope.rows[0]).toMatchObject({ relrowsecurity: true, anon_read: false });
+    await db.execute(
+      sql`INSERT INTO audit_logs(tenant_id,action,entity_type) SELECT ${a.t.id}::uuid,'PAYMENT_BULK_FIXTURE','fixture' FROM generate_series(1,5000)`,
+    );
+    await expect(financialReport(a.t.id, query("all", "audit_csv"))).rejects.toMatchObject({
+      status: 422,
+    });
+  });
+  it("B10 restricts refund pilot before any dispatch reservation", async () => {
+    const i = await prepareExecution();
+    vi.stubEnv("REFUND_EXECUTION_ROLLOUT", "pilot");
+    vi.stubEnv("REFUND_EXECUTION_PILOT_IDS", b.t.id);
+    await expect(executeRefund(i)).rejects.toMatchObject({ status: 503 });
+    expect(refundPosts).toBe(0);
+    expect(
+      await db
+        .select()
+        .from(refundExecutionAttempts)
+        .where(eq(refundExecutionAttempts.tenantId, a.t.id)),
+    ).toHaveLength(0);
+    vi.stubEnv("REFUND_EXECUTION_PILOT_IDS", a.t.id);
+    expect((await executeRefund(i)).state).toBe("CONFIRMED");
+    expect(refundPosts).toBe(1);
+  });
+  it("B10 reports exact captures, partial refunds, adjustments and local state inconsistencies without provider calls", async () => {
+    const s = await sale();
+    status = "complete";
+    expect((await webhook(signed())).status).toBe(200);
+    refund = "partial";
+    await reconcilePayment({ ...sr(s.id), reason: "Confirmar devolución parcial" });
+    await cashAdjustment({
+      ...a.actor,
+      referenceId: randomUUID(),
+      amountCents: -123,
+      reason: "Retiro real de caja",
+    });
+    const [bad] = await db
+      .insert(posSales)
+      .values({
+        tenantId: a.t.id,
+        paymentMethod: "PAYMENT_LINK",
+        paymentStatus: "PAID",
+        totalCents: 1000,
+      })
+      .returning();
+    const [other] = await db
+      .insert(posSales)
+      .values({
+        tenantId: b.t.id,
+        paymentMethod: "PAYMENT_LINK",
+        paymentStatus: "PAID",
+        totalCents: 999,
+      })
+      .returning();
+    const fetchMock = vi.fn(async () => {
+      throw Error("report may not call provider");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await financialReport(a.t.id, query());
+    expect("summary" in result).toBe(true);
+    if (!result.summary || !result.issues) throw Error();
+    expect(result.summary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          currency: "MXN",
+          method: "stripe",
+          captures: "10000",
+          refunds: "5000",
+          net: "5000",
+        }),
+        expect.objectContaining({ method: "CASH", adjustments: "-123", net: "-123" }),
+      ]),
+    );
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({
+        referenceId: bad.id,
+        flags: expect.arrayContaining(["MISSING_BINDING"]),
+      }),
+    );
+    expect(result.issues.some((x) => x.referenceId === s.id || x.referenceId === other.id)).toBe(
+      false,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    const journal = await financialReport(a.t.id, query("all", "journal_csv"));
+    expect(journal.csv).toContain(s.id);
+    expect(journal.csv).not.toContain(other.id);
+    expect(journal.csv).toContain('"-123"');
+    const issues = await financialReport(a.t.id, query("all", "issues_csv"));
+    expect(issues.csv).toContain(bad.id);
+    expect(issues.csv).not.toContain(other.id);
+  });
+  it("B10 respects tenant local date boundaries and does not mix currencies", async () => {
+    await db.update(tenants).set({ timezone: "America/Tijuana" }).where(eq(tenants.id, a.t.id));
+    const period = reportQuerySchema.parse({ from: "2026-01-01", to: "2026-01-01" });
+    for (const [createdAt, currency, amountCents] of [
+      ["2026-01-01T07:59:59Z", "MXN", 999],
+      ["2026-01-01T08:00:00Z", "MXN", 111],
+      ["2026-01-02T07:59:59Z", "USD", 222],
+      ["2026-01-02T08:00:00Z", "MXN", 888],
+    ] as const) {
+      await db.insert(financialEntries).values({
+        tenantId: a.t.id,
+        referenceType: "cash_adjustment",
+        referenceId: randomUUID(),
+        kind: "CASH_ADJUSTMENT",
+        amountCents,
+        currency,
+        method: "CASH",
+        resourceId: randomUUID(),
+        reason: "Boundary fixture",
+        createdAt: new Date(createdAt),
+      });
+    }
+    const result = await financialReport(a.t.id, period);
+    if (!result.summary || !result.issues) throw Error();
+    expect(result.summary).toHaveLength(2);
+    expect(result.summary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ currency: "MXN", net: "111" }),
+        expect.objectContaining({ currency: "USD", net: "222" }),
+      ]),
+    );
+    expect(reportQuerySchema.safeParse({ from: "2026-02-30", to: "2026-03-01" }).success).toBe(
+      false,
+    );
+    expect(reportQuerySchema.safeParse({ from: "2026-01-01", to: "2026-04-02" }).success).toBe(
+      false,
+    );
+  });
+  it("B10 report endpoints enforce owner tenant and Staff billing permissions", async () => {
+    const url =
+      "https://example.test/api/payments/reconciliation-report?" +
+      new URLSearchParams(reportDates());
+    const linkedOther = await linked("stripe", b);
+    expect((await ownerReport(new Request(url))).status).toBe(401);
+    cookie.value = await a.sign(a.reception);
+    expect((await ownerReport(new Request(url))).status).toBe(403);
+    cookie.value = await a.sign(a.owner);
+    expect((await ownerReport(new Request(url + "&tenantId=" + b.t.id))).status).toBe(400);
+    expect((await ownerReport(new Request(url + "&account=" + linkedOther.id))).status).toBe(404);
+    expect((await ownerReport(new Request(url))).status).toBe(200);
+    const adminUrl =
+      "https://example.test/api/admin/reconciliation-report?" +
+      new URLSearchParams({ ...reportDates(), tenantId: b.t.id });
+    expect((await staffReport(new Request(adminUrl))).status).toBe(403);
+    const staff = await financialStaff();
+    try {
+      const [u] = await db.select().from(users).where(eq(users.id, staff.actorUserId));
+      cookie.value = await signSessionToken({
+        sub: u.id,
+        email: u.email,
+        fullName: u.fullName,
+        role: u.role,
+        tenantId: null,
+        twoFactorVerified: true,
+      });
+      expect((await staffReport(new Request(adminUrl))).status).toBe(200);
+      expect(
+        (
+          await staffReport(
+            new Request("https://example.test/api/admin/reconciliation-report?lookup=true"),
+          )
+        ).status,
+      ).toBe(200);
+      await db.update(users).set({ staffRole: "SUPPORT" }).where(eq(users.id, u.id));
+      expect((await staffReport(new Request(adminUrl))).status).toBe(403);
+    } finally {
+      await staff.cleanup();
+    }
+  });
+  it("B10 durable inbox uses database time despite application clock skew", async () => {
+    config("mercadopago");
+    connected = await linked("mercadopago");
+    vi.stubEnv("PAYMENT_WEBHOOK_QUEUE_ENABLED", "true");
+    const s = await sale();
+    status = "complete";
+    down = true;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 10000);
+    try {
+      expect((await webhook(signedMP(connected.id))).status).toBe(503);
+      const [job] = await db
+        .select()
+        .from(paymentWebhookJobs)
+        .where(eq(paymentWebhookJobs.tenantId, a.t.id));
+      expect(job.status).toBe("PENDING");
+      expect(job.attempts).toBe(1);
+      const dbTime = await db.execute<{ now: Date }>(sql`select clock_timestamp() as now`);
+      expect(job.nextAttemptAt.getTime() - new Date(dbTime.rows[0].now).getTime()).toBeGreaterThan(
+        58000,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await current(s.id)).paymentStatus).toBe("PENDING_LINK");
+  });
+  it("B10 recovers MP approval and later refund as independent durable deliveries", async () => {
+    config("mercadopago");
+    connected = await linked("mercadopago");
+    vi.stubEnv("PAYMENT_WEBHOOK_QUEUE_ENABLED", "true");
+    const s = await sale();
+    status = "complete";
+    down = true;
+    expect((await webhook(signedMP(connected.id))).status).toBe(503);
+    const [job] = await db
+      .select()
+      .from(paymentWebhookJobs)
+      .where(eq(paymentWebhookJobs.tenantId, a.t.id));
+    await db
+      .update(paymentWebhookJobs)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(paymentWebhookJobs.id, job.id));
+    down = false;
+    await Promise.all([runWebhookQueue(1), runWebhookQueue(1)]);
+    expect((await current(s.id)).paymentStatus).toBe("PAID");
+    refund = "partial";
+    expect((await webhook(signedMP(connected.id))).status).toBe(200);
+    expect(
+      (await db.select().from(financialEntries).where(eq(financialEntries.referenceId, s.id)))
+        .map((r) => r.amountCents)
+        .sort((x, y) => x - y),
+    ).toEqual([-5000, 10000]);
+    const jobs = await db
+      .select()
+      .from(paymentWebhookJobs)
+      .where(eq(paymentWebhookJobs.tenantId, a.t.id));
+    expect(jobs).toHaveLength(2);
+    expect(jobs.every((j) => j.status === "DONE")).toBe(true);
+  });
+  it("B9 refreshes Mercado Pago once across concurrent workers and persists both rotated tokens", async () => {
+    config("mercadopago");
+    enableB8();
+    vi.stubEnv("PAYMENT_ACCOUNT_MONITOR_ENABLED", "true");
+    const r = await linked("mercadopago");
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ accessCiphertext: sealMPCredential(r, "old", "refresh-old") })
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    let posts = 0;
+    const network = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/oauth/token")) {
+        posts++;
+        const body = JSON.parse(String(init.body));
+        expect(body).toMatchObject({
+          grant_type: "refresh_token",
+          refresh_token: "refresh-old",
+          test_token: true,
+          client_id: r.applicationId,
+        });
+        await new Promise((res) => setTimeout(res, 30));
+        return Response.json({
+          user_id: r.remoteAccountId,
+          access_token: "new-token",
+          refresh_token: "new-refresh",
+          live_mode: false,
+          scope: "read write",
+          expires_in: 864000 * 10,
+        });
+      }
+      expect((init.headers as Record<string, string>).Authorization).toBe("Bearer new-token");
+      return Response.json({ id: r.remoteAccountId, site_id: "MLM" });
+    });
+    vi.stubGlobal("fetch", network);
+    const outcomes = await Promise.all([monitorPaymentAccount(r.id), monitorPaymentAccount(r.id)]);
+    expect(posts).toBe(1);
+    expect(outcomes).toContain("refreshed");
+    const [after] = await db
+      .select()
+      .from(tenantPaymentAccounts)
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    expect(after.refreshState).toBe("IDLE");
+    expect(after.selected).toBe(true);
+    expect(after.accessCiphertext).not.toContain("new-refresh");
+    expect(openMPCredential(after)).toEqual({ token: "new-token", refreshToken: "new-refresh" });
+    expect((await providerContext("mercadopago", r.id, a.t.id)).token).toBe("new-token");
+    await expect(providerContext("mercadopago", r.id, b.t.id)).rejects.toThrow();
+  });
+  it("B9 excludes overlapping OAuth reconnects and automatic refresh for the same seller", async () => {
+    config("mercadopago");
+    enableB8();
+    vi.stubEnv("PAYMENT_ACCOUNT_MONITOR_ENABLED", "true");
+    const r = await linked("mercadopago");
+    const i = await financialOwner();
+    await db
+      .update(tenantPaymentAccounts)
+      .set({
+        accessCiphertext: sealMPCredential(r, "old", "refresh-old"),
+        refreshState: "IN_FLIGHT",
+        refreshStartedAt: new Date(),
+      })
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    await expect(beginAccountOAuth(i, "mercadopago", i)).rejects.toMatchObject({ status: 409 });
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ refreshState: "IDLE", refreshStartedAt: null })
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    await beginAccountOAuth(i, "mercadopago", i);
+    const network = vi.fn(async () => {
+      throw Error("must not contact provider");
+    });
+    vi.stubGlobal("fetch", network);
+    expect(await monitorPaymentAccount(r.id)).toBe("busy");
+    expect(network).not.toHaveBeenCalled();
+  });
+  it("B9 lost refresh response and stale reservation fail closed without sending a second refresh", async () => {
+    config("mercadopago");
+    enableB8();
+    vi.stubEnv("PAYMENT_ACCOUNT_MONITOR_ENABLED", "true");
+    const r = await linked("mercadopago");
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ accessCiphertext: sealMPCredential(r, "old", "refresh-old") })
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    const network = vi.fn(async () => {
+      throw Error("response lost");
+    });
+    vi.stubGlobal("fetch", network);
+    expect(await monitorPaymentAccount(r.id)).toBe("reconnect");
+    expect(await monitorPaymentAccount(r.id)).toBe("reconnect");
+    expect(network).toHaveBeenCalledTimes(1);
+    await expect(providerContext("mercadopago", r.id, a.t.id)).rejects.toThrow();
+    const other = await linked("mercadopago", b);
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ refreshState: "IN_FLIGHT", refreshStartedAt: new Date(Date.now() - 130000) })
+      .where(eq(tenantPaymentAccounts.id, other.id));
+    expect(await monitorPaymentAccount(other.id)).toBe("reconnect");
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(
+      (await listConnectedAccounts({ ...a.actor, sessionJti: "fixture" })).accounts[0].refreshState,
+    ).toBe("RECONNECT");
+  });
+  it("B9 rejects refresh response belonging to another collector or environment", async () => {
+    config("mercadopago");
+    enableB8();
+    vi.stubEnv("PAYMENT_ACCOUNT_MONITOR_ENABLED", "true");
+    const r = await linked("mercadopago");
+    await db
+      .update(tenantPaymentAccounts)
+      .set({ accessCiphertext: sealMPCredential(r, "old", "refresh-old") })
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          user_id: "999",
+          access_token: "wrong-account",
+          refresh_token: "bad",
+          live_mode: false,
+          scope: "read write",
+          expires_in: 864000,
+        }),
+      ),
+    );
+    expect(await monitorPaymentAccount(r.id)).toBe("reconnect");
+    const [after] = await db
+      .select()
+      .from(tenantPaymentAccounts)
+      .where(eq(tenantPaymentAccounts.id, r.id));
+    expect(openMPCredential(after).token).toBe("old");
+    expect(after.selected).toBe(false);
+  });
+  it("B9 queues only signed account events, retries after failure and deduplicates concurrent workers", async () => {
+    const r = await linked("stripe");
+    enableB8();
+    connected = r;
+    vi.stubEnv("PAYMENT_WEBHOOK_QUEUE_ENABLED", "true");
+    const s = await sale();
+    status = "complete";
+    expect((await webhook(signed(sessionId, r.remoteAccountId, secret))).status).toBe(401);
+    expect(
+      await db.select().from(paymentWebhookJobs).where(eq(paymentWebhookJobs.tenantId, a.t.id)),
+    ).toHaveLength(0);
+    down = true;
+    const req = signed(sessionId, r.remoteAccountId, connectSecret);
+    const duplicate = req.clone();
+    expect((await webhook(req)).status).toBe(503);
+    expect((await webhook(duplicate)).status).toBe(202);
+    const [job] = await db
+      .select()
+      .from(paymentWebhookJobs)
+      .where(eq(paymentWebhookJobs.tenantId, a.t.id));
+    expect(job.status).toBe("PENDING");
+    expect(job.attempts).toBe(1);
+    expect((await current(s.id)).paymentStatus).toBe("PENDING_LINK");
+    await db
+      .update(paymentWebhookJobs)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(paymentWebhookJobs.id, job.id));
+    down = false;
+    await Promise.all([runWebhookQueue(1), runWebhookQueue(1)]);
+    expect((await current(s.id)).paymentStatus).toBe("PAID");
+    const [finished] = await db
+      .select()
+      .from(paymentWebhookJobs)
+      .where(eq(paymentWebhookJobs.id, job.id));
+    expect(finished.status).toBe("DONE");
+    expect(finished.attempts).toBe(2);
+    expect(
+      await db.select().from(financialEntries).where(eq(financialEntries.referenceId, s.id)),
+    ).toHaveLength(1);
+  });
+  it("B9 recovers abandoned webhook lease and stops after six failed attempts", async () => {
+    config("mercadopago");
+    enableB8();
+    connected = await linked("mercadopago");
+    vi.stubEnv("PAYMENT_WEBHOOK_QUEUE_ENABLED", "true");
+    await sale();
+    status = "complete";
+    down = true;
+    expect((await webhook(signedMP(connected.id))).status).toBe(503);
+    const [job] = await db
+      .select()
+      .from(paymentWebhookJobs)
+      .where(eq(paymentWebhookJobs.tenantId, a.t.id));
+    await db
+      .update(paymentWebhookJobs)
+      .set({ status: "RUNNING", attempts: 5, leaseId: randomUUID(), leaseUntil: new Date(0) })
+      .where(eq(paymentWebhookJobs.id, job.id));
+    await runWebhookQueue(1);
+    const [dead] = await db
+      .select()
+      .from(paymentWebhookJobs)
+      .where(eq(paymentWebhookJobs.id, job.id));
+    expect(dead.status).toBe("DEAD");
+    expect(dead.attempts).toBe(6);
+    expect((await runWebhookQueue(1)).processed).toBe(0);
+    const scope = await db.execute(
+      sql`select relrowsecurity, case when exists(select 1 from pg_roles where rolname='anon') then has_table_privilege('anon','public.payment_webhook_jobs','SELECT') else false end as anon_read from pg_class where oid='public.payment_webhook_jobs'::regclass`,
+    );
+    expect(scope.rows[0]).toMatchObject({ relrowsecurity: true, anon_read: false });
+  });
+  it("B9 rejects copied/tampered MFA secrets and supports staged encryption without reset", async () => {
+    const i = await financialOwner();
+    const sealed = sealTotpSecret(i.secret, a.owner.id);
+    expect(sealed).not.toContain(i.secret);
+    expect(openTotpSecret(sealed, a.owner.id)).toBe(i.secret);
+    expect(() => openTotpSecret(sealed, b.owner.id)).toThrow();
+    expect(() => openTotpSecret(sealed.slice(0, -5), a.owner.id)).toThrow();
+    expect(openTotpSecret(i.secret, a.owner.id)).toBe(i.secret);
+    vi.stubEnv("MFA_REQUIRE_ENCRYPTED", "true");
+    expect(() => openTotpSecret(i.secret, a.owner.id)).toThrow();
+    await db.update(users).set({ totpSecret: sealed }).where(eq(users.id, a.owner.id));
+    expect(
+      (await maintainOwnerFinancialMfa(i, { action: "codes", password: i.password, code: i.code }))
+        .recoveryCodes,
+    ).toHaveLength(6);
+  });
+  it("B9 scheduler requires a secret even in development and rejects unauthorized invocations", async () => {
+    vi.stubEnv("CRON_SECRET", "");
+    expect(
+      (await paymentReadinessCron(new Request("https://example.test/api/cron/payment-readiness")))
+        .status,
+    ).toBe(503);
+    vi.stubEnv("CRON_SECRET", "local-cron-fixture");
+    expect(
+      (await paymentReadinessCron(new Request("https://example.test/api/cron/payment-readiness")))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await paymentReadinessCron(
+          new Request("https://example.test/api/cron/payment-readiness", {
+            headers: { authorization: "Bearer local-cron-fixture" },
+          }),
+        )
+      ).status,
+    ).toBe(200);
+  });
+  it("B7 rejects the wrong Stripe account before dispatch", async () => {
+    const i = await prepareExecution();
+    vi.stubEnv("STRIPE_REFUND_ACCOUNT_ID", "acct_wrong");
+    await expect(executeRefund(i)).rejects.toMatchObject({ status: 409 });
+    expect(refundPosts).toBe(0);
+    expect(
+      await db
+        .select()
+        .from(refundExecutionAttempts)
+        .where(eq(refundExecutionAttempts.tenantId, a.t.id)),
+    ).toHaveLength(0);
+  });
+  it("B7 recovery codes are hashed, single-use, session-bound and rotate only after confirmation", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      const i = await financialOwner();
+      const generated = await maintainOwnerFinancialMfa(i, {
+        action: "codes",
+        password: i.password,
+        code: i.code,
+      });
+      const codes = generated.recoveryCodes!;
+      expect(codes).toHaveLength(6);
+      const rows = await db
+        .select()
+        .from(financialRecoveryCodes)
+        .where(eq(financialRecoveryCodes.userId, a.owner.id));
+      expect(rows).toHaveLength(6);
+      expect(
+        rows.every((r) => /^[0-9a-f]{64}$/.test(r.codeHash) && !codes.includes(r.codeHash)),
+      ).toBe(true);
+      const other = randomUUID();
+      await db
+        .insert(userSessions)
+        .values({ userId: a.owner.id, jti: other, expiresAt: new Date(Date.now() + 600000) });
+      const start = await maintainOwnerFinancialMfa(i, {
+        action: "recover_start",
+        password: i.password,
+        code: codes[0],
+      });
+      expect(start.qrDataUrl).toContain("data:image/");
+      const [pending] = await db
+        .select()
+        .from(financialMfaState)
+        .where(eq(financialMfaState.userId, a.owner.id));
+      const [u] = await db.select().from(users).where(eq(users.id, a.owner.id));
+      expect(openTotpSecret(u.totpSecret!, u.id)).toBe(i.secret);
+      expect(u.totpSecret).not.toBe(i.secret);
+      expect(pending.pendingRotationSecret).not.toBe(i.secret);
+      expect(
+        (
+          await db
+            .select()
+            .from(financialRecoveryCodes)
+            .where(eq(financialRecoveryCodes.userId, a.owner.id))
+        ).filter((r) => r.usedAt),
+      ).toHaveLength(1);
+      clock.mockReturnValue(Date.now() + 31000);
+      const nextSecret = openPendingTotpSecret(pending.pendingRotationSecret!, u.id);
+      expect(pending.pendingRotationSecret).not.toBe(nextSecret);
+      const nextCode = generateCurrentTotpCode(nextSecret, u.email);
+      await expect(
+        maintainOwnerFinancialMfa(
+          { ...i, sessionJti: other },
+          { action: "rotate_confirm", password: i.password, code: nextCode },
+        ),
+      ).rejects.toMatchObject({ status: 409 });
+      const confirmed = await maintainOwnerFinancialMfa(i, {
+        action: "rotate_confirm",
+        password: i.password,
+        code: nextCode,
+      });
+      expect(confirmed.recoveryCodes).toHaveLength(6);
+      expect(
+        openTotpSecret(
+          (await db.select().from(users).where(eq(users.id, a.owner.id)))[0].totpSecret!,
+          a.owner.id,
+        ),
+      ).toBe(nextSecret);
+      expect(
+        (await db.select().from(userSessions).where(eq(userSessions.jti, other)))[0].revokedAt,
+      ).not.toBeNull();
+      await expect(
+        maintainOwnerFinancialMfa(i, {
+          action: "recover_start",
+          password: i.password,
+          code: codes[0],
+        }),
+      ).rejects.toMatchObject({ status: 401 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("B7 normal rotation requires old TOTP and does not enable the pending secret", async () => {
+    const i = await financialOwner();
+    await expect(
+      maintainOwnerFinancialMfa(i, { action: "rotate_start", password: "wrong", code: i.code }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(
+      (
+        await maintainOwnerFinancialMfa(i, {
+          action: "rotate_start",
+          password: i.password,
+          code: i.code,
+        })
+      ).qrDataUrl,
+    ).toContain("data:image/");
+    expect(
+      openTotpSecret(
+        (await db.select().from(users).where(eq(users.id, a.owner.id)))[0].totpSecret!,
+        a.owner.id,
+      ),
+    ).toBe(i.secret);
   });
   it("Staff resolves only verified discrepancies and does not repeat monetary execution", async () => {
     const s = await sale();
@@ -1151,12 +2255,12 @@ describe("B2/B3 local payment lifecycle", () => {
   });
   it("protects payment data via RLS and removes public Data API grants", async () => {
     const result = await db.execute(
-      sql`SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('public.payment_review_cases'::regclass,'public.appointment_payment_links'::regclass,'public.pos_sales'::regclass,'public.payment_webhook_events'::regclass,'public.financial_entries'::regclass,'public.financial_mfa_state'::regclass,'public.refund_execution_attempts'::regclass)`,
+      sql`SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('public.financial_recovery_codes'::regclass,'public.payment_review_cases'::regclass,'public.appointment_payment_links'::regclass,'public.pos_sales'::regclass,'public.payment_webhook_events'::regclass,'public.financial_entries'::regclass,'public.financial_mfa_state'::regclass,'public.refund_execution_attempts'::regclass)`,
     );
-    expect(result.rows).toHaveLength(7);
+    expect(result.rows).toHaveLength(8);
     expect(result.rows.every((r) => r.relrowsecurity === true)).toBe(true);
     const grants = await db.execute(
-      sql`SELECT grantee FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name IN ('payment_review_cases','appointment_payment_links','pos_sales','payment_webhook_events','financial_entries','financial_mfa_state','refund_execution_attempts') AND grantee IN ('PUBLIC','anon','authenticated')`,
+      sql`SELECT grantee FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name IN ('financial_recovery_codes','payment_review_cases','appointment_payment_links','pos_sales','payment_webhook_events','financial_entries','financial_mfa_state','refund_execution_attempts') AND grantee IN ('PUBLIC','anon','authenticated')`,
     );
     expect(grants.rows).toHaveLength(0);
   });

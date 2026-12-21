@@ -1,3 +1,4 @@
+import { openTotpSecret, sealTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import QRCode from "qrcode";
@@ -58,7 +59,7 @@ export async function GET() {
   const secret = generateTotpSecret();
   await db
     .update(users)
-    .set({ totpSecret: secret, totpEnabled: true, updatedAt: new Date() })
+    .set({ totpSecret: sealTotpSecret(secret, user.id), totpEnabled: true, updatedAt: new Date() })
     .where(eq(users.id, user.id));
 
   const recoveryCodes = await generateRecoveryCodesForUser(user.id, 8);
@@ -106,7 +107,7 @@ export async function POST(request: Request) {
 
   if (parsed.data.action === "verify_test") {
     const valid = user.totpSecret
-      ? verifyTotpCode(user.totpSecret, user.email, parsed.data.code)
+      ? verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, parsed.data.code)
       : false;
     return NextResponse.json({ valid });
   }
@@ -118,7 +119,7 @@ export async function POST(request: Request) {
   }
 
   let secondFactorOk = false;
-  if (user.totpSecret && verifyTotpCode(user.totpSecret, user.email, parsed.data.currentTotpCode)) {
+  if (user.totpSecret && verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, parsed.data.currentTotpCode)) {
     secondFactorOk = true;
   } else if (await consumeRecoveryCode(user.id, parsed.data.currentTotpCode)) {
     secondFactorOk = true;
@@ -150,7 +151,7 @@ export async function POST(request: Request) {
   const newSecret = generateTotpSecret();
   await db
     .update(users)
-    .set({ totpSecret: newSecret, totpEnabled: true, updatedAt: new Date() })
+    .set({ totpSecret: sealTotpSecret(newSecret, user.id), totpEnabled: true, updatedAt: new Date() })
     .where(eq(users.id, user.id));
 
   const recoveryCodes = await generateRecoveryCodesForUser(user.id, 8);

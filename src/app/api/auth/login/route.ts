@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { sealTotpSecret, openTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import QRCode from "qrcode";
@@ -87,9 +89,11 @@ export async function POST(request: Request) {
 
       const freshHash = hashPassword(vercelAdmin.password);
       if (!user) {
+        const userId = randomUUID();
         const [created] = await db
           .insert(users)
           .values({
+            id: userId,
             email: vercelAdmin.email,
             passwordHash: freshHash,
             fullName: vercelAdmin.fullName,
@@ -97,12 +101,12 @@ export async function POST(request: Request) {
             staffRole: "SUPER_ADMIN",
             isActive: true,
             totpEnabled: false,
-            totpSecret: generateTotpSecret(),
+            totpSecret: sealTotpSecret(generateTotpSecret(), userId),
           })
           .returning();
         user = created;
       } else {
-        const nextSecret = user.totpSecret || generateTotpSecret();
+        const nextSecret = user.totpSecret || sealTotpSecret(generateTotpSecret(), user.id);
         const [updated] = await db
           .update(users)
           .set({
@@ -163,12 +167,12 @@ export async function POST(request: Request) {
 
       // First-time 2FA enrollment for a SUPER_ADMIN whose 2FA has not yet been confirmed.
       // Once verified in /api/auth/2fa/verify, totpEnabled becomes true and this QR is never shown again.
-      let secret = user.totpSecret;
+      let secret = user.totpSecret ? openTotpSecret(user.totpSecret, user.id) : null;
       if (!secret) {
         secret = generateTotpSecret();
         await db
           .update(users)
-          .set({ totpSecret: secret, updatedAt: new Date() })
+          .set({ totpSecret: sealTotpSecret(secret, user.id), updatedAt: new Date() })
           .where(eq(users.id, user.id));
       }
       const otpauthUri = buildTotpUri(secret, user.email);

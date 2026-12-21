@@ -1,5 +1,6 @@
+import { openTotpSecret, sealTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { users } from "@/db/schema";
@@ -40,7 +41,8 @@ export async function POST(request: Request) {
     }
 
     let usedRecoveryCode = false;
-    const validTotp = verifyTotpCode(user.totpSecret, user.email, parsed.data.code);
+    const opened = openTotpSecret(user.totpSecret, user.id);
+    const validTotp = verifyTotpCode(opened, user.email, parsed.data.code);
     if (!validTotp) {
       if (user.totpEnabled) {
         usedRecoveryCode = await consumeRecoveryCode(user.id, parsed.data.code);
@@ -57,6 +59,10 @@ export async function POST(request: Request) {
       }
     }
 
+    if (validTotp && !user.totpSecret.startsWith("mfa:v1:")) {
+      await db.update(users).set({ totpSecret: sealTotpSecret(opened, user.id) })
+        .where(and(eq(users.id, user.id), eq(users.totpSecret, user.totpSecret)));
+    }
     const justEnrolled2FA = !user.totpEnabled;
 
     const token = await signSessionToken({
