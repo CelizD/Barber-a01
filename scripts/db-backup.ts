@@ -67,8 +67,8 @@ async function main() {
       catch (e) { child.kill(); await done.catch(() => {}); throw e; }
       await verifyArchive(path,key,archive.sha256);
       completionAttempted = true;
-      const completed = await pool.query(`WITH changed AS (UPDATE public.saas_backup_snapshots SET status='COMPLETED',archive_bytes=$2,archive_format=$3,
-        checksum_sha256=$4,size_kb=least(2147483647,ceil($2::numeric/1024))::integer,finished_at=now()
+      const completed = await pool.query(`WITH changed AS (UPDATE public.saas_backup_snapshots SET status='COMPLETED',archive_bytes=$2::bigint,archive_format=$3,
+        checksum_sha256=$4,size_kb=least(2147483647,ceil(($2::bigint)::numeric/1024))::integer,finished_at=now()
         WHERE id=$1 AND status='RUNNING' RETURNING id)
         INSERT INTO public.audit_logs(action,entity_type,entity_id) SELECT 'BACKUP_ARCHIVE_VERIFIED','saas_backup_snapshot',id::text FROM changed`, [job.id,archive.bytes,FORMAT,archive.sha256]);
       if (completed.rowCount !== 1) throw new Error("BACKUP_JOB_STATE_CHANGED");

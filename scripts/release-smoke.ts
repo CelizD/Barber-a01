@@ -44,12 +44,32 @@ async function main() {
       throw new Error("EXPECTED_FAIL_CLOSED_HEALTH");
     if (process.argv.includes("--http-only")) {
       const home = await fetch(origin + "/");
-      if (home.status !== 200 || !(await home.text()).includes("Precisión absoluta"))
+      const html = await home.text();
+      if (
+        home.status !== 200 ||
+        !html.includes("Precisión absoluta") ||
+        !html.includes("Contratación temporalmente no disponible") ||
+        html.includes('href="/registro"')
+      )
         throw new Error("LANDING_HTTP_FAILED");
+      const signup = await fetch(origin + "/registro");
+      if (
+        signup.status !== 200 ||
+        !(await signup.text()).includes("Contratación temporalmente no disponible")
+      )
+        throw new Error("SIGNUP_FAIL_CLOSED_HTTP_FAILED");
+      const rejected = await fetch(origin + "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", origin: "https://foreign.example.invalid" },
+        body: "{}",
+      });
+      if (rejected.status !== 403) throw new Error("CROSS_ORIGIN_LOGIN_NOT_BLOCKED");
       const login = await fetch(origin + "/login");
       if (login.status !== 200 || !(await login.text()).includes("login-email"))
         throw new Error("LOGIN_HTTP_FAILED");
-      console.log("HTTP smoke passed: landing 200, login 200, health 503 without database.");
+      console.log(
+        "HTTP smoke passed: landing 200, signup disabled, login 200, cross-origin 403, health 503 without database.",
+      );
       return;
     }
     const browser = await chromium.launch({

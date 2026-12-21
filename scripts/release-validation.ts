@@ -26,6 +26,7 @@ const offlineFiles = [
   "support-ticket-diagnostics",
   "f02-12-stripe-simulation",
   "f02-12-billing-boundaries",
+  "f02-12-public-catalog",
 ].map((name) => "tests/" + name + ".test.ts");
 const cli = {
   eslint: "node_modules/eslint/bin/eslint.js",
@@ -61,12 +62,23 @@ function isolatedDatabase(raw: string | undefined) {
     throw new Error("DISPOSABLE_LOCAL_DATABASE_REQUIRED");
   return url.toString();
 }
+function checkBackupTools() {
+  for (const tool of ["pg_dump", "pg_restore"]) {
+    const result = spawnSync(tool, ["--version"], { encoding: "utf8" });
+    if (result.error || result.status !== 0 || !/\(PostgreSQL\) 16\./.test(result.stdout ?? "")) {
+      throw new Error("POSTGRESQL_16_CLIENT_REQUIRED: " + tool);
+    }
+  }
+}
 async function inspectDatabase(url: string, expected?: string[]) {
   const p = new Pool({ connectionString: url, connectionTimeoutMillis: 4000, max: 1 });
   try {
     const {
       rows: [db],
-    } = await p.query("SELECT current_database() AS name");
+    } = await p.query(
+      "SELECT current_database() AS name, current_setting('server_version_num')::int AS version",
+    );
+    if (db.version < 160000 || db.version >= 170000) throw new Error("POSTGRESQL_16_REQUIRED");
     if (db.name !== new URL(url).pathname.slice(1)) throw new Error("DATABASE_MISMATCH");
     if (expected) {
       const { rows } = await p.query("SELECT name FROM public._migrations ORDER BY name");
@@ -153,6 +165,7 @@ async function main() {
     });
   }
   if (integral) {
+    checkBackupTools();
     run(
       "real encrypted backup recovery drill",
       [cli.vitest, "run", "tests/backup-recovery.integration.test.ts"],

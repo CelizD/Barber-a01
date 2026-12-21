@@ -4,6 +4,7 @@
 La compilación y pruebas aisladas no demuestran el funcionamiento del sistema contra PostgreSQL o Stripe. No publicar migraciones, activar cobros ni aceptar clientes de pago hasta aprobar los criterios de esta fase. El código y los commits anteriores permanecen locales.
 
 ## Evidencia de la revisión local
+**Nota:** Este apartado registra F02.12 original. La certificación posterior F02.12.01 está en [F02_12_01_LOCAL_CERTIFICATION.md](F02_12_01_LOCAL_CERTIFICATION.md), con PostgreSQL, E2E y recuperación reales aprobados.
 - Manifest de 49 migraciones numeradas sin huecos; no equivale a ejecución SQL. Los cuatro incrementos 0046–0049 se encuentran en esta cadena.
 - Se ejecutaron 45 pruebas offline existentes, siete simulaciones del servicio Stripe y cuatro pruebas de autorización de facturación. Se cubren contratación, consentimiento, retorno de Checkout perdido, deduplicación, pago rechazado y posterior confirmado, importe/cliente incorrecto, cancelación sin reactivación tardía, reembolso repetido, sesión multiempresa, impersonación, CSRF y rol Staff. Las simulaciones emplean respuestas Stripe y un cliente de base de datos falsos, no verifican la sintaxis, restricciones o concurrencia de PostgreSQL.
 - Se corrigieron errores de lint por tipos any de Stripe y una dependencia de efecto React de soporte. Se usa importación específica de decodeJwt para evitar transportar módulos JOSE que no utiliza la política de middleware.
