@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { saasSupportTickets, saasTicketMessages, tenants, users } from "@/db/schema";
+import { saasSupportTickets, saasTicketMessages, tenants, users, auditLogs } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { lockSupportMessages } from "@/lib/support/message-write";
 import { recordAuditLog } from "@/lib/audit";
 
 const createSchema = z.object({
@@ -79,7 +80,7 @@ export async function GET() {
       : null;
 
   const agents = await db.select({ id: users.id, name: users.fullName }).from(users).where(and(
-    eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true), inArray(users.staffRole, ["SUPER_ADMIN", "ADMIN", "SUPPORT"]),
+    eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true), eq(users.totpEnabled, true), isNull(users.tenantId), inArray(users.staffRole, ["SUPER_ADMIN", "ADMIN", "SUPPORT"]),
   ));
 
   return NextResponse.json({
@@ -112,6 +113,7 @@ export async function POST(request: Request) {
 
   const now = new Date();
   const created = await db.transaction(async (tx) => {
+    await lockSupportMessages(tx);
     const [ticket] = await tx
       .insert(saasSupportTickets)
       .values({
@@ -130,6 +132,7 @@ export async function POST(request: Request) {
       ticketId: ticket.id,
       senderUserId: auth.session.sub,
       senderRole: "STAFF",
+      createdAt: sql`clock_timestamp()`,
       body: parsed.data.message.trim(),
     });
 
@@ -165,25 +168,30 @@ export async function PATCH(request: Request) {
     }
   }
   if (parsed.data.priority) updateFields.priority = parsed.data.priority;
-  if (parsed.data.assignedStaffUserId !== undefined) {
-    const assignedId = parsed.data.assignedStaffUserId;
-    if (assignedId) {
-      const [agent] = await db.select({ id: users.id }).from(users).where(and(
-        eq(users.id, assignedId), eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true),
-        inArray(users.staffRole, ["SUPER_ADMIN", "ADMIN", "SUPPORT"]),
-      )).limit(1);
-      if (!agent) return NextResponse.json({ error: "Agente de soporte inválido" }, { status: 400 });
+  const result = await db.transaction(async tx => {
+    const [ticket] = await tx.select({ tenantId: saasSupportTickets.tenantId, assigned: saasSupportTickets.assignedStaffUserId })
+      .from(saasSupportTickets).where(eq(saasSupportTickets.id, parsed.data.id)).for("update").limit(1);
+    if (!ticket) return 404;
+    if (parsed.data.assignedStaffUserId !== undefined) {
+      const assignedId = parsed.data.assignedStaffUserId;
+      if (assignedId) {
+        const [agent] = await tx.select({ id: users.id }).from(users).where(and(
+          eq(users.id, assignedId), eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true),
+          eq(users.totpEnabled, true), isNull(users.tenantId),
+          inArray(users.staffRole, ["SUPER_ADMIN", "ADMIN", "SUPPORT"]),
+        )).for("share").limit(1);
+        if (!agent) return 400;
+      }
+      updateFields.assignedStaffUserId = assignedId;
+      if (assignedId !== ticket.assigned) await tx.insert(auditLogs).values({
+        tenantId: ticket.tenantId, actorUserId: auth.session.sub,
+        action: "STAFF_TICKET_ASSIGNED", entityType: "saas_support_ticket", entityId: parsed.data.id,
+        metadataJson: { previousStaffUserId: ticket.assigned, assignedStaffUserId: assignedId },
+      });
     }
-    updateFields.assignedStaffUserId = assignedId;
-  }
-
-  const [updated] = await db.update(saasSupportTickets).set(updateFields)
-    .where(eq(saasSupportTickets.id, parsed.data.id)).returning({ tenantId: saasSupportTickets.tenantId });
-  if (!updated) return NextResponse.json({ error: "Ticket no encontrado" }, { status: 404 });
-  if (parsed.data.assignedStaffUserId !== undefined) {
-    await recordAuditLog({ tenantId: updated.tenantId, actorUserId: auth.session.sub,
-      action: "STAFF_TICKET_ASSIGNED", entityType: "saas_support_ticket", entityId: parsed.data.id });
-  }
-
+    await tx.update(saasSupportTickets).set(updateFields).where(eq(saasSupportTickets.id, parsed.data.id));
+    return 200;
+  });
+  if (result !== 200) return NextResponse.json({ error: result === 404 ? "Ticket no encontrado" : "Agente de soporte inválido" }, { status: result });
   return NextResponse.json({ ok: true });
 }

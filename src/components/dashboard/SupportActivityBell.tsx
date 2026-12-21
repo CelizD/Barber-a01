@@ -2,17 +2,15 @@
 
 import { Bell } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
-
-type Activity = { id: string; ticketId: string; priority: string; createdAt: string };
+import { useSupportLiveResource, type ActivitySummary } from "@/hooks/useSupportLiveResource";
 
 export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen: () => void }) {
-  const live = useSupportLiveResource<{ events: Activity[] }>(
+  const live = useSupportLiveResource<ActivitySummary>(
     staff ? "/api/admin/tickets/activity" : "/api/support/tickets/activity",
-    4000,
+    10000, true,
   );
-  const seen = useRef<Set<string> | null>(null);
-  const [unread, setUnread] = useState<Activity[]>([]);
+  const previous = useRef<ActivitySummary>({ count: 0, urgentCount: 0 });
+  const [read, setRead] = useState<ActivitySummary>({ count: 0, urgentCount: 0 });
   const [browserAlerts, setBrowserAlerts] = useState(false);
   const [sound, setSound] = useState(false);
   const audio = useRef<AudioContext | null>(null);
@@ -24,23 +22,15 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
   );
   useEffect(() => {
     if (live.status === "unauthorized") {
-      setUnread([]);
-      seen.current = null;
+      setRead({ count: 0, urgentCount: 0 });
+      previous.current = { count: 0, urgentCount: 0 };
       return;
     }
     if (!live.data) return;
-    const events = live.data.events;
-    if (!seen.current) {
-      // Existing messages predate this dashboard session, not new events.
-      seen.current = new Set(events.map((e) => e.id));
-      return;
-    }
-    const fresh = events.filter((event) => !seen.current!.has(event.id));
-    // Match the bounded server activity window; avoid an ever-growing memory footprint.
-    seen.current = new Set(events.map((e) => e.id));
-    if (!fresh.length) return;
-    setUnread((previous) => [...fresh, ...previous].slice(0, 100));
-    const urgent = fresh.some((e) => e.priority === "URGENT");
+    const fresh = live.data.count - previous.current.count;
+    const urgent = live.data.urgentCount > previous.current.urgentCount;
+    previous.current = live.data;
+    if (fresh <= 0) return;
     if (
       browserAlerts &&
       typeof Notification !== "undefined" &&
@@ -71,7 +61,8 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
       }
     }
   }, [live.data, live.status, browserAlerts, sound]);
-  const urgentCount = unread.filter((e) => e.priority === "URGENT").length;
+  const unread = Math.max(0, (live.data?.count ?? 0) - read.count);
+  const urgentCount = Math.max(0, (live.data?.urgentCount ?? 0) - read.urgentCount);
 
   async function toggleSound() {
     if (sound) {
@@ -100,12 +91,12 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
           aria-live="polite"
           className={urgentCount ? "text-red-400 font-semibold" : "text-[#d4b06a]"}
         >
-          {unread.length} {unread.length === 1 ? "aviso nuevo" : "avisos nuevos"}
+          {unread} {unread === 1 ? "aviso nuevo" : "avisos nuevos"}
           {urgentCount ? " · Urgente" : ""}
         </span>
       </button>
-      {unread.length > 0 && (
-        <button type="button" className="underline" onClick={() => setUnread([])}>
+      {unread > 0 && (
+        <button type="button" className="underline" onClick={() => setRead(live.data ?? { count: 0, urgentCount: 0 })}>
           Marcar avisos como leídos
         </button>
       )}

@@ -1,23 +1,18 @@
-# F03.01 — Support live synchronization (first increment)
+# F03.01 — Support synchronization and hardening
 
-## Scope
+## Behaviour
 
-- Staff and owner ticket lists refresh automatically every four seconds while visible; the selected conversation refreshes every three seconds. Updates use existing cookie-authenticated APIs, with no browser access to PostgreSQL or Supabase service credentials.
-- Hidden tabs request less frequently (minimum 15 seconds before browser throttling); online and visibility changes trigger an immediate refresh. Requests are sequential, time-bounded and canceled on navigation. Unauthorized responses stop polling and clear the corresponding resource. Failure retries use bounded backoff.
-- Each dashboard shows a support activity bell even outside its support module. The endpoint returns only IDs, timestamps and priority for the latest 100 incoming public messages. Staff requires support:read; an owner can only receive their own tenant's public Staff responses. Internal notes and message content are not exposed by the activity endpoint. Staff and owner can opt into sound and browser-permitted notifications. Notifications are generic (no customer data in OS notification content).
-- The bell counts new activity since the dashboard has loaded its initial snapshot; marking alerts read is local to the open dashboard, not a durable read receipt. No background notifications are guaranteed when the browser is closed or suspended.
-- The existing assigned_staff_user_id field is now surfaced in Staff; the server validates an active operator with a SUPPORT, ADMIN or SUPER_ADMIN Staff role. Assignment changes recorded through the existing best-effort audit mechanism. Existing SLA and satisfaction metrics refresh with the list.
-- No new SQL migrations, Supabase Realtime subscription, Vercel configuration, payment changes or external services. Polling is near real-time rather than event push; exact delays vary with connection, API latency and background throttling.
+- Staff and owner ticket lists and activity poll every 10 seconds; the selected conversation every 5 seconds (approximately 24 requests/minute per visible support panel instead of 50, excluding refreshes, backlog pages and latency). Hidden tabs poll every 30 seconds. Jitter, bounded backoff, request deadlines and immediate reconnect/manual refresh prevent stale responses and synchronized polling spikes.
+- Alerts are session-local, incremental and paginated by a microsecond timestamp/UUID cursor. The first response establishes a server watermark without counting historical messages. Subsequent responses drain up to 100 records per page (including after network interruptions), count all events rather than retaining a bounded array, and never include internal notes or message bodies. Each request rechecks current authentication and tenant permissions.
+- The four ticket/message creation paths serialize commits with a common PostgreSQL transaction advisory lock; new message timestamps use the DB clock after obtaining the lock. A shared lock makes the activity watermark and page consistent with these writers. This requires a stable DB clock and all message writers to use the shared convention; do not add a bypass writer. Existing clients should reload after deploying; no persistent cross-device read receipts or background-push guarantee.
+- Drafts are keyed per ticket, including the internal-note toggle. A list refresh never redirects a draft to a different conversation. Both reply clients reuse a message UUID on an unchanged retry and block simultaneous submissions. Server side rechecks the ticket scope and matches identity, payload and note flag before replaying a result; conflicting UUID reuse is rejected. The message and ticket metadata update are atomic.
+- Assignable agents are active, global Staff with MFA and an allowed support role. Assignment changes lock the ticket and validate/lock the target, then record previous/new assignee and actor in the same transaction. An audit failure rolls back the change.
+- No schema migration, external service, secrets, Stripe or production configuration changes. Existing indexes support ticket history and tenant filtering. The incremental feed avoids repeatedly returning historical records; larger global queues may still need an indexed activity/outbox model and measured query budgets before high-volume rollout. No production benchmark is claimed.
 
-## Acceptance
+## Regression coverage
 
-- Two independent browser contexts (owner and MFA-authenticated Staff) exchange a ticket and public reply without page reload.
-- A new ticket triggers an alert while Staff is viewing the overview.
-- Staff can assign a permitted agent.
-- Internal notes remain absent from the owner conversation and activity feed.
-- Anonymous requests and cross-role activity access are rejected.
-- A disconnected Staff browser shows reconnection status and retrieves the missed message after returning online.
+- Existing CI: lint, types, Vitest/PostgreSQL, production build, schema rollout checks, backup/restore and Chromium.
+- Extended API integration tests: two tenants, hidden notes, billing-only and revoked Staff, invalid cursor, more than 100 incoming events, concurrent reads and writes, idempotent retry and conflicting payload, invalid agents and audit metadata.
+- Extended Chromium test: drafts across tickets from different tenants, lost HTTP response followed by retry, no duplicate message and no foreign ticket message, offline reconnect, HTTP 500 recovery and logout clearing the conversation.
 
-## Later work
-
-For push-level latency and cross-device unread receipts, design and authorize private event channels and a durable read model separately. Load test and monitor request volume before raising polling frequency or serving large queues. Continue F03.02 with responsive navigation and module grouping across Staff and owner, in a separate change.
+F03.02 responsive navigation and F03.03 session uniqueness remain separate. Live push, durable read receipts, and commercial-scale stress testing remain outside this first increment.

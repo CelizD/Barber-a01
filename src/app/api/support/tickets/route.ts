@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { saasSupportTickets, saasTicketMessages } from "@/db/schema";
+import { lockSupportMessages, writeSupportReply } from "@/lib/support/message-write";
 import { requireRole } from "@/lib/auth/session";
 import { ticketDiagnosticFields, ticketDiagnosticsSchema } from "@/lib/support/ticket-diagnostics";
 
@@ -24,7 +25,8 @@ const patchOwnerTicketSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("reply"),
     ticketId: z.string().uuid(),
-    body: z.string().min(1).max(4000),
+    body: z.string().trim().min(1).max(4000),
+    messageId: z.string().uuid().optional(),
     attachmentUrl: z.string().url().optional().or(z.literal("")),
   }),
   z.object({
@@ -75,6 +77,7 @@ export async function POST(request: Request) {
 
   const tenantId = auth.session.tenantId;
   const ticket = await db.transaction(async (tx) => {
+    await lockSupportMessages(tx);
     const [created] = await tx
       .insert(saasSupportTickets)
       .values({
@@ -97,6 +100,7 @@ export async function POST(request: Request) {
       ticketId: created.id,
       senderUserId: auth.session.sub,
       senderRole: "OWNER",
+      createdAt: sql`clock_timestamp()`,
       body: parsed.data.message.trim(),
       attachmentUrl: parsed.data.attachmentUrl || null,
     });
@@ -136,17 +140,12 @@ export async function PATCH(request: Request) {
   }
 
   if (parsed.data.action === "reply") {
-    await db.insert(saasTicketMessages).values({
-      ticketId: ticket.id,
-      senderUserId: auth.session.sub,
-      senderRole: "OWNER",
-      body: parsed.data.body.trim(),
-      attachmentUrl: parsed.data.attachmentUrl || null,
+    const result = await writeSupportReply({
+      ...parsed.data, senderUserId: auth.session.sub, senderRole: "OWNER",
+      tenantId: auth.session.tenantId,
     });
-    await db
-      .update(saasSupportTickets)
-      .set({ updatedAt: new Date() })
-      .where(eq(saasSupportTickets.id, ticket.id));
+    if (!("message" in result) || !result.message)
+      return NextResponse.json({ error: result.status === 404 ? "Ticket no encontrado" : "Conflicto de mensaje" }, { status: result.status });
     return NextResponse.json({ ok: true });
   }
 

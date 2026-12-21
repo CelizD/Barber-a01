@@ -3,14 +3,14 @@ import { generateCurrentTotpCode, generateTotpSecret } from "../../src/lib/auth/
 import { randomUUID, randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "../../src/db";
-import { users, tenants, saasSupportTickets } from "../../src/db/schema";
+import { users, tenants, saasSupportTickets, saasTicketMessages } from "../../src/db/schema";
 import { hashPassword } from "../../src/lib/auth/password";
 import { sealTotpSecret } from "../../src/lib/auth/totp-storage";
 
 test("support ticket, incoming messages and alerts sync between two authenticated sessions", async ({
   browser,
 }) => {
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   const origin = process.env.APP_URL ?? "http://localhost:3000";
   const owner = await browser.newContext({ baseURL: origin });
   const staff = await browser.newContext({ baseURL: origin });
@@ -54,6 +54,7 @@ test("support ticket, incoming messages and alerts sync between two authenticate
     },
   ]);
   const unique = "Live support " + Date.now();
+  const secondSubject = unique + " other tenant";
   try {
     expect(
       (
@@ -117,13 +118,73 @@ test("support ticket, incoming messages and alerts sync between two authenticate
       })
       .toBe(staffId);
 
+    const ownerBaseline = await (await owner.request.get("/api/support/tickets/activity")).json();
+    const [otherTenant] = await db
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(eq(tenants.slug, "obsidian-cuts"));
+    expect(otherTenant).toBeTruthy();
+    const other = await staff.request.post("/api/admin/tickets", {
+      headers,
+      data: { tenantId: otherTenant.id, subject: secondSubject, message: "Other tenant fixture" },
+    });
+    expect(other.status()).toBe(201);
+    const otherId = (await other.json()).ticket.id;
+    const composer = staffPage.getByPlaceholder("Escribe tu respuesta...");
+    await composer.fill("Borrador privado A");
+    await staffPage
+      .getByRole("button", { name: new RegExp(secondSubject) })
+      .click({ timeout: 20000 });
+    await expect(composer).toHaveValue("");
+    await composer.fill("Borrador B");
+    await staffPage
+      .getByRole("button")
+      .filter({ has: staffPage.getByText(unique, { exact: true }) })
+      .click();
+    await expect(composer).toHaveValue("Borrador privado A");
+    await staffPage.getByRole("button", { name: new RegExp(secondSubject) }).click();
+    await expect(composer).toHaveValue("Borrador B");
+    await staffPage
+      .getByRole("button")
+      .filter({ has: staffPage.getByText(unique, { exact: true }) })
+      .click();
     const internal = await staff.request.post(`/api/admin/tickets/${ticket.id}/messages`, {
       headers,
       data: { body: "Nota privada " + unique, isInternalNote: true },
     });
     expect(internal.status()).toBe(201);
     await staffPage.getByPlaceholder("Escribe tu respuesta...").fill("Respuesta pública " + unique);
+    // Simulate a committed message whose HTTP response is lost. Retrying the
+    // unchanged draft must use the same UUID, not duplicate the delivery.
+    const routePattern = "**/api/admin/tickets/" + ticket.id + "/messages";
+    let lost = false;
+    await staffPage.route(routePattern, async (route) => {
+      if (route.request().method() === "POST" && !lost) {
+        lost = true;
+        const result = await route.fetch();
+        expect(result.status()).toBe(201);
+        await route.abort("failed");
+      } else await route.continue();
+    });
     await staffPage.getByRole("button", { name: "Enviar", exact: true }).click();
+    await expect(
+      staffPage.getByText("No se pudo confirmar el envío. Reintenta sin cambiar el mensaje.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await staffPage.getByRole("button", { name: "Enviar", exact: true }).click();
+    await expect(composer).toHaveValue("");
+    await staffPage.unroute(routePattern);
+    const saved = await db
+      .select()
+      .from(saasTicketMessages)
+      .where(eq(saasTicketMessages.ticketId, ticket.id));
+    expect(saved.filter((m) => m.body === "Respuesta pública " + unique)).toHaveLength(1);
+    const otherMessages = await db
+      .select()
+      .from(saasTicketMessages)
+      .where(eq(saasTicketMessages.ticketId, otherId));
+    expect(otherMessages).toHaveLength(1);
     await ownerPage.bringToFront();
     await expect(ownerPage.getByText("Respuesta pública " + unique, { exact: true })).toBeVisible({
       timeout: 25000,
@@ -140,14 +201,41 @@ test("support ticket, incoming messages and alerts sync between two authenticate
     await expect(staffPage.getByText("Durante reconexión " + unique, { exact: true })).toBeVisible({
       timeout: 25000,
     });
-    const ownerActivity = await owner.request.get("/api/support/tickets/activity");
+    const ownerActivity = await owner.request.get(
+      "/api/support/tickets/activity?cursor=" + encodeURIComponent(ownerBaseline.cursor),
+    );
     expect(ownerActivity.headers()["cache-control"]).toContain("no-store");
     const activity = await ownerActivity.json();
     const internalId = (await internal.json()).message.id;
     expect(activity.events.some((e: { id: string }) => e.id === internalId)).toBe(false);
+    expect(activity.events).toHaveLength(1);
+
+    // A transient HTTP error should reconnect and recover without reloading.
+    await staffPage.route(routePattern, async (route) => {
+      if (route.request().method() === "GET")
+        await route.fulfill({ status: 500, body: "Temporary failure" });
+      else await route.continue();
+    });
+    await expect(staffPage.getByText("Reconectando soporte…", { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
+    await staffPage.unroute(routePattern);
+    await staffPage.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(
+      staffPage.getByText("Actualización automática activa", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    expect((await staff.request.post("/api/auth/logout", { headers })).status()).toBe(200);
+    await staffPage.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(
+      staffPage.getByText("Sesión o permiso vencido. Vuelve a iniciar sesión.", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(staffPage.getByText("Respuesta pública " + unique, { exact: true })).toHaveCount(
+      0,
+    );
   } finally {
     await Promise.all([owner.close(), staff.close(), anonymous.close()]);
     await db.delete(saasSupportTickets).where(eq(saasSupportTickets.subject, unique));
+    await db.delete(saasSupportTickets).where(eq(saasSupportTickets.subject, secondSubject));
     await db.delete(users).where(eq(users.id, ownerId));
     await db.delete(users).where(eq(users.id, staffId));
   }
