@@ -152,7 +152,8 @@ export async function listBillingOverview() {
           THEN CASE ${saasSubscriptions.billingCycle} WHEN 'ANNUAL' THEN ${saasPlans.priceCents}*10 WHEN 'SEMIANNUAL' THEN round(${saasPlans.priceCents}*5.5)::int ELSE ${saasPlans.priceCents} END
           ELSE ${saasSubscriptions.effectivePriceCents} END`,
         currency: saasPlans.currency,
-        managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${saasSubscriptions.id})`,
+        managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${saasSubscriptions.id}) OR EXISTS(SELECT 1 FROM public.saas_stripe_contracts c WHERE c.subscription_id=${saasSubscriptions.id})`,
+        stripeManaged: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_stripe_contracts b WHERE b.subscription_id=${saasSubscriptions.id})`,
         currentPeriodEnd: saasSubscriptions.currentPeriodEnd,
       })
       .from(saasSubscriptions)
@@ -170,6 +171,8 @@ export async function listBillingOverview() {
         issuedAt: saasInvoices.issuedAt,
         paidAt: saasInvoices.paidAt,
         managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_cycles b WHERE b.invoice_id=${saasInvoices.id})`,
+        stripeManaged: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id})`,
+        refundedCents: sql<number>`coalesce((SELECT refunded_cents FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id}),0)`,
       })
       .from(saasInvoices)
       .innerJoin(tenants, eq(saasInvoices.tenantId, tenants.id))
@@ -224,6 +227,8 @@ export async function updateTenantSubscription(params: {
       .limit(1);
     const changingPlan = existing && existing.planId !== plan.id;
     if (existing) {
+      const stripe=await tx.execute(sql`SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=${existing.id}`);
+      if(stripe.rows.length) throw new Error("La suscripción se administra mediante Stripe Billing");
       const managed = await tx.execute(
         sql`SELECT 1 FROM public.saas_billing_accounts WHERE subscription_id=${existing.id}`,
       );
@@ -319,7 +324,7 @@ export async function issueTenantInvoice(params: {
     }
 
     const managed = await tx.execute(
-      sql`SELECT 1 FROM public.saas_billing_accounts WHERE subscription_id=${sub.subId}`,
+      sql`SELECT 1 FROM public.saas_billing_accounts WHERE subscription_id=${sub.subId} UNION ALL SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=${sub.subId}`,
     );
     if (managed.rows.length)
       throw new Error("La facturación automática administra esta suscripción");

@@ -60,6 +60,7 @@ async function audit(
 export async function enrollBilling(tenantId: string, actor: string) {
   return tx(async (c) => {
     const s = await contract(c, tenantId);
+    if ((await c.query("SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=$1",[s.id])).rowCount) throw new Error("STRIPE_MANAGED_SUBSCRIPTION");
     if (s.first_cycle !== null) return { enrolled: true };
     if (s.tenant_status !== "ACTIVE" || !["TRIALING", "ACTIVE"].includes(s.status))
       throw new Error("SUBSCRIPTION_REVIEW_REQUIRED");
@@ -254,6 +255,7 @@ export async function reconcileInvoice(
     ]);
     if (!rows[0]) throw new Error("INVOICE_NOT_FOUND");
     const s = await contract(c, rows[0].tenant_id);
+    if ((await c.query("SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=$1",[s.id])).rowCount) throw new Error("STRIPE_MANAGED_SUBSCRIPTION");
     const {
       rows: [b],
     } = await c.query<CycleRow>(

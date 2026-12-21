@@ -177,7 +177,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           updatedAt: new Date(),
         })
         .where(
-          sql`${saasSubscriptions.id}=${sub.id} AND NOT EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${sub.id})`,
+          sql`${saasSubscriptions.id}=${sub.id} AND NOT EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${sub.id}) AND NOT EXISTS(SELECT 1 FROM public.saas_stripe_contracts c WHERE c.subscription_id=${sub.id})`,
         )
         .returning({ id: saasSubscriptions.id });
       if (!changed.length)

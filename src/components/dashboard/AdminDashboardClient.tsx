@@ -86,6 +86,7 @@ interface SubscriptionRow {
   effectivePriceCents?: number;
   currency?: string;
   managed?: boolean;
+  stripeManaged?: boolean;
   currentPeriodEnd?: string;
   status: string;
 }
@@ -100,6 +101,8 @@ interface InvoiceRow {
   periodLabel: string;
   issuedAt: string;
   managed?: boolean;
+  stripeManaged?: boolean;
+  refundedCents?: number;
 }
 
 interface AuditRow {
@@ -503,6 +506,11 @@ export function AdminDashboardClient({
     }
   }
 
+  async function stripeStaffAction(body:Record<string,unknown>) {
+    const res=await fetch("/api/admin/billing/stripe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const data=await res.json();setFeedback(res.ok?"Operación Stripe TEST registrada.":data.error??"Revisión requerida.");
+    const refreshed=await fetch("/api/admin/billing");if(refreshed.ok){const b=await refreshed.json();setInvoices(b.invoices??[]);}
+  }
   async function handleReconcile(inv:InvoiceRow) {
     const reference=window.prompt("Referencia bancaria o comprobante único verificado.");
     if(!reference)return;
@@ -946,7 +954,7 @@ export function AdminDashboardClient({
                       <td className="py-3 px-3">
                         <select
                           value={sub.planCode}
-                          disabled={!staffPermissions.includes("billing:write") || (sub.managed && sub.status==="PAST_DUE")}
+                          disabled={!staffPermissions.includes("billing:write") || sub.stripeManaged || (sub.managed && sub.status==="PAST_DUE")}
                           onChange={(e) => handleChangePlan(sub.tenantId, e.target.value)}
                           className="input-dark rounded px-2 py-1 text-xs"
                         >
@@ -958,7 +966,7 @@ export function AdminDashboardClient({
                         </select>
                       </td>
                       <td className="py-3 px-3">
-                        {sub.managed ? <span className="text-emerald-300">Ciclo administrado</span> : staffPermissions.includes("billing:write") && <div className="flex gap-2 flex-wrap">
+                        {sub.managed ? <span className="text-emerald-300">{sub.stripeManaged?"Stripe Billing TEST":"Ciclo administrado"}</span> : staffPermissions.includes("billing:write") && <div className="flex gap-2 flex-wrap">
                           <button type="button" onClick={() => handleIssueInvoice(sub.tenantId)} className="btn-ghost px-2.5 py-1 rounded text-xs">Emitir factura</button>
                           <button type="button" onClick={() => handleEnroll(sub.tenantId)} className="btn-ghost px-2.5 py-1 rounded text-xs">Activar ciclo</button>
                         </div>}
@@ -972,6 +980,7 @@ export function AdminDashboardClient({
 
           <section className="surface-card rounded-xl p-6">
             <h3 className="font-serif text-xl font-semibold mb-4">Facturación SaaS Reciente</h3>
+            {process.env.NODE_ENV==="development" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded text-xs" onClick={()=>{const eventId=window.prompt("ID de evento Stripe TEST (evt_...)");if(eventId)void stripeStaffAction({action:"replay",eventId,confirm:true});}}>Reconciliar evento Stripe TEST</button>}
             <div className="divide-y divide-white/[0.06] text-xs">
               {invoices.map((inv) => (
                 <div key={inv.id} className="py-3 flex items-center justify-between gap-4">
@@ -985,9 +994,11 @@ export function AdminDashboardClient({
                       {formatCurrency(inv.amountCents, inv.currency, settings.defaultLocale)}
                     </span>
                     <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                      {inv.status}
+                      {inv.status}{inv.stripeManaged?" · Stripe TEST":""}
                     </span>
-                    {inv.status==="OPEN" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>handleReconcile(inv)}>Conciliar pago</button>}
+                    {!!inv.refundedCents && <span>Reembolsado {formatCurrency(inv.refundedCents,inv.currency,settings.defaultLocale)}</span>}
+                    {process.env.NODE_ENV==="development" && inv.stripeManaged && inv.status==="PAID" && !inv.refundedCents && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>{if(window.confirm("¿Solicitar reembolso íntegro de prueba? No altera automáticamente el acceso."))void stripeStaffAction({action:"refund",invoiceId:inv.id,amountCents:inv.amountCents,confirm:true});}}>Reembolso TEST</button>}
+                    {inv.status==="OPEN" && !inv.stripeManaged && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>handleReconcile(inv)}>Conciliar pago</button>}
                     {process.env.NODE_ENV==="development" && inv.managed && inv.status==="OPEN" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>billingAction({action:"test_checkout",invoiceId:inv.id})}>Stripe TEST</button>}
                   </div>
                 </div>

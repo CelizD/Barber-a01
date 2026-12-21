@@ -1,5 +1,6 @@
 "use client";
 
+import { OwnerSaasBillingPanel } from "./OwnerSaasBillingPanel";
 import { CommercialUsagePanel } from "./CommercialUsagePanel";
 import type { CommercialUsage } from "@/modules/billing/commercial-access";
 import type { CommercialEntitlements } from "@/modules/billing/commercial-catalog";
@@ -862,7 +863,7 @@ export function OwnerDashboardClient({
         </div>
       )}
 
-      {tab === "plan" && !isReception && <CommercialUsagePanel initialUsage={commercialUsage} initialEntitlements={commercialEntitlements} />}
+      {tab === "plan" && !isReception && <><CommercialUsagePanel initialUsage={commercialUsage} initialEntitlements={commercialEntitlements} /><OwnerSaasBillingPanel /></>}
       {tab === "permissions" && !isReception && <TeamPermissionsPanel />}
       {tab === "audit" && !isReception && <TenantAuditPanel />}
 
