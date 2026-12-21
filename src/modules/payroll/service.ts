@@ -69,6 +69,7 @@ export async function getPayrollReport(params: {
     .where(
       and(
         eq(posSales.tenantId, params.tenantId),
+        params.barberId ? eq(posSales.barberId, params.barberId) : undefined,
         eq(posSales.paymentStatus, "PAID"),
         gte(posSales.createdAt, periodStart),
         lte(posSales.createdAt, periodEnd),
@@ -168,7 +169,7 @@ export async function listRecentPayouts(tenantId: string) {
       paidAt: payrollPayouts.paidAt,
     })
     .from(payrollPayouts)
-    .innerJoin(barbers, eq(payrollPayouts.barberId, barbers.id))
+    .innerJoin(barbers, and(eq(payrollPayouts.barberId, barbers.id), eq(payrollPayouts.tenantId, barbers.tenantId)))
     .where(eq(payrollPayouts.tenantId, tenantId))
     .orderBy(desc(payrollPayouts.paidAt))
     .limit(30);

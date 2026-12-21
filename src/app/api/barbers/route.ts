@@ -59,7 +59,7 @@ export async function GET() {
       id: barbers.id,
       tenantId: barbers.tenantId,
       branchId: barbers.branchId,
-      userId: barbers.userId,
+      userId: users.id,
       displayName: barbers.displayName,
       avatarUrl: barbers.avatarUrl,
       specialty: barbers.specialty,
@@ -70,7 +70,7 @@ export async function GET() {
       email: users.email,
     })
     .from(barbers)
-    .leftJoin(users, eq(barbers.userId, users.id))
+    .leftJoin(users, and(eq(barbers.userId, users.id), eq(barbers.tenantId, users.tenantId), eq(users.role, "BARBER")))
     .where(eq(barbers.tenantId, auth.session.tenantId));
 
   return NextResponse.json({
@@ -119,7 +119,8 @@ export async function POST(request: Request) {
       .from(branches)
       .where(and(eq(branches.id, parsed.data.branchId), eq(branches.tenantId, tenantId)))
       .limit(1);
-    resolvedBranchId = chosenBranch?.id ?? null;
+    if (!chosenBranch) return NextResponse.json({ error: "Sucursal no encontrada" }, { status: 404 });
+    resolvedBranchId = chosenBranch.id;
   }
   if (!resolvedBranchId) {
     const [primaryBranch] = await db
@@ -230,6 +231,6 @@ export async function POST(request: Request) {
             }
           : null,
     },
-    { status: 201 },
+    { status: 201, headers: { "Cache-Control": "no-store" } },
   );
 }

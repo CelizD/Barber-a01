@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { barbers, barberSchedules } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { recordAuditLog } from "@/lib/audit";
 
 const daySchema = z.object({
@@ -28,6 +29,13 @@ export async function GET(
   }
 
   const { id: barberId } = await context.params;
+  if (!z.string().uuid().safeParse(barberId).success) return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
+  if (auth.session.role === "BARBER" && await resolveActiveBarberId(auth.session) !== barberId) {
+    return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
+  }
+  const [barber] = await db.select({ id: barbers.id }).from(barbers)
+    .where(and(eq(barbers.id, barberId), eq(barbers.tenantId, auth.session.tenantId))).limit(1);
+  if (!barber) return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   const rows = await db
     .select()
     .from(barberSchedules)
@@ -53,6 +61,7 @@ export async function PUT(
   }
 
   const { id: barberId } = await context.params;
+  if (!z.string().uuid().safeParse(barberId).success) return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   const [barber] = await db
     .select({ id: barbers.id })
     .from(barbers)
@@ -88,6 +97,7 @@ export async function PUT(
         .where(
           and(
             eq(barberSchedules.barberId, barberId),
+            eq(barberSchedules.tenantId, tenantId),
             eq(barberSchedules.dayOfWeek, d.dayOfWeek),
           ),
         )
@@ -101,7 +111,7 @@ export async function PUT(
             endTime: d.endTime,
             isWorking: d.isWorking,
           })
-          .where(eq(barberSchedules.id, existing[0].id));
+          .where(and(eq(barberSchedules.id, existing[0].id), eq(barberSchedules.tenantId, tenantId)));
       } else {
         await tx.insert(barberSchedules).values({
           tenantId,

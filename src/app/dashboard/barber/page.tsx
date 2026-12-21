@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { getBarberRankings } from "@/modules/reviews/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { BarberDashboardClient } from "@/components/dashboard/BarberDashboardClient";
@@ -20,10 +21,13 @@ export default async function BarberDashboardPage() {
     .where(eq(tenants.id, session.tenantId))
     .limit(1);
 
+  const barberId = await resolveActiveBarberId(session);
+  if (!barberId) redirect("/login");
+
   const [barber] = await db
     .select()
     .from(barbers)
-    .where(eq(barbers.userId, session.sub))
+    .where(and(eq(barbers.id, barberId), eq(barbers.tenantId, session.tenantId), eq(barbers.userId, session.sub), eq(barbers.isActive, true)))
     .limit(1);
 
   if (!tenant || !barber) redirect("/login");
@@ -41,9 +45,9 @@ export default async function BarberDashboardPage() {
         serviceName: services.name,
       })
       .from(appointments)
-      .innerJoin(clients, eq(appointments.clientId, clients.id))
-      .innerJoin(services, eq(appointments.serviceId, services.id))
-      .where(eq(appointments.barberId, barber.id))
+      .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
+      .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
+      .where(and(eq(appointments.barberId, barber.id), eq(appointments.tenantId, tenant.id)))
       .orderBy(desc(appointments.startsAt))
       .limit(40),
     getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),

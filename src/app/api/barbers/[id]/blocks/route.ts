@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { barbers, timeBlocks } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { recordAuditLog } from "@/lib/audit";
 
 const blockSchema = z.object({
@@ -24,6 +25,7 @@ export async function POST(
   }
 
   const { id: barberId } = await context.params;
+  if (!z.string().uuid().safeParse(barberId).success) return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   const [barber] = await db
     .select()
     .from(barbers)
@@ -33,7 +35,7 @@ export async function POST(
   if (!barber) {
     return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   }
-  if (auth.session.role === "BARBER" && barber.userId !== auth.session.sub) {
+  if (auth.session.role === "BARBER" && await resolveActiveBarberId(auth.session) !== barber.id) {
     return NextResponse.json({ error: "Solo puedes bloquear tu propia agenda" }, { status: 403 });
   }
 

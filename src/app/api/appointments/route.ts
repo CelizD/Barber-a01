@@ -3,27 +3,20 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER", "SUPER_ADMIN"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
   if ("error" in auth) return auth.error;
 
   const { session } = auth;
-  if (!session.tenantId && session.role !== "SUPER_ADMIN") {
+  if (!session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
-  let barberFilterId: string | null = null;
-  if (session.role === "BARBER") {
-    const [b] = await db
-      .select({ id: barbers.id })
-      .from(barbers)
-      .where(eq(barbers.userId, session.sub))
-      .limit(1);
-    barberFilterId = b?.id ?? null;
-    if (!barberFilterId) {
-      return NextResponse.json({ appointments: [] });
-    }
+  const barberFilterId = session.role === "BARBER" ? await resolveActiveBarberId(session) : null;
+  if (session.role === "BARBER" && !barberFilterId) {
+    return NextResponse.json({ error: "Perfil de barbero no disponible" }, { status: 403 });
   }
 
   const rows = await db
@@ -48,12 +41,12 @@ export async function GET() {
       durationMinutes: services.durationMinutes,
     })
     .from(appointments)
-    .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-    .innerJoin(clients, eq(appointments.clientId, clients.id))
-    .innerJoin(services, eq(appointments.serviceId, services.id))
+    .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+    .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
+    .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
     .where(
       and(
-        session.tenantId ? eq(appointments.tenantId, session.tenantId) : undefined,
+        eq(appointments.tenantId, session.tenantId),
         barberFilterId ? eq(appointments.barberId, barberFilterId) : undefined,
       ),
     )

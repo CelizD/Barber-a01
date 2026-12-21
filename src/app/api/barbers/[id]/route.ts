@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { barbers, tenants, users } from "@/db/schema";
+import { barbers, branches, revokedSessions, tenants, users, userSessions } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
 import { recordAuditLog } from "@/lib/audit";
@@ -41,6 +41,25 @@ function getSaasLoginUrl(): string {
   return `https://${host}/login`;
 }
 
+// Update only the verified operator account and revoke its registered sessions in the same transaction.
+async function updateLinkedBarberAccount(userId: string, tenantId: string, values: { passwordHash?: string; isActive?: boolean }, revoke: boolean): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [updated] = await tx.update(users).set({ ...values, updatedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId), eq(users.role, "BARBER")))
+      .returning({ id: users.id });
+    if (!updated) return false;
+    if (revoke) {
+      const active = await tx.update(userSessions).set({ revokedAt: new Date() })
+        .where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)))
+        .returning({ jti: userSessions.jti, expiresAt: userSessions.expiresAt });
+      if (active.length) await tx.insert(revokedSessions).values(active.map((row) => ({
+        jti: row.jti, userId, expiresAt: row.expiresAt,
+      }))).onConflictDoNothing();
+    }
+    return true;
+  });
+}
+
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -53,6 +72,7 @@ export async function PATCH(
 
   const { id } = await context.params;
   const tenantId = auth.session.tenantId;
+  if (!z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   const body = await request.json();
   const parsed = patchBarberSchema.safeParse(body);
   if (!parsed.success) {
@@ -70,6 +90,11 @@ export async function PATCH(
   }
 
   const { accountEmail, resetPassword, newPassword, ...barberFields } = parsed.data;
+  if (barberFields.branchId) {
+    const [branch] = await db.select({ id: branches.id }).from(branches)
+      .where(and(eq(branches.id, barberFields.branchId), eq(branches.tenantId, tenantId))).limit(1);
+    if (!branch) return NextResponse.json({ error: "Sucursal no encontrada" }, { status: 404 });
+  }
   let linkedUserId = existing.userId;
   let linkedEmail: string | null = null;
   let issuedPassword: string | null = null;
@@ -78,9 +103,10 @@ export async function PATCH(
     const [linkedUser] = await db
       .select({ id: users.id, email: users.email })
       .from(users)
-      .where(eq(users.id, existing.userId))
+      .where(and(eq(users.id, existing.userId), eq(users.tenantId, tenantId), eq(users.role, "BARBER")))
       .limit(1);
-    linkedEmail = linkedUser?.email ?? null;
+    if (!linkedUser) return NextResponse.json({ error: "La cuenta vinculada al barbero no es válida" }, { status: 409 });
+    linkedEmail = linkedUser.email;
   }
 
   // Create a login account for an existing barber that didn't have one
@@ -113,17 +139,13 @@ export async function PATCH(
     linkedEmail = createdUser.email;
   } else if (existing.userId && (resetPassword || newPassword)) {
     issuedPassword = newPassword?.trim() || generateStrongPassword();
-    await db
-      .update(users)
-      .set({ passwordHash: hashPassword(issuedPassword), updatedAt: new Date() })
-      .where(eq(users.id, existing.userId));
+    const success = await updateLinkedBarberAccount(existing.userId, tenantId, { passwordHash: hashPassword(issuedPassword) }, true);
+    if (!success) return NextResponse.json({ error: "La cuenta vinculada al barbero no es válida" }, { status: 409 });
   }
 
   if (linkedUserId && barberFields.isActive !== undefined) {
-    await db
-      .update(users)
-      .set({ isActive: barberFields.isActive, updatedAt: new Date() })
-      .where(eq(users.id, linkedUserId));
+    const success = await updateLinkedBarberAccount(linkedUserId, tenantId, { isActive: barberFields.isActive }, !barberFields.isActive);
+    if (!success) return NextResponse.json({ error: "La cuenta vinculada al barbero no es válida" }, { status: 409 });
   }
 
   const updatePayload: Record<string, unknown> = { ...barberFields };
@@ -180,5 +202,5 @@ export async function PATCH(
             specialty: updated.specialty,
           }
         : null,
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }
