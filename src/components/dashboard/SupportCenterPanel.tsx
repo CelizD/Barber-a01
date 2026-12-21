@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Headphones, MessageSquare, Send } from "lucide-react";
+import { Headphones, MessageSquare, Send } from "lucide-react";
 
 type Ticket = {
   id: string; subject: string; category: string; priority: string; status: string;
@@ -12,8 +12,8 @@ type Message = { id: string; senderRole: string; body: string; createdAt: string
 async function readJson(response: Response) {
   const raw = await response.text();
   if (!raw) throw new Error(`El servidor respondió sin contenido (HTTP ${response.status}).`);
-  let data: any;
-  try { data = JSON.parse(raw); } catch { throw new Error(`Respuesta inválida del servidor (HTTP ${response.status}).`); }
+  let data: { error?: string };
+  try { data = JSON.parse(raw) as { error?: string }; } catch { throw new Error(`Respuesta inválida del servidor (HTTP ${response.status}).`); }
   if (!response.ok) throw new Error(data.error || `Error HTTP ${response.status}`);
   return data;
 }
