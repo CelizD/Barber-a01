@@ -5,7 +5,7 @@ import { appointments, barbers, clients, services } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "BARBER", "SUPER_ADMIN"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER", "SUPER_ADMIN"]);
   if ("error" in auth) return auth.error;
 
   const { session } = auth;

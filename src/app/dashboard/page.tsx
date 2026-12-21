@@ -14,6 +14,8 @@ export default async function DashboardIndexPage() {
       redirect("/dashboard/admin");
     case "OWNER":
       redirect("/dashboard/owner");
+    case "RECEPTIONIST":
+      redirect("/dashboard/reception");
     case "BARBER":
       redirect("/dashboard/barber");
     case "CLIENT":

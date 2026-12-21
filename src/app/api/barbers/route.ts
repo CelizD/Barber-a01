@@ -1,9 +1,19 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { barbers, barberSchedules, barberServices, branches, services } from "@/db/schema";
+import {
+  barbers,
+  barberSchedules,
+  barberServices,
+  branches,
+  services,
+  tenants,
+  users,
+} from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { hashPassword } from "@/lib/auth/password";
 import { recordAuditLog } from "@/lib/audit";
 
 const createBarberSchema = z.object({
@@ -11,21 +21,64 @@ const createBarberSchema = z.object({
   specialty: z.string().min(2).max(160),
   bio: z.string().max(400).optional(),
   commissionRate: z.number().int().min(0).max(100).default(40),
+  branchId: z.string().uuid().optional().nullable(),
+  email: z.string().email().optional().or(z.literal("")),
+  password: z.string().min(6).max(120).optional().or(z.literal("")),
 });
 
+function generateStrongTeamPassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%*";
+  const all = upper + lower + digits + symbols;
+  const pick = (pool: string) => pool[randomBytes(1)[0] % pool.length];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  for (let i = 0; i < 8; i++) chars.push(pick(all));
+  return chars.sort(() => (randomBytes(1)[0] % 3) - 1).join("");
+}
+
+function getSaasLoginUrl(): string {
+  const host = (process.env.SAAS_APP_HOST || process.env.APP_URL || "barber.vorantheus.com")
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  return `https://${host}/login`;
+}
+
 export async function GET() {
-  const auth = await requireRole(["OWNER", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
   const rows = await db
-    .select()
+    .select({
+      id: barbers.id,
+      tenantId: barbers.tenantId,
+      branchId: barbers.branchId,
+      userId: barbers.userId,
+      displayName: barbers.displayName,
+      avatarUrl: barbers.avatarUrl,
+      specialty: barbers.specialty,
+      bio: barbers.bio,
+      commissionRate: barbers.commissionRate,
+      isActive: barbers.isActive,
+      createdAt: barbers.createdAt,
+      email: users.email,
+    })
     .from(barbers)
+    .leftJoin(users, eq(barbers.userId, users.id))
     .where(eq(barbers.tenantId, auth.session.tenantId));
 
-  return NextResponse.json({ barbers: rows });
+  return NextResponse.json({
+    barbers: rows.map((r) => ({
+      ...r,
+      email: r.email ?? null,
+      hasAccount: Boolean(r.userId),
+    })),
+  });
 }
 
 export async function POST(request: Request) {
@@ -42,17 +95,65 @@ export async function POST(request: Request) {
   }
 
   const tenantId = auth.session.tenantId;
-  const [primaryBranch] = await db
-    .select({ id: branches.id })
-    .from(branches)
-    .where(and(eq(branches.tenantId, tenantId), eq(branches.isPrimary, true)))
-    .limit(1);
+  const normalizedEmail = parsed.data.email?.trim().toLowerCase() || null;
+
+  if (normalizedEmail) {
+    const [existingUser] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, normalizedEmail))
+      .limit(1);
+    if (existingUser) {
+      return NextResponse.json(
+        { error: "Ese correo electrónico ya está registrado en el sistema." },
+        { status: 409 },
+      );
+    }
+  }
+
+  let resolvedBranchId: string | null = null;
+  if (parsed.data.branchId) {
+    const [chosenBranch] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(and(eq(branches.id, parsed.data.branchId), eq(branches.tenantId, tenantId)))
+      .limit(1);
+    resolvedBranchId = chosenBranch?.id ?? null;
+  }
+  if (!resolvedBranchId) {
+    const [primaryBranch] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(and(eq(branches.tenantId, tenantId), eq(branches.isPrimary, true)))
+      .limit(1);
+    resolvedBranchId = primaryBranch?.id ?? null;
+  }
+
+  let createdUserId: string | null = null;
+  let issuedPassword: string | null = null;
+
+  if (normalizedEmail) {
+    issuedPassword = parsed.data.password?.trim() || generateStrongTeamPassword();
+    const [createdUser] = await db
+      .insert(users)
+      .values({
+        tenantId,
+        email: normalizedEmail,
+        passwordHash: hashPassword(issuedPassword),
+        fullName: parsed.data.displayName.trim(),
+        role: "BARBER",
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    createdUserId = createdUser.id;
+  }
 
   const [created] = await db
     .insert(barbers)
     .values({
       tenantId,
-      branchId: primaryBranch?.id ?? null,
+      branchId: resolvedBranchId,
+      userId: createdUserId,
       displayName: parsed.data.displayName.trim(),
       specialty: parsed.data.specialty.trim(),
       bio: parsed.data.bio?.trim() || null,
@@ -86,14 +187,47 @@ export async function POST(request: Request) {
     });
   }
 
+  const [tenantRow] = await db
+    .select({ name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
   await recordAuditLog({
     tenantId,
     actorUserId: auth.session.sub,
     action: "BARBER_CREATED",
     entityType: "barber",
     entityId: created.id,
-    metadata: { displayName: created.displayName },
+    metadata: {
+      displayName: created.displayName,
+      hasAccount: Boolean(createdUserId),
+      email: normalizedEmail,
+    },
   });
 
-  return NextResponse.json({ barber: created }, { status: 201 });
+  return NextResponse.json(
+    {
+      barber: {
+        ...created,
+        email: normalizedEmail,
+        hasAccount: Boolean(createdUserId),
+      },
+      credentialsPackage:
+        normalizedEmail && issuedPassword
+          ? {
+              role: "BARBER",
+              roleLabel: "Barbero",
+              shopName: tenantRow?.name ?? "Barbería",
+              fullName: created.displayName,
+              email: normalizedEmail,
+              password: issuedPassword,
+              loginUrl: getSaasLoginUrl(),
+              commissionRate: created.commissionRate,
+              specialty: created.specialty,
+            }
+          : null,
+    },
+    { status: 201 },
+  );
 }

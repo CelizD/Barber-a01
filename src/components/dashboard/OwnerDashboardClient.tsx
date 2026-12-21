@@ -199,6 +199,7 @@ interface Props {
   initialPortfolioItems: PortfolioItemView[];
   initialFiscalProfile: FiscalProfileView | null;
   initialReceipts: ReceiptListItem[];
+  roleMode?: "OWNER" | "RECEPTIONIST";
 }
 
 type Tab =
@@ -244,7 +245,9 @@ export function OwnerDashboardClient({
   initialPortfolioItems,
   initialFiscalProfile,
   initialReceipts,
+  roleMode = "OWNER",
 }: Props) {
+  const isReception = roleMode === "RECEPTIONIST";
   const [tab, setTab] = useState<Tab>("agenda");
   const { setMobileNav } = useDashboardMobileNav();
   const [tenant, setTenant] = useState(initialTenant);
@@ -375,7 +378,7 @@ export function OwnerDashboardClient({
     { id: "portfolio", label: "Portafolio", icon: <Camera className="h-4 w-4" /> },
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
     { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
-    { id: "barbers", label: "Barberos", icon: <Scissors className="h-4 w-4" /> },
+    { id: "barbers", label: "Equipo (Barberos y Recepción)", icon: <Scissors className="h-4 w-4" /> },
     { id: "services", label: "Servicios", icon: <Sparkles className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
@@ -384,15 +387,20 @@ export function OwnerDashboardClient({
   ];
 
   useEffect(() => {
-    const mobileGroups: { title: string; ids: Tab[] }[] = [
-      { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
-      { title: "Caja y Finanzas", ids: ["pos", "receipts", "payroll", "inventory"] },
-      {
-        title: "Crecimiento y Clientes",
-        ids: ["memberships", "giftcards", "portfolio", "marketing", "clients", "rankings"],
-      },
-      { title: "Negocio y Equipo", ids: ["reports", "barbers", "services", "branches", "settings"] },
-    ];
+    const mobileGroups: { title: string; ids: Tab[] }[] = isReception
+      ? [
+          { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
+          { title: "Caja y Atención", ids: ["pos", "receipts", "clients", "memberships", "giftcards"] },
+        ]
+      : [
+          { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
+          { title: "Caja y Finanzas", ids: ["pos", "receipts", "payroll", "inventory"] },
+          {
+            title: "Crecimiento y Clientes",
+            ids: ["memberships", "giftcards", "portfolio", "marketing", "clients", "rankings"],
+          },
+          { title: "Negocio y Equipo", ids: ["reports", "barbers", "services", "branches", "settings"] },
+        ];
 
     setMobileNav({
       activeId: tab,
@@ -412,7 +420,7 @@ export function OwnerDashboardClient({
 
     return () => setMobileNav(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, lowStockCount]);
+  }, [tab, lowStockCount, isReception]);
 
   return (
     <div className="space-y-6">
@@ -545,9 +553,14 @@ export function OwnerDashboardClient({
         </section>
       )}
 
-      {/* TAB: BARBERS */}
-      {tab === "barbers" && (
-        <BarbersPanel initialBarbers={barbers} onBarbersChanged={setBarbers} />
+      {/* TAB: BARBERS & RECEPTION TEAM */}
+      {tab === "barbers" && !isReception && (
+        <BarbersPanel
+          tenantSlug={tenant.slug}
+          branches={initialBranchesData.branches}
+          initialBarbers={barbers}
+          onBarbersChanged={setBarbers}
+        />
       )}
 
       {/* TAB: SERVICES */}
