@@ -33,7 +33,7 @@ export function SaasSignupClient({
   initialReferralCode?: string;
 }) {
   const router = useRouter();
-  const [cycle, setCycle] = useState<BillingCycle>("ANNUAL");
+  const [cycle, setCycle] = useState<BillingCycle>("MONTHLY");
   const [planCode, setPlanCode] = useState(
     plans.some((p) => p.code === initialPlan) ? initialPlan : (plans[0]?.code ?? "pro"),
   );
@@ -198,7 +198,7 @@ export function SaasSignupClient({
 
                 <p className="text-xs text-[#86868b] mt-1 tabular-nums">
                   {cycle === "MONTHLY"
-                    ? "Cobro mensual tras 7 días gratis"
+                    ? `Cobro mensual tras ${trialDays} días gratis`
                     : `Total ${q.months} meses: ${formatCurrency(q.billedTotalCents, p.currency, locale)}`}
                 </p>
                 {q.savingsCents > 0 && (
@@ -213,7 +213,7 @@ export function SaasSignupClient({
                     Hasta {p.maxBarbers} barberos · {p.maxBranches}{" "}
                     {p.maxBranches === 1 ? "sucursal" : "sucursales"}
                   </li>
-                  {p.features.slice(0, 4).map((f) => (
+                  {p.features.map((f) => (
                     <li key={f} className="flex items-center gap-2">
                       <Check className="h-3.5 w-3.5 text-[#d4b06a]" />
                       {f}

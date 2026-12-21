@@ -50,6 +50,7 @@ export async function POST(request: Request) {
         email,
         passwordHash: hashPassword(parsed.data.password),
         fullName,
+        phone: parsed.data.phone?.trim() || null,
         role: "CLIENT",
         isActive: true,
       })

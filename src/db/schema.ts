@@ -104,6 +104,7 @@ export const users = pgTable(
     email: varchar("email", { length: 180 }).notNull().unique(),
     passwordHash: text("password_hash").notNull(),
     fullName: varchar("full_name", { length: 140 }).notNull(),
+    phone: varchar("phone", { length: 32 }),
     role: varchar("role", { length: 24 }).$type<UserRole>().notNull(),
     staffRole: varchar("staff_role", { length: 24 }).$type<StaffRole>(),
     isActive: boolean("is_active").notNull().default(true),

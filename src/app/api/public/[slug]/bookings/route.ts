@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { clients } from "@/db/schema";
+import { clients, users } from "@/db/schema";
+import { normalizePhone } from "@/lib/format";
 import { getSession } from "@/lib/auth/session";
 import {
   buildPublicBookingUrl,
@@ -62,11 +63,18 @@ export async function POST(
     // If the user is signed in as CLIENT, link the client record and emit a booking notification
     const session = await getSession();
     if (session?.role === "CLIENT") {
-      if (!result.client.userId) {
+      // A matching phone/email in a legacy CRM record is not proof of ownership.
+      // Never link historical records automatically.
+      const ownContact = parsed.data.clientEmail?.trim().toLowerCase() === session.email.trim().toLowerCase();
+      if (ownContact) {
+        await db.update(users).set({ phone: normalizePhone(parsed.data.clientPhone) })
+          .where(and(eq(users.id, session.sub), eq(users.role, "CLIENT"), isNull(users.phone))).catch(() => undefined);
+      }
+      if (ownContact && !result.recognizedReturningClient && !result.client.userId) {
         await db
           .update(clients)
           .set({ userId: session.sub })
-          .where(eq(clients.id, result.client.id));
+          .where(and(eq(clients.id, result.client.id), eq(clients.tenantId, result.tenant.id), isNull(clients.userId))).catch(() => undefined);
       }
       await createClientNotification({
         userId: session.sub,
