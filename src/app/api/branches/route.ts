@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import {
@@ -45,6 +46,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ branch }, { status: 201 });
   } catch (err) {
+    const limit = commercialLimitMessage(err);
+    if (limit) return NextResponse.json({ error: limit }, { status: 403 });
     if (err instanceof BranchLimitError) {
       return NextResponse.json({ error: err.message }, { status: 403 });
     }

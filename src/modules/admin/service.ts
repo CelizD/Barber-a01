@@ -181,12 +181,16 @@ export async function updateTenantSubscription(params: {
 
   const nextEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-  await db
+  const subscription = await db.transaction(async tx => {
+    const [target] = await tx.select({ id: tenants.id }).from(tenants)
+      .where(eq(tenants.id, params.tenantId)).for("update").limit(1);
+    if (!target) throw new Error("Barbería no encontrada");
+  await tx
     .update(tenants)
     .set({ planId: plan.id, updatedAt: new Date() })
     .where(eq(tenants.id, params.tenantId));
 
-  const [existing] = await db
+  const [existing] = await tx
     .select()
     .from(saasSubscriptions)
     .where(eq(saasSubscriptions.tenantId, params.tenantId))
@@ -194,7 +198,7 @@ export async function updateTenantSubscription(params: {
 
   let subscription;
   if (existing) {
-    [subscription] = await db
+    [subscription] = await tx
       .update(saasSubscriptions)
       .set({
         planId: plan.id,
@@ -204,7 +208,7 @@ export async function updateTenantSubscription(params: {
       .where(eq(saasSubscriptions.id, existing.id))
       .returning();
   } else {
-    [subscription] = await db
+    [subscription] = await tx
       .insert(saasSubscriptions)
       .values({
         tenantId: params.tenantId,
@@ -214,6 +218,9 @@ export async function updateTenantSubscription(params: {
       })
       .returning();
   }
+
+    return subscription;
+  });
 
   await recordAuditLog({
     tenantId: params.tenantId,

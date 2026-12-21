@@ -46,7 +46,7 @@ export async function createTenantBranch(params: {
 
   if (activeCount >= maxBranches) {
     throw new BranchLimitError(
-      `Tu plan ${planName} permite máximo ${maxBranches} sucursal(es). Actualiza a Enterprise para activar multi-sucursal.`,
+      `Tu plan ${planName} permite máximo ${maxBranches} sucursal(es). Desactiva una sucursal o cambia de plan.`,
     );
   }
 

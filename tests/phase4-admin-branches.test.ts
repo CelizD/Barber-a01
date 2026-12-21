@@ -72,30 +72,23 @@ describe("Phase 4: Crypto, Impersonation JWT, SaaS Billing & Multi-Branch Limits
     flagshipTenantId = tenant.id;
     superAdminId = admin.id;
 
-    // On Pro plan (maxBranches = 1), adding a 2nd branch must fail with BranchLimitError
-    await expect(
-      createTenantBranch({
-        tenantId: tenant.id,
-        actorUserId: admin.id,
-        name: "Sucursal Condesa Test",
-      }),
-    ).rejects.toBeInstanceOf(BranchLimitError);
-
-    // Upgrade to Enterprise (maxBranches = 10) -> creating 2nd branch succeeds
-    await updateTenantSubscription({
-      tenantId: tenant.id,
-      planCode: "enterprise",
-      actorAdminId: admin.id,
-    });
-
+    // Pro now permits two branches; the third must fail.
     const secondBranch = await createTenantBranch({
-      tenantId: tenant.id,
-      actorUserId: admin.id,
-      name: "Sucursal Condesa Test",
-      address: "Av. Amsterdam 120, CDMX",
+      tenantId: tenant.id, actorUserId: admin.id, name: "Sucursal Condesa Test",
     });
     createdBranchIds.push(secondBranch.id);
-    expect(secondBranch.name).toBe("Sucursal Condesa Test");
+    await expect(createTenantBranch({
+      tenantId: tenant.id, actorUserId: admin.id, name: "Sucursal extra",
+    })).rejects.toBeInstanceOf(BranchLimitError);
+
+    await updateTenantSubscription({
+      tenantId: tenant.id, planCode: "enterprise", actorAdminId: admin.id,
+    });
+    const thirdBranch = await createTenantBranch({
+      tenantId: tenant.id, actorUserId: admin.id, name: "Sucursal Amsterdam Test",
+    });
+    createdBranchIds.push(thirdBranch.id);
+    expect(thirdBranch.name).toBe("Sucursal Amsterdam Test");
 
     // Issue SaaS invoice & check global metrics
     const invoice = await issueTenantInvoice({

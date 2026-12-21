@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { saasPlans } from "@/db/schema";
 import { formatCurrency } from "@/lib/format";
@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 export default async function HomePage() {
-  const plans = await db.select().from(saasPlans).orderBy(asc(saasPlans.priceCents));
+  const plans = await db.select().from(saasPlans).where(eq(saasPlans.signupAvailable, true)).orderBy(asc(saasPlans.priceCents));
   return (
     <div className="min-h-screen flex flex-col">
       <header className="apple-nav sticky top-0 z-30">
@@ -221,6 +221,8 @@ export default async function HomePage() {
                 <h3 className="text-xl font-semibold">{plan.name}</h3>
                 <p className="my-4 text-3xl font-semibold text-[#d4b06a]">{formatCurrency(plan.priceCents, plan.currency)} <span className="text-sm text-[#a19d94]">{plan.currency} / mes</span></p>
                 <p className="text-sm">Hasta {plan.maxBarbers} barberos · {plan.maxBranches} {plan.maxBranches === 1 ? "sucursal" : "sucursales"}</p>
+                {plan.maxReceptionists !== null && <p className="text-sm">Hasta {plan.maxReceptionists} cuentas de recepción</p>}
+                {plan.photoStorageGb !== null && <p className="mt-1 text-xs text-[#a19d94]">Almacenamiento previsto: {plan.photoStorageGb} GB (próximamente)</p>}
                 <ul className="my-5 space-y-2 text-sm text-[#a19d94]">
                   {plan.featuresJson.map(feature => <li key={feature}>✓ {feature}</li>)}
                 </ul>

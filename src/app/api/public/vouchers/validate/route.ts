@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { saasPlans } from "@/db/schema";
@@ -36,9 +36,10 @@ export async function POST(request: Request) {
       const [plan] = await db
         .select()
         .from(saasPlans)
-        .where(eq(saasPlans.code, parsed.data.planCode))
+        .where(and(eq(saasPlans.code, parsed.data.planCode), eq(saasPlans.signupAvailable, true)))
         .limit(1);
-      if (plan) {
+      if (!plan) return NextResponse.json({ error: "Plan no disponible." }, { status: 404 });
+      {
         const quote = calculateCycleQuote(plan.priceCents, parsed.data.billingCycle);
         const applied = applyVoucherToQuote(quote, result.voucher);
         benefitSummary = applied.summary;
