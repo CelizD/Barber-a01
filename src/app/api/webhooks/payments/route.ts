@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -7,11 +6,13 @@ import {
   appointments,
   paymentWebhookEvents,
   posSales,
+  posPaymentLinks,
   saasInvoices,
   tenants,
 } from "@/db/schema";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
 import { recordAuditLog } from "@/lib/audit";
+import { getVerifiedMercadoPagoPayment, MercadoPagoError, verifyMercadoPagoSignature } from "@/lib/integrations/mercadopago";
 
 class WebhookValidationError extends Error {
   status: number;
@@ -22,14 +23,6 @@ class WebhookValidationError extends Error {
   }
 }
 
-function safeEqualSecret(provided: string | null, expected: string): boolean {
-  if (!provided) return false;
-  const a = Buffer.from(provided, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
 async function processVerifiedPaymentEvent(params: {
   provider: "stripe" | "mercadopago";
   eventId: string;
@@ -37,6 +30,7 @@ async function processVerifiedPaymentEvent(params: {
   referenceType: string;
   referenceId: string;
   paidAmountCents: number;
+  externalId?: string;
   currency: string;
 }): Promise<{ duplicate: boolean; settled: boolean }> {
   if (typeof params.eventId !== "string" || !params.eventId || params.eventId.length > 180 ||
@@ -89,14 +83,17 @@ async function processVerifiedPaymentEvent(params: {
           422,
         );
       }
-      if (params.paidAmountCents < row.appt.depositCents) {
-        throw new WebhookValidationError("Monto pagado menor al anticipo requerido", 422);
+      if (params.paidAmountCents !== row.appt.depositCents) {
+        throw new WebhookValidationError("Monto pagado no coincide con el anticipo requerido", 422);
       }
 
-      await tx
-        .update(appointments)
+      // A late or repeated deposit must never revive a cancelled booking.
+      if (row.appt.depositCents <= 0) throw new WebhookValidationError("Anticipo inválido", 422);
+      const [updated] = await tx.update(appointments)
         .set({ depositStatus: "PAID", status: "CONFIRMED", updatedAt: new Date() })
-        .where(eq(appointments.id, row.appt.id));
+        .where(and(eq(appointments.id, row.appt.id), eq(appointments.depositStatus, "PENDING"), eq(appointments.status, "PENDING")))
+        .returning({ id: appointments.id });
+      if (!updated) return { duplicate: false, settled: false };
     } else if (params.referenceType === "pos_sale") {
       const [row] = await tx
         .select({
@@ -120,6 +117,13 @@ async function processVerifiedPaymentEvent(params: {
       }
 
       await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, row.sale.tenantId)).for("update");
+      const [binding] = await tx.select().from(posPaymentLinks).where(eq(posPaymentLinks.saleId, row.sale.id)).limit(1);
+      if (binding && (binding.tenantId !== row.sale.tenantId || binding.provider !== params.provider ||
+          binding.externalId !== params.externalId || binding.amountCents !== params.paidAmountCents ||
+          binding.currency !== normalizedCurrency))
+        throw new WebhookValidationError("El enlace de pago no coincide con la venta", 422);
+      // Legacy links have no provider binding. They may settle only from authenticated provider
+      // events, but must not be automatically expired or reversed.
       const [paid] = await tx.update(posSales).set({ paymentStatus: "PAID" })
         .where(and(eq(posSales.id, row.sale.id), eq(posSales.tenantId, row.sale.tenantId), eq(posSales.paymentStatus, "PENDING_LINK"))).returning({ id: posSales.id });
       await tx.update(paymentWebhookEvents).set({ processedAt: new Date() }).where(eq(paymentWebhookEvents.id, inserted[0].id));
@@ -137,14 +141,16 @@ async function processVerifiedPaymentEvent(params: {
       if (inv.currency.toUpperCase() !== normalizedCurrency) {
         throw new WebhookValidationError("Moneda de factura SaaS no coincide", 422);
       }
-      if (params.paidAmountCents < inv.amountCents) {
-        throw new WebhookValidationError("Monto pagado menor al total de la factura SaaS", 422);
+      if (params.paidAmountCents !== inv.amountCents) {
+        throw new WebhookValidationError("Monto pagado no coincide con el total de la factura SaaS", 422);
       }
 
-      await tx
-        .update(saasInvoices)
+      if (inv.amountCents <= 0) throw new WebhookValidationError("Factura sin importe pendiente", 422);
+      const [paid] = await tx.update(saasInvoices)
         .set({ status: "PAID", paidAt: new Date() })
-        .where(eq(saasInvoices.id, inv.id));
+        .where(and(eq(saasInvoices.id, inv.id), eq(saasInvoices.status, "OPEN")))
+        .returning({ id: saasInvoices.id });
+      if (!paid) return { duplicate: false, settled: false };
     } else {
       throw new WebhookValidationError("Tipo de referencia de pago no soportado", 400);
     }
@@ -191,6 +197,7 @@ export async function POST(request: Request) {
       type?: string;
       data?: {
         object?: {
+          id?: string;
           payment_status?: string;
           amount_total?: number;
           currency?: string;
@@ -237,6 +244,7 @@ export async function POST(request: Request) {
           referenceId: refId,
           paidAmountCents: obj.amount_total,
           currency: obj.currency,
+          externalId: obj.id,
         });
         return NextResponse.json({ received: true, provider: "stripe", ...result });
       } catch (err) {
@@ -250,64 +258,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ received: true, provider: "stripe", ignored: true });
   }
 
-  // 2. MercadoPago webhook (strict secret required; fail closed if missing)
-  const expectedSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim();
-  if (!expectedSecret) {
-    return NextResponse.json(
-      { error: "MERCADOPAGO_WEBHOOK_SECRET no configurado en servidor" },
-      { status: 503 },
-    );
-  }
-  const providedSecret = request.headers.get("x-webhook-secret");
-  if (!safeEqualSecret(providedSecret, expectedSecret)) {
-    return NextResponse.json({ error: "Webhook secret inválido" }, { status: 401 });
-  }
-
+  // 2. Mercado Pago authenticates the resource id. Never trust status, amount,
+  // reference or currency from the incoming JSON.
+  const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim();
+  if (!secret) return NextResponse.json({ error: "Firma Mercado Pago no configurada" }, { status: 503 });
+  const paymentId = verifyMercadoPagoSignature(request, secret);
+  if (!paymentId) return NextResponse.json({ error: "Firma Mercado Pago inválida" }, { status: 401 });
+  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
+  if (!accessToken) return NextResponse.json({ error: "Mercado Pago no configurado" }, { status: 503 });
   try {
-    const payload = JSON.parse(rawBody) as {
-      id?: string | number;
-      external_reference?: string;
-      status?: string;
-      transaction_amount?: number;
-      currency_id?: string;
-    };
-
-    const eventId = payload.id ? String(payload.id) : "";
-    if (!eventId) {
-      return NextResponse.json({ error: "Evento MercadoPago sin id" }, { status: 400 });
-    }
-
-    if (payload.external_reference && payload.status === "approved") {
-      const [refType, refId] = payload.external_reference.split(":");
-      if (
-        !refType ||
-        !refId ||
-        typeof payload.transaction_amount !== "number" ||
-        !payload.currency_id
-      ) {
-        return NextResponse.json(
-          { error: "Referencia, monto o moneda faltantes en evento MercadoPago" },
-          { status: 400 },
-        );
-      }
-
-      const result = await processVerifiedPaymentEvent({
-        provider: "mercadopago",
-        eventId,
-        eventType: "payment.approved",
-        referenceType: refType,
-        referenceId: refId,
-        paidAmountCents: Math.round(payload.transaction_amount * 100),
-        currency: payload.currency_id,
-      });
-      return NextResponse.json({ received: true, provider: "mercadopago", ...result });
-    }
-
-    return NextResponse.json({ received: true, provider: "mercadopago", ignored: true });
+    const payment = await getVerifiedMercadoPagoPayment(paymentId, accessToken);
+    if (!payment) return NextResponse.json({ received: true, provider: "mercadopago", ignored: true });
+    const result = await processVerifiedPaymentEvent({ ...payment, provider: "mercadopago", eventType: "payment.approved" });
+    return NextResponse.json({ received: true, provider: "mercadopago", ...result });
   } catch (err) {
-    if (err instanceof WebhookValidationError) {
+    if (err instanceof WebhookValidationError || err instanceof MercadoPagoError)
       return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    return NextResponse.json({ error: "Payload webhook inválido" }, { status: 400 });
+    return NextResponse.json({ error: "No se pudo procesar el pago; reintentar" }, { status: 503 });
   }
 }

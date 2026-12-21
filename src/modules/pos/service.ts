@@ -11,6 +11,7 @@ import {
   inventoryMovements,
   inventoryProducts,
   posSaleItems,
+  posPaymentLinks,
   posSales,
   paymentWebhookEvents,
   services,
@@ -289,6 +290,13 @@ export async function createPosSale(params: {
         cashierUserId: params.cashierUserId,
       })
       .returning();
+
+    if (checkoutLink) {
+      await tx.insert(posPaymentLinks).values({
+        saleId: sale.id, tenantId: params.tenantId, provider: checkoutLink.provider,
+        externalId: checkoutLink.externalId, amountCents: totalCents, currency: tenant.currency.toUpperCase(),
+      });
+    }
 
     if (voucherRedemptionId) {
       await tx

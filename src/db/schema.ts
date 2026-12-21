@@ -1407,3 +1407,18 @@ export const clientHistoryClaims = pgTable("client_history_claims", {
   uniqueIndex("client_history_claims_user_id_client_id_key").on(t.userId, t.clientId),
   index("client_history_claims_tenant_status_idx").on(t.tenantId, t.status),
 ]);
+
+
+// A provider-generated checkout identifier is required for safe POS cancellation and settlement.
+export const posPaymentLinks = pgTable("pos_payment_links", {
+  saleId: uuid("sale_id").primaryKey().references(() => posSales.id, { onDelete: "cascade" }),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  provider: varchar("provider", { length: 20 }).$type<"sandbox" | "stripe" | "mercadopago">().notNull(),
+  externalId: varchar("external_id", { length: 180 }).notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("pos_payment_links_provider_external_id_key").on(t.provider, t.externalId),
+  index("pos_payment_links_tenant_idx").on(t.tenantId),
+]);
