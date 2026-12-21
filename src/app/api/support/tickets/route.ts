@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { saasSupportTickets, saasTicketMessages } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { ticketDiagnosticFields, ticketDiagnosticsSchema } from "@/lib/support/ticket-diagnostics";
 
 const createOwnerTicketSchema = z.object({
   subject: z.string().min(3).max(180),
@@ -16,7 +17,7 @@ const createOwnerTicketSchema = z.object({
   stepsToReproduce: z.string().max(4000).optional(),
   expectedBehavior: z.string().max(4000).optional(),
   actualBehavior: z.string().max(4000).optional(),
-  diagnostics: z.record(z.string(), z.unknown()).optional(),
+  diagnostics: ticketDiagnosticsSchema.optional(),
 });
 
 const patchOwnerTicketSchema = z.discriminatedUnion("action", [
@@ -81,6 +82,12 @@ export async function POST(request: Request) {
         priority: parsed.data.priority,
         status: "OPEN",
         subject: parsed.data.subject.trim(),
+        affectedModule: parsed.data.affectedModule?.trim() || null,
+        errorCode: parsed.data.errorCode?.trim() || null,
+        stepsToReproduce: parsed.data.stepsToReproduce?.trim() || null,
+        expectedBehavior: parsed.data.expectedBehavior?.trim() || null,
+        actualBehavior: parsed.data.actualBehavior?.trim() || null,
+        ...ticketDiagnosticFields(parsed.data.diagnostics),
       })
       .returning();
 
