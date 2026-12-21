@@ -10,6 +10,7 @@ import {
   listBillingOverview,
 } from "@/modules/admin/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { StaffFinancialAlertsPanel } from "@/components/dashboard/StaffFinancialAlertsPanel";
 import { AdminDashboardClient } from "@/components/dashboard/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -74,6 +75,9 @@ export default async function AdminDashboardPage() {
             <p className="text-sm text-[#a19d94]">Sin expedientes abiertos.</p>
           )}
         </section>
+      )}
+      {canReadBilling && (
+        <StaffFinancialAlertsPanel canResolve={permissions.includes("billing:write")} />
       )}
       <AdminDashboardClient
         staffPermissions={permissions}

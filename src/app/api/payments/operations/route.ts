@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/auth/session";
 import { cashAdjustment } from "@/modules/payments/ledger";
 import { PaymentReconciliationError } from "@/lib/integrations/payment-reconciliation";
 import {
+  executeRefund,
   issueAppointmentDepositLink,
   listPaymentOperations,
   reconcilePayment,
@@ -15,6 +16,8 @@ const subject = z.object({
   referenceId: z.string().uuid(),
   reason: z.string().trim().min(5).max(400),
 });
+import { enrollOwnerFinancialMfa } from "@/modules/payments/mfa";
+const credential = { password: z.string().min(1).max(128), code: z.string().regex(/^\d{6}$/) };
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("issue_deposit_link"), appointmentId: z.string().uuid() }),
   subject.extend({ action: z.literal("cancel"), noFulfillmentConfirmed: z.literal(true) }),
@@ -34,6 +37,17 @@ const schema = z.discriminatedUnion("action", [
     reason: z.string().trim().min(5).max(400),
   }),
   subject.extend({ action: z.literal("reconcile") }),
+  subject
+    .omit({ reason: true })
+    .extend({
+      action: z.literal("execute_refund"),
+      caseId: z.string().uuid(),
+      amountCents: z.number().int().positive().max(2147483647),
+      baselineCents: z.number().int().nonnegative().max(2147483647),
+      ...credential,
+    }),
+  z.object({ action: z.literal("mfa_start"), password: credential.password }),
+  z.object({ action: z.literal("mfa_confirm"), ...credential }),
 ]);
 const json = (data: unknown, status = 200) =>
   NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -42,7 +56,11 @@ async function actor() {
   if ("error" in auth) return { error: auth.error };
   if (!auth.session.tenantId || auth.session.impersonatedByAdminId)
     return { error: json({ error: "Permisos insuficientes" }, 403) };
-  return { tenantId: auth.session.tenantId, actorUserId: auth.session.sub };
+  return {
+    tenantId: auth.session.tenantId,
+    actorUserId: auth.session.sub,
+    sessionJti: auth.session.jti ?? "",
+  };
 }
 function fail(e: unknown) {
   return e instanceof PaymentReconciliationError
@@ -70,6 +88,14 @@ export async function POST(request: Request) {
   if (!p.success) return json({ error: "Solicitud inválida" }, 400);
   try {
     const d = p.data;
+    if (d.action === "mfa_start" || d.action === "mfa_confirm")
+      return json(
+        await enrollOwnerFinancialMfa(a, {
+          ...d,
+          action: d.action === "mfa_start" ? "start" : "confirm",
+        }),
+      );
+    if (d.action === "execute_refund") return json(await executeRefund({ ...a, ...d }));
     if (d.action === "issue_deposit_link")
       return json(await issueAppointmentDepositLink({ ...a, appointmentId: d.appointmentId }));
     if (d.action === "cash_adjustment") return json(await cashAdjustment({ ...a, ...d }));

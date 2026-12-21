@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointmentPaymentLinks,
@@ -9,6 +9,8 @@ import {
   inventoryMovements,
   inventoryProducts,
   paymentReviewCases,
+  refundExecutionAttempts,
+  financialEntries,
   paymentWebhookEvents,
   posPaymentLinks,
   posSaleItems,
@@ -21,14 +23,23 @@ import {
   confirmStripeCheckoutExpired,
   expireMercadoPagoPreference,
   inspectPayment,
+  submitProviderRefund,
   PaymentReconciliationError,
   type PaymentBinding,
   type PaymentReferenceType,
   type ProviderEvidence,
 } from "@/lib/integrations/payment-reconciliation";
+import { authorizeFinancialAction, financialIdentity } from "./mfa";
+import { hasStaffPermission, resolveStaffRole } from "@/lib/security/staff-permissions";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
 import { recordEvidence, listFinancialEntries } from "./ledger";
-import { storePaymentReview, type ReviewKind, type ReviewStatus } from "./reviews";
+import {
+  storePaymentReview,
+  reconcileRefundReview,
+  refundSnapshotFingerprint,
+  type ReviewKind,
+  type ReviewStatus,
+} from "./reviews";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Actor = { tenantId: string; actorUserId: string };
 type Ref = Actor & { referenceType: PaymentReferenceType; referenceId: string };
@@ -541,62 +552,14 @@ export async function requestPaymentCancellation(i: Action & { noFulfillmentConf
   return { status: "CANCELLED_CONFIRMED" as const, alreadyCancelled: outcome.alreadyCancelled };
 }
 export async function requestRefundReview(i: Action & { amountCents?: number }) {
-  reason(i.reason);
-  const t = await owner(db, i),
-    s = await subject(db, i, t.currency);
-  assert(s.binding, "Sin vinculación verificable");
-  const evidence = await inspectPayment(s.binding);
-  assert(
-    ["PAID", "PARTIAL", "REFUNDED"].includes(evidence.state),
-    "No se confirma cobro liquidado",
-  );
-  const remaining =
-    s.binding.amountCents - (evidence.refunds ?? []).reduce((a, r) => a + r.amountCents, 0);
-  const requested = i.amountCents ?? remaining;
-  assert(
-    validMoney(requested) &&
-      requested <= remaining &&
-      (requested > 0 || evidence.state === "REFUNDED"),
-    "Monto de devolución supera el saldo disponible",
-    400,
-  );
-  return record(i, s, "REFUND", "REFUND_REQUESTED", {
-    ...evidence,
-    requestedAmountCents: requested,
-    refundBaselineCents: s.binding.amountCents - remaining,
-  });
-}
-export async function reconcilePayment(i: Action) {
-  reason(i.reason);
-  const t = await owner(db, i),
-    s = await subject(db, i, t.currency);
-  if (!s.binding)
-    return record(i, s, "DISCREPANCY", "REVIEW_REQUIRED", {
-      detail: "Sin vinculación histórica verificable",
-    });
-  let evidence: ProviderEvidence;
-  try {
-    evidence = await inspectPayment(s.binding);
-  } catch (e) {
-    if (e instanceof PaymentReconciliationError && e.status === 409)
-      await record(i, s, "DISCREPANCY", "REVIEW_REQUIRED", { detail: e.message });
-    throw e;
-  }
+  const why = reason(i.reason);
   return db.transaction(async (tx) => {
-    const tenant = await owner(tx, i, true),
-      current = await subject(tx, i, tenant.currency, true);
-    same(s, current);
-    if (current.binding && ["PAID", "PARTIAL", "REFUNDED"].includes(evidence.state)) {
-      const recorded = await recordEvidence(tx, i.tenantId, current.binding, evidence);
-      if (!recorded)
-        return storePaymentReview(tx, {
-          ...i,
-          kind: "DISCREPANCY",
-          status: "REVIEW_REQUIRED",
-          evidence: { ...evidence, detail: "Evidencia incompatible con el historial financiero" },
-        });
-    }
-    const [refund] = await tx
+    // Serialize requests with POS, provider notifications and other refund operations.
+    const t = await owner(tx, i, true);
+    const s = await subject(tx, i, t.currency, true);
+    assert(s.binding, "Sin vinculación verificable");
+    assert(s.status === "PAID", "Solo se puede solicitar devolución de un cobro pagado");
+    const [prior] = await tx
       .select()
       .from(paymentReviewCases)
       .where(
@@ -608,103 +571,150 @@ export async function reconcilePayment(i: Action) {
         ),
       )
       .for("update");
-    if (refund?.status === "REFUND_CONFIRMED") {
-      if (evidence.state === "REFUNDED") return refund;
-      return storePaymentReview(tx, {
-        ...i,
-        kind: "DISCREPANCY",
-        status: "REVIEW_REQUIRED",
-        evidence: {
-          ...evidence,
-          detail: "El proveedor ya no confirma la devolución registrada; revisión manual",
-        },
-      });
+    if (prior?.status === "REFUND_REQUESTED") {
+      assert(
+        prior.reason === why &&
+          prior.actorUserId === i.actorUserId &&
+          (i.amountCents === undefined ||
+            i.amountCents === prior.evidenceJson.requestedAmountCents),
+        "Ya existe una solicitud pendiente. Concilia antes de cambiar monto o motivo",
+      );
+      return prior;
     }
-    const requested = refund?.evidenceJson.requestedAmountCents;
-    const baseline = refund?.evidenceJson.refundBaselineCents;
-    if (
-      refund?.status === "REFUND_REQUESTED" &&
-      ["PARTIAL", "REFUNDED"].includes(evidence.state) &&
-      typeof requested === "number" &&
-      typeof baseline === "number" &&
-      (evidence.refunds ?? []).reduce((sum, r) => sum + r.amountCents, 0) - baseline > requested
-    ) {
-      await storePaymentReview(tx, {
-        ...i,
-        kind: "DISCREPANCY",
-        status: "REVIEW_REQUIRED",
-        evidence: {
-          ...evidence,
-          detail: "Reembolso superior a la solicitud",
-          requestedAmountCents: requested,
-          refundBaselineCents: baseline,
-        },
-      });
+    assert(prior?.status !== "REFUND_CONFIRMED", "El pago ya fue reembolsado");
+    const [active] = await tx
+      .select({ id: refundExecutionAttempts.id })
+      .from(refundExecutionAttempts)
+      .where(
+        and(
+          eq(refundExecutionAttempts.tenantId, i.tenantId),
+          eq(refundExecutionAttempts.referenceType, i.referenceType),
+          eq(refundExecutionAttempts.referenceId, i.referenceId),
+          inArray(refundExecutionAttempts.state, ["DISPATCHING", "SUBMITTED", "UNCERTAIN"]),
+        ),
+      )
+      .limit(1);
+    assert(!active, "Existe una ejecución sin resolver; no solicites otro reembolso");
+
+    if (s.appt) {
+      const [applied] = await tx
+        .select({ id: posSales.id })
+        .from(posSales)
+        .where(
+          and(
+            eq(posSales.tenantId, i.tenantId),
+            eq(posSales.appointmentId, s.id),
+            gt(posSales.depositAppliedCents, 0),
+          ),
+        )
+        .limit(1);
+      assert(!applied, "Anticipo aplicado a una venta: requiere revisión financiera manual");
     }
-    if (refund?.status === "REFUND_REQUESTED" && evidence.state === "REFUNDED") {
-      if (current.sale && current.status !== "CANCELLED")
-        await tx
-          .update(posSales)
-          .set({ paymentStatus: "REFUNDED", paymentLinkUrl: null })
-          .where(and(eq(posSales.id, s.id), eq(posSales.tenantId, i.tenantId)));
-      if (current.appt)
-        await tx
-          .update(appointments)
-          .set({ depositStatus: "REFUNDED", updatedAt: new Date() })
-          .where(and(eq(appointments.id, s.id), eq(appointments.tenantId, i.tenantId)));
-      return storePaymentReview(tx, {
-        ...i,
-        kind: "REFUND",
-        status: "REFUND_CONFIRMED",
-        evidence: { ...evidence },
-      });
+    const [discrepancy] = await tx
+      .select()
+      .from(paymentReviewCases)
+      .where(
+        and(
+          eq(paymentReviewCases.tenantId, i.tenantId),
+          eq(paymentReviewCases.referenceType, i.referenceType),
+          eq(paymentReviewCases.referenceId, i.referenceId),
+          eq(paymentReviewCases.kind, "DISCREPANCY"),
+          eq(paymentReviewCases.status, "REVIEW_REQUIRED"),
+        ),
+      )
+      .limit(1);
+    assert(
+      !discrepancy,
+      "Existe una inconsistencia abierta. Concilia antes de solicitar devolución",
+    );
+    const evidence = await inspectPayment(s.binding);
+    assert(["PAID", "PARTIAL"].includes(evidence.state), "No se confirma saldo reembolsable");
+    const remaining =
+      s.binding.amountCents - (evidence.refunds ?? []).reduce((a, r) => a + r.amountCents, 0);
+    if (evidence.state === "PARTIAL") {
+      const previous = prior?.evidenceJson.requestedAmountCents;
+      const baseline = prior?.evidenceJson.refundBaselineCents;
+      assert(
+        prior?.status === "RECONCILED" &&
+          typeof previous === "number" &&
+          typeof baseline === "number" &&
+          previous + baseline === s.binding.amountCents - remaining,
+        "Reembolso previo sin solicitud conciliada. Consulta proveedor primero",
+      );
     }
-    if (evidence.state === "PARTIAL" && current.status !== "PAID")
-      await storePaymentReview(tx, {
-        ...i,
-        kind: "DISCREPANCY",
-        status: "REVIEW_REQUIRED",
-        evidence: { ...evidence, detail: "Reembolso parcial antes de confirmar el pago local" },
-      });
-    const partialConfirmed =
-      refund?.status === "REFUND_REQUESTED" &&
-      evidence.state === "PARTIAL" &&
-      current.status === "PAID" &&
-      typeof requested === "number" &&
-      typeof baseline === "number" &&
-      (evidence.refunds ?? []).reduce((sum, r) => sum + r.amountCents, 0) - baseline === requested;
-    if (partialConfirmed)
-      return storePaymentReview(tx, {
-        ...i,
-        kind: "REFUND",
-        status: "RECONCILED",
-        evidence: { ...evidence, requestedAmountCents: requested, refundBaselineCents: baseline },
-      });
-    const matching =
-      (current.status === "PAID" && evidence.state === "PAID") ||
-      (current.status === "REFUNDED" && evidence.state === "REFUNDED") ||
-      (["PENDING", "PENDING_LINK"].includes(current.status) && evidence.state === "OPEN");
+    const requested = i.amountCents ?? remaining;
+    assert(
+      validMoney(requested) && requested > 0 && requested <= remaining,
+      "Monto de devolución supera el saldo disponible",
+      400,
+    );
+    assert(
+      await recordEvidence(tx, i.tenantId, s.binding, evidence),
+      "Evidencia incompatible con el historial financiero",
+    );
     return storePaymentReview(tx, {
       ...i,
-      kind: refund?.status === "REFUND_REQUESTED" ? "REFUND" : "DISCREPANCY",
-      status:
-        refund?.status === "REFUND_REQUESTED"
-          ? "REFUND_REQUESTED"
-          : matching
-            ? "RECONCILED"
-            : "REVIEW_REQUIRED",
+      reason: why,
+      kind: "REFUND",
+      status: "REFUND_REQUESTED",
       evidence: {
         ...evidence,
-        ...(refund?.status === "REFUND_REQUESTED"
-          ? { requestedAmountCents: requested, refundBaselineCents: baseline }
-          : {}),
+        requestedAmountCents: requested,
+        refundBaselineCents: s.binding.amountCents - remaining,
       },
     });
   });
 }
+export async function reconcilePayment(i: Action) {
+  reason(i.reason);
+  const t = await owner(db, i),
+    s = await subject(db, i, t.currency);
+  if (!s.binding)
+    return record(i, s, "DISCREPANCY", "REVIEW_REQUIRED", {
+      detail: "Sin vinculación histórica verificable",
+    });
+  return db
+    .transaction(async (tx) => {
+      const tenant = await owner(tx, i, true);
+      const current = await subject(tx, i, tenant.currency, true);
+      same(s, current);
+      const evidence = await inspectPayment(current.binding!);
+      if (current.binding && ["PAID", "PARTIAL", "REFUNDED"].includes(evidence.state)) {
+        const recorded = await recordEvidence(tx, i.tenantId, current.binding, evidence);
+        if (!recorded)
+          return storePaymentReview(tx, {
+            ...i,
+            kind: "DISCREPANCY",
+            status: "REVIEW_REQUIRED",
+            evidence: { ...evidence, detail: "Evidencia incompatible con el historial financiero" },
+          });
+      }
+      const outcome = await reconcileRefundReview(tx, {
+        ...i,
+        evidence,
+        localStatus: current.status,
+      });
+      if (outcome) return outcome;
+      const matching =
+        (current.status === "PAID" && evidence.state === "PAID") ||
+        (current.status === "REFUNDED" && evidence.state === "REFUNDED") ||
+        (["PENDING", "PENDING_LINK"].includes(current.status) && evidence.state === "OPEN");
+      return storePaymentReview(tx, {
+        ...i,
+        kind: "DISCREPANCY",
+        status: matching ? "RECONCILED" : "REVIEW_REQUIRED",
+        evidence: { ...evidence },
+      });
+    })
+    .catch(async (e: unknown) => {
+      if (e instanceof PaymentReconciliationError && e.status === 409)
+        await record(i, s, "DISCREPANCY", "REVIEW_REQUIRED", { detail: e.message });
+      throw e;
+    });
+}
 export async function listPaymentOperations(i: Actor) {
   await owner(db, i);
-  const [cases, sales, appts] = await Promise.all([
+  const [cases, sales, appts, executions, [mfa]] = await Promise.all([
     db
       .select()
       .from(paymentReviewCases)
@@ -755,11 +765,479 @@ export async function listPaymentOperations(i: Actor) {
       )
       .orderBy(desc(appointments.startsAt))
       .limit(100),
+    db
+      .select({
+        id: refundExecutionAttempts.id,
+        caseId: refundExecutionAttempts.caseId,
+        referenceId: refundExecutionAttempts.referenceId,
+        referenceType: refundExecutionAttempts.referenceType,
+        amountCents: refundExecutionAttempts.amountCents,
+        baselineCents: refundExecutionAttempts.baselineCents,
+        state: refundExecutionAttempts.state,
+        updatedAt: refundExecutionAttempts.updatedAt,
+      })
+      .from(refundExecutionAttempts)
+      .where(eq(refundExecutionAttempts.tenantId, i.tenantId))
+      .orderBy(desc(refundExecutionAttempts.createdAt))
+      .limit(100),
+    db
+      .select({ enabled: users.totpEnabled })
+      .from(users)
+      .where(eq(users.id, i.actorUserId))
+      .limit(1),
   ]);
   return {
     cases,
+    executions,
+    mfaEnabled: Boolean(mfa?.enabled),
+    refundExecutionEnabled:
+      process.env.REFUND_EXECUTION_ENABLED === "true" && process.env.PAYMENTS_MODE === "live",
     sales,
     appointments: appts.filter((a) => a.amountCents > 0),
     financialEntries: await listFinancialEntries(i.tenantId),
   };
+}
+
+type ExecutionInput = Ref & {
+  sessionJti: string;
+  caseId: string;
+  amountCents: number;
+  baselineCents: number;
+  password: string;
+  code: string;
+};
+export async function executeRefund(i: ExecutionInput) {
+  assert(
+    process.env.REFUND_EXECUTION_ENABLED === "true" && process.env.PAYMENTS_MODE === "live",
+    "Ejecución de reembolsos deshabilitada",
+    503,
+  );
+  // Commit a one-shot reservation before performing any irreversible network operation.
+  const reservation = await db.transaction(async (tx) => {
+    const t = await owner(tx, i, true),
+      s = await subject(tx, i, t.currency, true);
+    const [request] = await tx
+      .select()
+      .from(paymentReviewCases)
+      .where(
+        and(
+          eq(paymentReviewCases.id, i.caseId),
+          eq(paymentReviewCases.tenantId, i.tenantId),
+          eq(paymentReviewCases.referenceId, i.referenceId),
+          eq(paymentReviewCases.referenceType, i.referenceType),
+          eq(paymentReviewCases.kind, "REFUND"),
+        ),
+      )
+      .for("update");
+    assert(request, "Solicitud no encontrada", 404);
+    const [existing] = await tx
+      .select()
+      .from(refundExecutionAttempts)
+      .where(
+        and(
+          eq(refundExecutionAttempts.caseId, i.caseId),
+          eq(refundExecutionAttempts.baselineCents, i.baselineCents),
+        ),
+      );
+    if (existing) {
+      assert(
+        existing.amountCents === i.amountCents && existing.tenantId === i.tenantId,
+        "La ejecución no coincide con la solicitud",
+      );
+      return { existing } as const;
+    }
+    assert(
+      request.status === "REFUND_REQUESTED" &&
+        request.evidenceJson.requestedAmountCents === i.amountCents &&
+        request.evidenceJson.refundBaselineCents === i.baselineCents,
+      "La solicitud cambió; vuelve a consultarla",
+    );
+    const binding = s.binding;
+    assert(
+      binding &&
+        s.status === "PAID" &&
+        binding.currency === "MXN" &&
+        validMoney(i.amountCents) &&
+        i.amountCents > 0 &&
+        validMoney(i.baselineCents) &&
+        i.baselineCents + i.amountCents <= binding.amountCents,
+      "Cobro no elegible para ejecución",
+    );
+    await assertExecutionScope(tx, i, s);
+    const mfa = await authorizeFinancialAction(tx, i, { password: i.password, code: i.code });
+    if ("error" in mfa) return mfa;
+    const evidence = await inspectPayment(binding);
+    assert(
+      ["PAID", "PARTIAL"].includes(evidence.state) &&
+        evidence.paymentId &&
+        (evidence.refunds ?? []).reduce((sum, r) => sum + r.amountCents, 0) === i.baselineCents &&
+        evidence.paymentId === request.evidenceJson.paymentId,
+      "El saldo o vínculo cambió; concilia primero",
+    );
+    assert(
+      await recordEvidence(tx, i.tenantId, binding, evidence),
+      "Historial financiero inconsistente",
+    );
+    const [attempt] = await tx
+      .insert(refundExecutionAttempts)
+      .values({
+        tenantId: i.tenantId,
+        referenceId: i.referenceId,
+        referenceType: i.referenceType,
+        actorUserId: i.actorUserId,
+        caseId: i.caseId,
+        provider: binding.provider,
+        paymentId: evidence.paymentId,
+        amountCents: i.amountCents,
+        baselineCents: i.baselineCents,
+        currency: binding.currency,
+        state: "DISPATCHING",
+      })
+      .returning();
+    await tx
+      .insert(auditLogs)
+      .values({
+        tenantId: i.tenantId,
+        actorUserId: i.actorUserId,
+        action: "REFUND_EXECUTION_AUTHORIZED",
+        entityType: i.referenceType,
+        entityId: i.referenceId,
+        metadataJson: {
+          executionId: attempt.id,
+          caseId: i.caseId,
+          amountCents: i.amountCents,
+          baselineCents: i.baselineCents,
+        },
+      });
+    return { attempt, binding } as const;
+  });
+  if ("error" in reservation)
+    throw new PaymentReconciliationError(reservation.error, reservation.status);
+  if ("existing" in reservation && reservation.existing)
+    return executionResult(reservation.existing);
+  assert(reservation.attempt && reservation.binding, "No se confirmó reserva");
+  const { attempt, binding } = reservation;
+  // No request may re-enter dispatch for an existing row, including after a crash or timeout.
+  // Keep the provider response ID in a separate committed transaction before querying it.
+  try {
+    await db.transaction(async (tx) => {
+      const t = await owner(tx, i, true),
+        s = await subject(tx, i, t.currency, true);
+      assert(
+        s.status === "PAID" && JSON.stringify(s.binding) === JSON.stringify(binding),
+        "Vinculación cambió",
+      );
+      await financialIdentity(tx, i);
+      await assertExecutionScope(tx, i, s, attempt.id);
+      const before = await inspectPayment(binding);
+      assert(
+        ["PAID", "PARTIAL"].includes(before.state) &&
+          before.paymentId === attempt.paymentId &&
+          (before.refunds ?? []).reduce((sum, r) => sum + r.amountCents, 0) ===
+            attempt.baselineCents,
+        "Saldo cambió; ejecución bloqueada",
+      );
+      const providerRefundId = await submitProviderRefund(
+        binding,
+        attempt.paymentId,
+        attempt.amountCents,
+        attempt.id,
+      );
+      await tx
+        .update(refundExecutionAttempts)
+        .set({ providerRefundId, state: "SUBMITTED", updatedAt: new Date() })
+        .where(eq(refundExecutionAttempts.id, attempt.id));
+      await tx
+        .insert(auditLogs)
+        .values({
+          tenantId: i.tenantId,
+          actorUserId: i.actorUserId,
+          action: "REFUND_EXECUTION_SUBMITTED",
+          entityType: i.referenceType,
+          entityId: i.referenceId,
+          metadataJson: { executionId: attempt.id, providerRefundId },
+        });
+    });
+  } catch {
+    // Even a failed HTTP/network result can mean accepted upstream. No second POST.
+    await db.transaction(async (tx) => {
+      await tx
+        .select({ id: tenants.id })
+        .from(tenants)
+        .where(eq(tenants.id, i.tenantId))
+        .for("update");
+      await tx
+        .update(refundExecutionAttempts)
+        .set({ state: "UNCERTAIN", updatedAt: new Date() })
+        .where(
+          and(
+            eq(refundExecutionAttempts.id, attempt.id),
+            eq(refundExecutionAttempts.state, "DISPATCHING"),
+          ),
+        );
+      await storePaymentReview(tx, {
+        ...i,
+        reason: "Ejecución de devolución no confirmada",
+        kind: "DISCREPANCY",
+        status: "REVIEW_REQUIRED",
+        evidence: {
+          requiresManualResolution: true,
+          detail: "No repetir devolución: verificar directamente con proveedor",
+          executionId: attempt.id,
+        },
+      });
+    });
+  }
+  // Read-only reconciliation; failure does not retry the irreversible provider call.
+  try {
+    await reconcilePayment({ ...i, reason: "Verificación de devolución autorizada" });
+  } catch {
+    /* await webhook */
+  }
+  const [result] = await db
+    .select()
+    .from(refundExecutionAttempts)
+    .where(eq(refundExecutionAttempts.id, attempt.id));
+  return executionResult(result);
+}
+function executionResult(a: typeof refundExecutionAttempts.$inferSelect) {
+  return { id: a.id, state: a.state, amountCents: a.amountCents, caseId: a.caseId };
+}
+async function assertExecutionScope(tx: Tx, i: Ref, s: Subject, ignoreAttemptId?: string) {
+  const [alert] = await tx
+    .select({ id: paymentReviewCases.id })
+    .from(paymentReviewCases)
+    .where(
+      and(
+        eq(paymentReviewCases.tenantId, i.tenantId),
+        eq(paymentReviewCases.referenceType, i.referenceType),
+        eq(paymentReviewCases.referenceId, i.referenceId),
+        eq(paymentReviewCases.kind, "DISCREPANCY"),
+        eq(paymentReviewCases.status, "REVIEW_REQUIRED"),
+      ),
+    )
+    .limit(1);
+  assert(!alert, "Existe una inconsistencia abierta");
+  const active = await tx
+    .select({ id: refundExecutionAttempts.id })
+    .from(refundExecutionAttempts)
+    .where(
+      and(
+        eq(refundExecutionAttempts.tenantId, i.tenantId),
+        eq(refundExecutionAttempts.referenceType, i.referenceType),
+        eq(refundExecutionAttempts.referenceId, i.referenceId),
+        inArray(refundExecutionAttempts.state, ["DISPATCHING", "SUBMITTED", "UNCERTAIN"]),
+      ),
+    );
+  assert(
+    active.every((a) => a.id === ignoreAttemptId),
+    "Existe una devolución sin resolver",
+  );
+  if (s.appt) {
+    const [sale] = await tx
+      .select({ id: posSales.id })
+      .from(posSales)
+      .where(
+        and(
+          eq(posSales.tenantId, i.tenantId),
+          eq(posSales.appointmentId, s.id),
+          gt(posSales.depositAppliedCents, 0),
+        ),
+      )
+      .limit(1);
+    assert(!sale, "Anticipo ya aplicado; revisión manual");
+  }
+}
+
+export async function listStaffFinancialAlerts() {
+  const cases = await db
+    .select({
+      id: paymentReviewCases.id,
+      tenantId: paymentReviewCases.tenantId,
+      tenantName: tenants.name,
+      referenceType: paymentReviewCases.referenceType,
+      referenceId: paymentReviewCases.referenceId,
+      kind: paymentReviewCases.kind,
+      status: paymentReviewCases.status,
+      reason: paymentReviewCases.reason,
+      evidence: paymentReviewCases.evidenceJson,
+      updatedAt: paymentReviewCases.updatedAt,
+    })
+    .from(paymentReviewCases)
+    .innerJoin(tenants, eq(tenants.id, paymentReviewCases.tenantId))
+    .where(inArray(paymentReviewCases.status, ["REVIEW_REQUIRED", "REFUND_REQUESTED"]))
+    .orderBy(desc(paymentReviewCases.updatedAt))
+    .limit(100);
+  const executions = await db
+    .select({
+      id: refundExecutionAttempts.id,
+      tenantName: tenants.name,
+      referenceType: refundExecutionAttempts.referenceType,
+      referenceId: refundExecutionAttempts.referenceId,
+      amountCents: refundExecutionAttempts.amountCents,
+      state: refundExecutionAttempts.state,
+      updatedAt: refundExecutionAttempts.updatedAt,
+    })
+    .from(refundExecutionAttempts)
+    .innerJoin(tenants, eq(tenants.id, refundExecutionAttempts.tenantId))
+    .where(inArray(refundExecutionAttempts.state, ["DISPATCHING", "SUBMITTED", "UNCERTAIN"]))
+    .orderBy(desc(refundExecutionAttempts.createdAt))
+    .limit(100);
+  return { cases, executions };
+}
+export async function resolveStaffFinancialAlert(i: {
+  actorUserId: string;
+  sessionJti: string;
+  caseId: string;
+  tenantId: string;
+  updatedAt: string;
+  note: string;
+  password: string;
+  code: string;
+}) {
+  const note = reason(i.note);
+  const result = await db.transaction(async (tx) => {
+    const [tenant] = await tx
+      .select()
+      .from(tenants)
+      .where(eq(tenants.id, i.tenantId))
+      .for("update");
+    assert(tenant, "Barbería no encontrada", 404);
+    const identity = await financialIdentity(tx, { ...i, tenantId: null });
+    const role = resolveStaffRole(identity.u.staffRole);
+    assert(role && hasStaffPermission(role, "billing:write"), "Permisos insuficientes", 403);
+    const [alert] = await tx
+      .select()
+      .from(paymentReviewCases)
+      .where(
+        and(
+          eq(paymentReviewCases.id, i.caseId),
+          eq(paymentReviewCases.tenantId, i.tenantId),
+          eq(paymentReviewCases.kind, "DISCREPANCY"),
+          eq(paymentReviewCases.status, "REVIEW_REQUIRED"),
+        ),
+      )
+      .for("update");
+    assert(
+      alert && alert.updatedAt.toISOString() === i.updatedAt,
+      "Expediente cambió o no es conciliable",
+    );
+    const ref = { ...i, referenceType: alert.referenceType, referenceId: alert.referenceId };
+    const s = await subject(tx, ref, tenant.currency, true);
+    assert(s.binding, "Pago sin vínculo verificable; no se puede cerrar");
+    const [pending] = await tx
+      .select({ id: paymentReviewCases.id })
+      .from(paymentReviewCases)
+      .where(
+        and(
+          eq(paymentReviewCases.tenantId, i.tenantId),
+          eq(paymentReviewCases.referenceType, ref.referenceType),
+          eq(paymentReviewCases.referenceId, ref.referenceId),
+          eq(paymentReviewCases.kind, "REFUND"),
+          eq(paymentReviewCases.status, "REFUND_REQUESTED"),
+        ),
+      )
+      .limit(1);
+    assert(!pending, "Existe una solicitud pendiente");
+    const [execution] = await tx
+      .select({ id: refundExecutionAttempts.id })
+      .from(refundExecutionAttempts)
+      .where(
+        and(
+          eq(refundExecutionAttempts.tenantId, i.tenantId),
+          eq(refundExecutionAttempts.referenceType, ref.referenceType),
+          eq(refundExecutionAttempts.referenceId, ref.referenceId),
+          inArray(refundExecutionAttempts.state, ["DISPATCHING", "SUBMITTED", "UNCERTAIN"]),
+        ),
+      )
+      .limit(1);
+    assert(
+      !execution,
+      "Una ejecución incierta requiere investigación con el proveedor; no se puede cerrar aquí",
+    );
+    const auth = await authorizeFinancialAction(
+      tx,
+      { ...i, tenantId: null },
+      { password: i.password, code: i.code },
+    );
+    if ("error" in auth) return auth;
+    const evidence = await inspectPayment(s.binding);
+    assert(
+      (s.status === "PAID" && ["PAID", "PARTIAL"].includes(evidence.state)) ||
+        (s.status === "REFUNDED" && evidence.state === "REFUNDED"),
+      "Estado local y proveedor no coinciden",
+    );
+    if (s.appt && evidence.state !== "PAID") {
+      const [sale] = await tx
+        .select({ id: posSales.id })
+        .from(posSales)
+        .where(
+          and(
+            eq(posSales.tenantId, i.tenantId),
+            eq(posSales.appointmentId, s.id),
+            gt(posSales.depositAppliedCents, 0),
+          ),
+        )
+        .limit(1);
+      assert(!sale, "Anticipo aplicado y devuelto; requiere corrección contable");
+    }
+    const journal = await tx
+      .select()
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.tenantId, i.tenantId),
+          eq(financialEntries.referenceType, ref.referenceType),
+          eq(financialEntries.referenceId, ref.referenceId),
+        ),
+      );
+    const refunds = evidence.refunds ?? [];
+    const capture = journal.filter((r) => r.kind === "CAPTURE");
+    assert(
+      capture.length === 1 &&
+        capture[0].resourceId === evidence.paymentId &&
+        capture[0].amountCents === s.binding.amountCents &&
+        journal.length === 1 + refunds.length &&
+        journal.every(
+          (r) => r.method === s.binding!.provider && r.currency === s.binding!.currency,
+        ) &&
+        refunds.every((r) =>
+          journal.some(
+            (j) => j.kind === "REFUND" && j.resourceId === r.id && j.amountCents === -r.amountCents,
+          ),
+        ),
+      "El diario no coincide; dueña o dueño debe conciliar primero",
+    );
+    const fingerprint = refundSnapshotFingerprint(evidence);
+    assert(fingerprint, "Evidencia no verificable");
+    const [resolved] = await tx
+      .update(paymentReviewCases)
+      .set({
+        status: "RECONCILED",
+        updatedAt: new Date(),
+        evidenceJson: {
+          ...evidence,
+          detail: alert.evidenceJson.detail,
+          requiresManualResolution: false,
+          resolvedFingerprint: fingerprint,
+          resolutionNote: note,
+          resolvedBy: i.actorUserId,
+        },
+      })
+      .where(eq(paymentReviewCases.id, alert.id))
+      .returning();
+    await tx
+      .insert(auditLogs)
+      .values({
+        tenantId: i.tenantId,
+        actorUserId: i.actorUserId,
+        action: "STAFF_FINANCIAL_ALERT_RESOLVED",
+        entityType: alert.referenceType,
+        entityId: alert.referenceId,
+        metadataJson: { caseId: alert.id, note, prior: alert.evidenceJson },
+      });
+    return { ok: true, id: resolved.id } as const;
+  });
+  if ("error" in result) throw new PaymentReconciliationError(result.error, result.status);
+  return result;
 }

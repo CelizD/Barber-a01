@@ -1465,3 +1465,33 @@ export const financialEntries = pgTable("financial_entries", {
  reason: varchar("reason",{length:400}),
  createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
 },t=>[uniqueIndex("financial_entries_ref_resource_key").on(t.tenantId,t.referenceType,t.referenceId,t.kind,t.resourceId),index("financial_entries_tenant_time_idx").on(t.tenantId,t.createdAt)]);
+
+export const financialMfaState = pgTable("financial_mfa_state", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  pendingSessionJti: varchar("pending_session_jti", { length: 180 }),
+  pendingExpiresAt: timestamp("pending_expires_at", { withTimezone: true }),
+  failedCount: integer("failed_count").notNull().default(0),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  lastUsedStep: integer("last_used_step"),
+});
+export const refundExecutionAttempts = pgTable("refund_execution_attempts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  caseId: uuid("case_id").notNull(),
+  tenantId: uuid("tenant_id").notNull(),
+  referenceType: varchar("reference_type", { length: 24 }).$type<"pos_sale" | "appointment_deposit">().notNull(),
+  referenceId: uuid("reference_id").notNull(),
+  actorUserId: uuid("actor_user_id").notNull(),
+  provider: varchar("provider", { length: 20 }).$type<"stripe" | "mercadopago">().notNull(),
+  paymentId: varchar("payment_id", { length: 180 }).notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  baselineCents: integer("baseline_cents").notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  state: varchar("state", { length: 20 }).$type<"DISPATCHING" | "SUBMITTED" | "UNCERTAIN" | "CONFIRMED">().notNull(),
+  providerRefundId: varchar("provider_refund_id", { length: 180 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  uniqueIndex("refund_execution_attempts_case_id_baseline_cents_key").on(t.caseId, t.baselineCents),
+  index("refund_execution_tenant_time_idx").on(t.tenantId, t.createdAt),
+]);

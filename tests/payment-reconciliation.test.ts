@@ -9,6 +9,9 @@ import {
   barbers,
   clients,
   financialEntries,
+  financialMfaState,
+  refundExecutionAttempts,
+  userSessions,
   giftCards,
   giftCardRedemptions,
   inventoryMovements,
@@ -30,6 +33,8 @@ import {
   updateAppointmentStatus,
 } from "@/modules/booking/service";
 import {
+  executeRefund,
+  resolveStaffFinancialAlert,
   issueAppointmentDepositLink,
   listPaymentOperations,
   reconcilePayment,
@@ -38,6 +43,9 @@ import {
 } from "@/modules/payments/service";
 import { POST as webhook } from "@/app/api/webhooks/payments/route";
 import { GET as operationsGet, POST as operationsPost } from "@/app/api/payments/operations/route";
+import { hashPassword } from "@/lib/auth/password";
+import { generateTotpSecret, generateCurrentTotpCode } from "@/lib/auth/totp";
+import { enrollOwnerFinancialMfa } from "@/modules/payments/mfa";
 import { signSessionToken } from "@/lib/auth/jwt";
 const cookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("next/headers", () => ({
@@ -177,6 +185,9 @@ let provider: "stripe" | "mercadopago",
   expiration: string | null;
 let pi: string, charge: string, mpId: string, orderId: string;
 let partialSeen = false;
+let refundPosts = 0,
+  refundTimeout = false,
+  refundKey = "";
 function config(p: "stripe" | "mercadopago") {
   provider = p;
   vi.stubEnv("PAYMENTS_PROVIDER", p);
@@ -249,6 +260,9 @@ beforeEach(async () => {
   mpId = String(BigInt("0x" + randomUUID().replaceAll("-", "").slice(0, 12)));
   orderId = String(BigInt("0x" + randomUUID().replaceAll("-", "").slice(0, 12)));
   partialSeen = false;
+  refundPosts = 0;
+  refundTimeout = false;
+  refundKey = "";
   refType = "";
   refId = "";
   amount = 0;
@@ -334,6 +348,24 @@ beforeEach(async () => {
             refunded: full,
             disputed: false,
           });
+        if (p === "/v1/refunds" && init.method === "POST") {
+          refundPosts++;
+          const q = new URLSearchParams(String(init.body));
+          refundKey = (init.headers as Record<string, string>)["Idempotency-Key"];
+          expect(q.get("payment_intent")).toBe(pi);
+          expect(q.get("metadata[barbertheus_execution_id]")).toBe(refundKey);
+          expect(Number(q.get("amount"))).toBe(amount / 2);
+          refund = "partial";
+          if (refundTimeout) throw Error("response lost after acceptance");
+          return Response.json({
+            id: "re_" + pi + "_a",
+            object: "refund",
+            payment_intent: pi,
+            amount: amount / 2,
+            currency: currency.toLowerCase(),
+            status: "succeeded",
+          });
+        }
         if (p === "/v1/refunds")
           return Response.json({
             object: "list",
@@ -418,13 +450,25 @@ beforeEach(async () => {
             external_reference: refType + ":" + refId,
             payments: [{ id: mpId, status: full ? "refunded" : "approved" }],
           });
+        if (p === "/v1/payments/" + mpId + "/refunds" && init.method === "POST") {
+          refundPosts++;
+          refundKey = (init.headers as Record<string, string>)["X-Idempotency-Key"];
+          expect(JSON.parse(String(init.body))).toEqual({ amount: amount / 200 });
+          refund = "partial";
+          return Response.json({
+            id: String(BigInt(mpId) + 1n),
+            payment_id: mpId,
+            amount: amount / 200,
+            status: "approved",
+          });
+        }
         if (p === "/v1/payments/" + mpId + "/refunds")
           return Response.json(
             refund === "none"
               ? []
               : [
                   {
-                    id: "12345",
+                    id: String(BigInt(mpId) + 1n),
                     payment_id: mpId,
                     amount: (pending ? amount : refunded) / 100,
                     status: pending ? "pending" : "approved",
@@ -703,6 +747,316 @@ describe("B2/B3 local payment lifecycle", () => {
     expect((await review(s.id, "REFUND")).status).toBe("RECONCILED");
     expect((await current(s.id)).paymentStatus).toBe("PAID");
   });
+  it("serializes duplicate requests and rejects overwriting an open refund amount", async () => {
+    const s = await sale();
+    status = "complete";
+    await webhook(signed());
+    const input = { ...sr(s.id), amountCents: 5000 };
+    const pair = await Promise.all([requestRefundReview(input), requestRefundReview(input)]);
+    expect(pair[0].id).toBe(pair[1].id);
+    await expect(requestRefundReview({ ...input, amountCents: 2500 })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(
+      requestRefundReview({ ...input, reason: "Nuevo motivo incorrecto" }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await review(s.id, "REFUND")).evidenceJson.requestedAmountCents).toBe(5000);
+    const rows = await db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, a.t.id),
+          eq(auditLogs.entityId, s.id),
+          eq(auditLogs.action, "PAYMENT_REVIEW_REFUND_REQUESTED"),
+        ),
+      );
+    expect(rows).toHaveLength(1);
+  });
+  it("supports a second partial request after exact reconciliation with a new reason", async () => {
+    const s = await sale();
+    status = "complete";
+    await webhook(signed());
+    await requestRefundReview({ ...sr(s.id), amountCents: 5000 });
+    refund = "partial";
+    expect((await reconcilePayment(sr(s.id))).status).toBe("RECONCILED");
+    await webhook(signedRefund()); // repeated snapshot is not an unsolicited refund
+    expect(await review(s.id, "DISCREPANCY")).toBeUndefined();
+    const second = await requestRefundReview({
+      ...sr(s.id),
+      reason: "Segundo reembolso solicitado",
+      amountCents: 5000,
+    });
+    expect(second.reason).toBe("Segundo reembolso solicitado");
+    expect(second.evidenceJson).toMatchObject({
+      requestedAmountCents: 5000,
+      refundBaselineCents: 5000,
+    });
+    refund = "full";
+    await webhook(signedRefund());
+    expect(await review(s.id, "REFUND")).toMatchObject({
+      status: "REFUND_CONFIRMED",
+      evidenceJson: { requestedAmountCents: 5000, refundBaselineCents: 5000 },
+    });
+  });
+  it("keeps an excessive refund alert open across provider replays and manual reconciliation", async () => {
+    const s = await sale();
+    status = "complete";
+    await webhook(signed());
+    await requestRefundReview({ ...sr(s.id), amountCents: 2500 });
+    refund = "partial";
+    await webhook(signedRefund());
+    expect(await review(s.id, "DISCREPANCY")).toMatchObject({
+      status: "REVIEW_REQUIRED",
+      evidenceJson: { requiresManualResolution: true },
+    });
+    refund = "full";
+    await webhook(signedRefund());
+    await reconcilePayment(sr(s.id));
+    expect(await review(s.id, "DISCREPANCY")).toMatchObject({
+      status: "REVIEW_REQUIRED",
+      evidenceJson: { requiresManualResolution: true },
+    });
+    expect(await review(s.id, "REFUND")).toMatchObject({
+      status: "REFUND_CONFIRMED",
+      evidenceJson: { requestedAmountCents: 2500, refundBaselineCents: 0 },
+    });
+  });
+  it("does not request a refund on an already applied appointment deposit", async () => {
+    await issueAppointmentDepositLink({ ...a.actor, appointmentId: a.appt.id });
+    status = "complete";
+    await webhook(signed());
+    await createPosSale({
+      tenantId: a.t.id,
+      cashierUserId: a.owner.id,
+      appointmentId: a.appt.id,
+      paymentMethod: "CASH",
+    });
+    await expect(requestRefundReview(ar())).rejects.toThrow("Anticipo aplicado");
+    expect(await review(a.appt.id, "REFUND")).toBeUndefined();
+  });
+  it("requires paid local status and blocks unsolicited refunds until investigated", async () => {
+    const s = await sale();
+    status = "complete";
+    await expect(requestRefundReview(sr(s.id))).rejects.toThrow("cobro pagado");
+    await webhook(signed());
+    refund = "partial";
+    await webhook(signedRefund());
+    expect(await review(s.id, "DISCREPANCY")).toMatchObject({
+      status: "REVIEW_REQUIRED",
+      evidenceJson: { requiresManualResolution: true },
+    });
+    await expect(requestRefundReview(sr(s.id))).rejects.toThrow("inconsistencia abierta");
+  });
+  it("detects a refund before its webhook and does not approve a new request", async () => {
+    const s = await sale();
+    status = "complete";
+    await webhook(signed());
+    refund = "partial";
+    await expect(requestRefundReview(sr(s.id))).rejects.toThrow(
+      "Reembolso previo sin solicitud conciliada",
+    );
+    expect(await review(s.id, "REFUND")).toBeUndefined();
+    expect((await reconcilePayment(sr(s.id))).status).toBe("REVIEW_REQUIRED");
+    expect((await review(s.id, "DISCREPANCY")).evidenceJson.requiresManualResolution).toBe(true);
+  });
+  it("alerts if a further full refund appears without a new request", async () => {
+    const s = await sale();
+    status = "complete";
+    await webhook(signed());
+    await requestRefundReview({ ...sr(s.id), amountCents: 5000 });
+    refund = "partial";
+    await webhook(signedRefund());
+    expect((await review(s.id, "REFUND")).status).toBe("RECONCILED");
+    refund = "full";
+    await reconcilePayment(sr(s.id));
+    expect((await review(s.id, "REFUND")).status).toBe("REFUND_CONFIRMED");
+    expect((await review(s.id, "DISCREPANCY")).evidenceJson.requiresManualResolution).toBe(true);
+  });
+  async function financialOwner(enrolled = true) {
+    const password = "FixtureStrongPassword!2026",
+      secret = generateTotpSecret(),
+      sessionJti = randomUUID();
+    await db
+      .update(users)
+      .set({
+        passwordHash: hashPassword(password),
+        totpEnabled: enrolled,
+        totpSecret: enrolled ? secret : null,
+      })
+      .where(eq(users.id, a.owner.id));
+    await db
+      .insert(userSessions)
+      .values({ userId: a.owner.id, jti: sessionJti, expiresAt: new Date(Date.now() + 600000) });
+    return {
+      ...a.actor,
+      sessionJti,
+      password,
+      code: generateCurrentTotpCode(secret, a.owner.email),
+      secret,
+    };
+  }
+  async function prepareExecution(providerName: "stripe" | "mercadopago" = "stripe") {
+    config(providerName);
+    vi.stubEnv("REFUND_EXECUTION_ENABLED", "true");
+    const auth = await financialOwner();
+    const s = await sale();
+    status = "complete";
+    await webhook(providerName === "stripe" ? signed() : signedMP());
+    const request = await requestRefundReview({ ...sr(s.id), amountCents: 5000 });
+    return { ...sr(s.id), ...auth, caseId: request.id, amountCents: 5000, baselineCents: 0 };
+  }
+  it("dispatches Stripe only once under concurrent execution and verifies the exact refund ID", async () => {
+    const i = await prepareExecution();
+    const pair = await Promise.all([executeRefund(i), executeRefund(i)]);
+    expect(pair[0].id).toBe(pair[1].id);
+    expect(refundPosts).toBe(1);
+    expect(refundKey).toBe(pair[0].id);
+    const result = await executeRefund(i);
+    expect(result.state).toBe("CONFIRMED");
+    expect((await current(i.referenceId)).paymentStatus).toBe("PAID");
+    expect((await review(i.referenceId, "REFUND")).status).toBe("RECONCILED");
+  });
+  it("rejects reusing one financial TOTP on a second different refund and protects the attempt row", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      const i = await prepareExecution();
+      const result = await executeRefund(i);
+      const second = await requestRefundReview({
+        ...sr(i.referenceId),
+        amountCents: 5000,
+        reason: "Segunda devolución",
+      });
+      await expect(
+        executeRefund({ ...i, caseId: second.id, baselineCents: 5000 }),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(refundPosts).toBe(1);
+      await expect(
+        db
+          .update(refundExecutionAttempts)
+          .set({ amountCents: 100 })
+          .where(eq(refundExecutionAttempts.id, result.id)),
+      ).rejects.toThrow();
+      await expect(
+        db
+          .update(refundExecutionAttempts)
+          .set({ state: "DISPATCHING" })
+          .where(eq(refundExecutionAttempts.id, result.id)),
+      ).rejects.toThrow();
+      await expect(
+        db.delete(refundExecutionAttempts).where(eq(refundExecutionAttempts.id, result.id)),
+      ).rejects.toThrow();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("sends Mercado Pago explicit partial amount and required idempotency header", async () => {
+    const i = await prepareExecution("mercadopago");
+    const result = await executeRefund(i);
+    expect(result.state).toBe("CONFIRMED");
+    expect(refundPosts).toBe(1);
+    expect(refundKey).toBe(result.id);
+  });
+  it("retains UNCERTAIN even if a timed out provider accepted the request; never dispatches again", async () => {
+    const i = await prepareExecution();
+    refundTimeout = true;
+    const result = await executeRefund(i);
+    expect(result.state).toBe("UNCERTAIN");
+    expect(refundPosts).toBe(1);
+    expect((await executeRefund(i)).id).toBe(result.id);
+    expect(refundPosts).toBe(1);
+    expect((await review(i.referenceId, "DISCREPANCY")).evidenceJson.requiresManualResolution).toBe(
+      true,
+    );
+    await expect(
+      requestRefundReview({ ...sr(i.referenceId), amountCents: 5000 }),
+    ).rejects.toThrow();
+  });
+  it("rejects disabled execution, tampering, non-owner scope and invalid current credentials", async () => {
+    const i = await prepareExecution();
+    vi.stubEnv("REFUND_EXECUTION_ENABLED", "false");
+    await expect(executeRefund(i)).rejects.toMatchObject({ status: 503 });
+    vi.stubEnv("REFUND_EXECUTION_ENABLED", "true");
+    await expect(executeRefund({ ...i, amountCents: 4000 })).rejects.toMatchObject({ status: 409 });
+    await expect(executeRefund({ ...i, tenantId: b.t.id })).rejects.toMatchObject({ status: 403 });
+    for (let n = 0; n < 5; n++)
+      await expect(executeRefund({ ...i, password: "incorrect" })).rejects.toMatchObject({
+        status: 401,
+      });
+    await expect(executeRefund(i)).rejects.toMatchObject({ status: 429 });
+    expect(refundPosts).toBe(0);
+  });
+  it("enrolls owner MFA only after password and session-bound valid code and rejects re-enrollment", async () => {
+    const i = await financialOwner(false);
+    await expect(
+      enrollOwnerFinancialMfa(i, { action: "start", password: "wrong" }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(
+      await enrollOwnerFinancialMfa(i, { action: "start", password: i.password }),
+    ).toMatchObject({ ok: true, qrDataUrl: expect.stringContaining("data:image/") });
+    const [u] = await db.select().from(users).where(eq(users.id, a.owner.id));
+    expect(u.totpEnabled).toBe(false);
+    const code = generateCurrentTotpCode(u.totpSecret!, u.email);
+    await expect(
+      enrollOwnerFinancialMfa(i, { action: "confirm", password: i.password, code: "not-code" }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(
+      await enrollOwnerFinancialMfa(i, { action: "confirm", password: i.password, code }),
+    ).toMatchObject({ enabled: true });
+    expect(
+      (await db.select().from(financialMfaState).where(eq(financialMfaState.userId, u.id)))[0]
+        .lastUsedStep,
+    ).not.toBeNull();
+    await expect(
+      enrollOwnerFinancialMfa(i, { action: "start", password: i.password }),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+  it("Staff resolves only verified discrepancies and does not repeat monetary execution", async () => {
+    const s = await sale();
+    status = "complete";
+    await webhook(signed());
+    refund = "partial";
+    await webhook(signedRefund());
+    const alert = await review(s.id, "DISCREPANCY");
+    const password = "StaffFixturePassword!2026",
+      secret = generateTotpSecret(),
+      sessionJti = randomUUID();
+    const [admin] = await db
+      .insert(users)
+      .values({
+        email: randomUUID() + "@fixture.test",
+        fullName: "Billing Staff",
+        role: "SUPER_ADMIN",
+        staffRole: "BILLING",
+        passwordHash: hashPassword(password),
+        totpEnabled: true,
+        totpSecret: secret,
+      })
+      .returning();
+    await db
+      .insert(userSessions)
+      .values({ userId: admin.id, jti: sessionJti, expiresAt: new Date(Date.now() + 600000) });
+    try {
+      const i = {
+        actorUserId: admin.id,
+        sessionJti,
+        caseId: alert.id,
+        tenantId: a.t.id,
+        updatedAt: alert.updatedAt.toISOString(),
+        note: "Verifiqué devolución externa y diario",
+        password,
+        code: generateCurrentTotpCode(secret, admin.email),
+      };
+      expect(await resolveStaffFinancialAlert(i)).toMatchObject({ ok: true });
+      expect((await review(s.id, "DISCREPANCY")).status).toBe("RECONCILED");
+      await webhook(signedRefund());
+      expect((await review(s.id, "DISCREPANCY")).status).toBe("RECONCILED");
+      expect(refundPosts).toBe(0);
+    } finally {
+      await db.delete(auditLogs).where(eq(auditLogs.actorUserId, admin.id));
+      await db.delete(users).where(eq(users.id, admin.id));
+    }
+  });
   it("flags a provider partial refund received before local settlement", async () => {
     const s = await sale();
     status = "complete";
@@ -797,12 +1151,12 @@ describe("B2/B3 local payment lifecycle", () => {
   });
   it("protects payment data via RLS and removes public Data API grants", async () => {
     const result = await db.execute(
-      sql`SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('public.payment_review_cases'::regclass,'public.appointment_payment_links'::regclass,'public.pos_sales'::regclass,'public.payment_webhook_events'::regclass,'public.financial_entries'::regclass)`,
+      sql`SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('public.payment_review_cases'::regclass,'public.appointment_payment_links'::regclass,'public.pos_sales'::regclass,'public.payment_webhook_events'::regclass,'public.financial_entries'::regclass,'public.financial_mfa_state'::regclass,'public.refund_execution_attempts'::regclass)`,
     );
-    expect(result.rows).toHaveLength(5);
+    expect(result.rows).toHaveLength(7);
     expect(result.rows.every((r) => r.relrowsecurity === true)).toBe(true);
     const grants = await db.execute(
-      sql`SELECT grantee FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name IN ('payment_review_cases','appointment_payment_links','pos_sales','payment_webhook_events','financial_entries') AND grantee IN ('PUBLIC','anon','authenticated')`,
+      sql`SELECT grantee FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name IN ('payment_review_cases','appointment_payment_links','pos_sales','payment_webhook_events','financial_entries','financial_mfa_state','refund_execution_attempts') AND grantee IN ('PUBLIC','anon','authenticated')`,
     );
     expect(grants.rows).toHaveLength(0);
   });
