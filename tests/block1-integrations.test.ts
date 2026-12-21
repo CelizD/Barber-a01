@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, notificationLogs, services, tenants } from "@/db/schema";
 import { createCheckoutLink, verifyStripeWebhookSignature } from "@/lib/integrations/payments";
@@ -94,8 +94,10 @@ describe("Block 1: Live Payment Webhooks, Checkout Adapter & Idempotent 24h Remi
     createdAppointmentIds.push(created.appointment.id);
 
     const simulatedNow = new Date(targetSlot.getTime() - 6 * 60 * 60 * 1000);
-    const firstRun = await runUpcomingRemindersJob(simulatedNow);
-    expect(firstRun.remindersSent).toBeGreaterThanOrEqual(1);
+    const pair = await Promise.all([runUpcomingRemindersJob(simulatedNow), runUpcomingRemindersJob(simulatedNow)]);
+    expect(pair.reduce((sum, run) => sum + run.remindersSent, 0)).toBeGreaterThanOrEqual(1);
+    const logs = await db.select().from(notificationLogs).where(and(eq(notificationLogs.appointmentId, created.appointment.id), eq(notificationLogs.template, "booking_reminder_24h")));
+    expect(logs.map((log) => log.channel).sort()).toEqual(["EMAIL", "WHATSAPP"]);
 
     const secondRun = await runUpcomingRemindersJob(simulatedNow);
     expect(secondRun.remindersSent).toBe(0);

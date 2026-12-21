@@ -1,6 +1,6 @@
 import { getCommercialUsage } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -24,10 +24,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("force_logout_tenant") }),
 ]);
 
-export async function GET(
-  _request: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffPermission("tenants:read");
   if ("error" in auth) return auth.error;
 
@@ -59,33 +56,39 @@ export async function GET(
       .where(eq(appointments.tenantId, id))
       .orderBy(desc(appointments.createdAt))
       .limit(15),
-    canReadBilling ? db
-      .select({
-        id: saasSubscriptions.id,
-        status: saasSubscriptions.status,
-        billingCycle: saasSubscriptions.billingCycle,
-        trialEndsAt: saasSubscriptions.trialEndsAt,
-        effectivePriceCents: saasSubscriptions.effectivePriceCents,
-        currentPeriodEnd: saasSubscriptions.currentPeriodEnd,
-        planCode: saasPlans.code,
-        planName: saasPlans.name,
-      })
-      .from(saasSubscriptions)
-      .innerJoin(saasPlans, eq(saasSubscriptions.planId, saasPlans.id))
-      .where(eq(saasSubscriptions.tenantId, id))
-      .limit(1) : Promise.resolve([]),
-    canReadBilling ? db
-      .select()
-      .from(saasInvoices)
-      .where(eq(saasInvoices.tenantId, id))
-      .orderBy(desc(saasInvoices.issuedAt))
-      .limit(10) : Promise.resolve([]),
-    canReadAudit ? db
-      .select()
-      .from(auditLogs)
-      .where(eq(auditLogs.tenantId, id))
-      .orderBy(desc(auditLogs.createdAt))
-      .limit(20) : Promise.resolve([]),
+    canReadBilling
+      ? db
+          .select({
+            id: saasSubscriptions.id,
+            status: saasSubscriptions.status,
+            billingCycle: saasSubscriptions.billingCycle,
+            trialEndsAt: saasSubscriptions.trialEndsAt,
+            effectivePriceCents: saasSubscriptions.effectivePriceCents,
+            currentPeriodEnd: saasSubscriptions.currentPeriodEnd,
+            planCode: saasPlans.code,
+            planName: saasPlans.name,
+          })
+          .from(saasSubscriptions)
+          .innerJoin(saasPlans, eq(saasSubscriptions.planId, saasPlans.id))
+          .where(eq(saasSubscriptions.tenantId, id))
+          .limit(1)
+      : Promise.resolve([]),
+    canReadBilling
+      ? db
+          .select()
+          .from(saasInvoices)
+          .where(eq(saasInvoices.tenantId, id))
+          .orderBy(desc(saasInvoices.issuedAt))
+          .limit(10)
+      : Promise.resolve([]),
+    canReadAudit
+      ? db
+          .select()
+          .from(auditLogs)
+          .where(eq(auditLogs.tenantId, id))
+          .orderBy(desc(auditLogs.createdAt))
+          .limit(20)
+      : Promise.resolve([]),
   ]);
 
   return NextResponse.json({
@@ -105,7 +108,8 @@ export async function GET(
           id: tenantUsers.find((u) => u.role === "OWNER")!.id,
           fullName: tenantUsers.find((u) => u.role === "OWNER")!.fullName,
           email: tenantUsers.find((u) => u.role === "OWNER")!.email,
-          lastLoginAt: tenantUsers.find((u) => u.role === "OWNER")!.lastLoginAt?.toISOString() ?? null,
+          lastLoginAt:
+            tenantUsers.find((u) => u.role === "OWNER")!.lastLoginAt?.toISOString() ?? null,
         }
       : null,
     commercialUsage: canReadBilling ? await getCommercialUsage(id) : null,
@@ -134,10 +138,7 @@ export async function GET(
   });
 }
 
-export async function POST(
-  request: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffPermission("tenants:write");
   if ("error" in auth) return auth.error;
 
@@ -149,40 +150,53 @@ export async function POST(
   }
 
   if (parsed.data.action === "extend_trial") {
-    if (!hasStaffPermission(auth.staffRole, "billing:write")) return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
-    const [sub] = await db
-      .select()
-      .from(saasSubscriptions)
-      .where(eq(saasSubscriptions.tenantId, id))
-      .limit(1);
-    if (!sub) {
-      return NextResponse.json({ error: "Suscripción no encontrada" }, { status: 404 });
-    }
-    const baseTime = Math.max(
-      Date.now(),
-      sub.trialEndsAt?.getTime() ?? sub.currentPeriodEnd.getTime(),
-    );
-    const nextEnd = new Date(baseTime + parsed.data.days * 24 * 60 * 60 * 1000);
+    if (!hasStaffPermission(auth.staffRole, "billing:write"))
+      return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
+    const days = parsed.data.days;
+    return db.transaction(async (tx) => {
+      await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, id)).for("update");
+      const [sub] = await tx
+        .select()
+        .from(saasSubscriptions)
+        .where(eq(saasSubscriptions.tenantId, id))
+        .limit(1);
+      if (!sub) {
+        return NextResponse.json({ error: "Suscripción no encontrada" }, { status: 404 });
+      }
+      const baseTime = Math.max(
+        Date.now(),
+        sub.trialEndsAt?.getTime() ?? sub.currentPeriodEnd.getTime(),
+      );
+      const nextEnd = new Date(baseTime + days * 24 * 60 * 60 * 1000);
 
-    await db
-      .update(saasSubscriptions)
-      .set({
-        trialEndsAt: nextEnd,
-        currentPeriodEnd: nextEnd,
-        updatedAt: new Date(),
-      })
-      .where(eq(saasSubscriptions.id, sub.id));
+      const changed = await tx
+        .update(saasSubscriptions)
+        .set({
+          trialEndsAt: nextEnd,
+          currentPeriodEnd: nextEnd,
+          updatedAt: new Date(),
+        })
+        .where(
+          sql`${saasSubscriptions.id}=${sub.id} AND NOT EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${sub.id}) AND NOT EXISTS(SELECT 1 FROM public.saas_stripe_contracts c WHERE c.subscription_id=${sub.id})`,
+        )
+        .returning({ id: saasSubscriptions.id });
+      if (!changed.length)
+        return NextResponse.json(
+          { error: "La suscripción se encuentra bajo gestión de facturación automática" },
+          { status: 409 },
+        );
 
-    await recordAuditLog({
-      tenantId: id,
-      actorUserId: auth.session.sub,
-      action: "STAFF_EXTEND_TRIAL_OR_COURTESY",
-      entityType: "saas_subscription",
-      entityId: sub.id,
-      metadata: { daysAdded: parsed.data.days, nextEnd: nextEnd.toISOString() },
+      await tx.insert(auditLogs).values({
+        tenantId: id,
+        actorUserId: auth.session.sub,
+        action: "STAFF_EXTEND_TRIAL_OR_COURTESY",
+        entityType: "saas_subscription",
+        entityId: sub.id,
+        metadataJson: { daysAdded: days, nextEnd: nextEnd.toISOString() },
+      });
+
+      return NextResponse.json({ ok: true, nextEnd: nextEnd.toISOString() });
     });
-
-    return NextResponse.json({ ok: true, nextEnd: nextEnd.toISOString() });
   }
 
   const tenantUsers = await db.select({ id: users.id }).from(users).where(eq(users.tenantId, id));

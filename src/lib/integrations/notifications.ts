@@ -46,6 +46,7 @@ async function sendViaResend(recipient: string, template: string, payload: Recor
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
+    signal: AbortSignal.timeout(8000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -54,8 +55,7 @@ async function sendViaResend(recipient: string, template: string, payload: Recor
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Resend HTTP ${res.status}: ${errText}`);
+    throw new Error(`Resend HTTP ${res.status}`);
   }
 }
 
@@ -75,6 +75,7 @@ async function sendViaWhatsAppCloud(
 
   const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
     method: "POST",
+    signal: AbortSignal.timeout(8000),
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
@@ -88,14 +89,13 @@ async function sendViaWhatsAppCloud(
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`WhatsApp Cloud HTTP ${res.status}: ${errText}`);
+    throw new Error(`WhatsApp Cloud HTTP ${res.status}`);
   }
 }
 
-export async function dispatchNotification(msg: NotificationMessage): Promise<void> {
+export async function dispatchNotification(msg: NotificationMessage): Promise<"SENT" | "SENT_SANDBOX" | "FAILED"> {
   const mode = process.env.NOTIFICATIONS_MODE ?? "sandbox";
-  let status = "SENT_SANDBOX";
+  let status: "SENT" | "SENT_SANDBOX" | "FAILED" = "SENT_SANDBOX";
   let errorDetail: string | undefined;
 
   if (mode === "live") {
@@ -106,9 +106,9 @@ export async function dispatchNotification(msg: NotificationMessage): Promise<vo
         await sendViaWhatsAppCloud(msg.recipient, msg.template, msg.payload);
       }
       status = "SENT";
-    } catch (err) {
+    } catch {
       status = "FAILED";
-      errorDetail = err instanceof Error ? err.message : "Error desconocido";
+      errorDetail = "NOTIFICATION_PROVIDER_FAILED";
       console.error(`[notifications:${msg.channel}] failed:`, errorDetail);
     }
   }
@@ -122,6 +122,7 @@ export async function dispatchNotification(msg: NotificationMessage): Promise<vo
     payloadJson: errorDetail ? { ...msg.payload, error: errorDetail } : msg.payload,
     status,
   });
+  return status;
 }
 
 export async function sendBookingConfirmationNotifications(params: {

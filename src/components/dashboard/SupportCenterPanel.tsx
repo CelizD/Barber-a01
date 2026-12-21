@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Headphones, MessageSquare, Send } from "lucide-react";
 
 type Ticket = {
@@ -35,16 +35,16 @@ export function SupportCenterPanel() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
 
-  async function loadTickets() {
+  const loadTickets = useCallback(async () => {
     const data = await readJson<{ tickets: Ticket[] }>(await fetch("/api/support/tickets", { cache: "no-store" }));
     setTickets(data.tickets ?? []);
-    if (!selected && data.tickets?.[0]) setSelected(data.tickets[0].id);
-  }
+    setSelected(current => current || data.tickets?.[0]?.id || "");
+  }, []);
   async function loadMessages(id: string) {
     const data = await readJson<{ messages: Message[] }>(await fetch(`/api/support/tickets/${id}/messages`, { cache: "no-store" }));
     setMessages(data.messages ?? []);
   }
-  useEffect(() => { void loadTickets().catch(e => setFeedback(e.message)); }, []);
+  useEffect(() => { void loadTickets().catch(e => setFeedback(e.message)); }, [loadTickets]);
   useEffect(() => { if (selected) void loadMessages(selected).catch(e => setFeedback(e.message)); }, [selected]);
 
   async function createTicket(e: React.FormEvent) {

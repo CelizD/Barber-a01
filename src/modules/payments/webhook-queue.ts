@@ -233,13 +233,15 @@ export async function acceptMPDelivery(
 }
 export async function runWebhookQueue(limit = 2) {
   if (!webhookQueueEnabled() || process.env.PAYMENTS_MODE !== "live") return { processed: 0 };
-  const results = await Promise.all(
+  const settled = await Promise.allSettled(
     Array.from({ length: Math.max(1, Math.min(5, limit)) }, async () => {
       const job = await claim();
       if (!job) return null;
       return (await processClaim(job)).status;
     }),
   );
+  if (settled.some((r) => r.status === "rejected")) throw new Error("WEBHOOK_QUEUE_BATCH_FAILED");
+  const results = settled.map((r) => (r as PromiseFulfilledResult<number | null>).value);
   return {
     processed: results.filter((r) => r !== null).length,
     failed: results.filter((r) => r !== null && r >= 400).length,

@@ -1,10 +1,8 @@
 import { PlanFeatureList } from "@/components/brand/PlanComparison";
 import { catalogEntitlements } from "@/modules/billing/commercial-catalog";
-import { calculateCycleQuote, DEFAULT_TRIAL_DAYS } from "@/modules/billing/pricing";
+import { calculateCycleQuote } from "@/modules/billing/pricing";
 import Link from "next/link";
-import { asc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { globalSettings, saasPlans } from "@/db/schema";
+import { getPublicCatalog } from "@/modules/billing/public-catalog";
 import { formatCurrency } from "@/lib/format";
 export const dynamic = "force-dynamic";
 import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
@@ -19,11 +17,7 @@ import {
 } from "lucide-react";
 
 export default async function HomePage() {
-  const [plans, [settings]] = await Promise.all([
-    db.select().from(saasPlans).where(eq(saasPlans.signupAvailable, true)).orderBy(asc(saasPlans.priceCents)),
-    db.select({ defaultTrialDays: globalSettings.defaultTrialDays }).from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
-  ]);
-  const trialDays = settings?.defaultTrialDays ?? DEFAULT_TRIAL_DAYS;
+  const { available, plans, trialDays } = await getPublicCatalog();
   return (
     <div className="min-h-screen flex flex-col">
       <header className="apple-nav sticky top-0 z-30">
@@ -71,13 +65,13 @@ export default async function HomePage() {
           </p>
 
           <div className="mt-10 flex flex-wrap items-center justify-center gap-3.5">
-            <Link
+            {available && <Link
               href="/registro"
               className="btn-apple-white px-7 py-3.5 rounded-full text-sm sm:text-[15px] flex items-center gap-2"
             >
               Empieza {trialDays} días gratis
               <ArrowRight className="h-4 w-4" />
-            </Link>
+            </Link>}
             <Link
               href="/clientes"
               className="btn-ghost px-7 py-3.5 rounded-full text-sm sm:text-[15px] border-[#d4b06a]/35 text-[#e6c88a]"
@@ -221,6 +215,7 @@ export default async function HomePage() {
         <section id="planes" className="max-w-6xl mx-auto px-6 py-16">
           <h2 className="text-3xl sm:text-5xl font-semibold tracking-tight">Planes para tu barbería</h2>
           <p className="mt-3 text-[#a19d94]">Precios en pesos mexicanos. Compara las funciones y límites de cada plan, con opciones de pago mensual, semestral y anual.</p>
+          {!available && <p role="status" className="mt-6 text-sm text-[#a19d94]">Contratación temporalmente no disponible. Intenta nuevamente más tarde.</p>}
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             {plans.map(plan => (
               <article key={plan.id} className="surface-card rounded-xl p-6 flex flex-col">

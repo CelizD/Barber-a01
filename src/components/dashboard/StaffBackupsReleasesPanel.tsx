@@ -12,6 +12,9 @@ interface BackupRow {
   tablesCount: number;
   checksumSha256: string;
   createdAt: string;
+  archiveBytes: number | null;
+  restoreVerifiedAt: string | null;
+  failureCode: string | null;
 }
 
 interface ReleaseRow {
@@ -30,18 +33,23 @@ export function StaffBackupsReleasesPanel() {
   const [version, setVersion] = useState("");
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  const [feedback, setFeedback] = useState("");
 
   async function load() {
     const res = await fetch("/api/admin/backups");
     if (res.ok) {
       const d = await res.json();
       setBackups(d.backups ?? []);
+      setEnabled(d.backupRequestsEnabled === true);
       setReleases(d.releases ?? []);
     }
   }
 
   useEffect(() => {
-    void load();
+    void load().catch(() => setFeedback("No se pudo consultar el estado de los respaldos."));
+    const timer = setInterval(() => { void load().catch(() => {}); }, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   async function handleRunBackup(e: React.FormEvent) {
@@ -53,7 +61,10 @@ export function StaffBackupsReleasesPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "backup", label: backupLabel }),
       });
-      if (res.ok) await load();
+      if (res.ok) { setFeedback("Solicitud en cola. Espera la ejecución y verificación del worker."); await load(); }
+      else { const data = await res.json().catch(() => ({})); setFeedback(data.error ?? "No se pudo solicitar el respaldo."); }
+    } catch {
+      setFeedback("No se pudo solicitar el respaldo.");
     } finally {
       setBusy(false);
     }
@@ -84,11 +95,10 @@ export function StaffBackupsReleasesPanel() {
         <div className="pb-4 border-b border-white/[0.1]">
           <h2 className="text-xl font-semibold tracking-[-0.025em] flex items-center gap-2">
             <Database className="h-5 w-5 text-[#d4b06a]" />
-            Backups Verificados (SHA-256)
+            Respaldos y recuperación
           </h2>
           <p className="text-xs text-[#86868b] mt-1">
-            Ejecuta un punto de control verificado con tamaño real de PostgreSQL, conteo de tablas y
-            checksum SHA-256.
+            Solicita un respaldo cifrado de PostgreSQL. El estado se actualiza cuando el worker verifica el archivo. La verificación del archivo no equivale a una restauración probada.
           </p>
         </div>
 
@@ -101,13 +111,15 @@ export function StaffBackupsReleasesPanel() {
           />
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || !enabled || backups.some(b => ["QUEUED", "RUNNING"].includes(b.status))}
             className="btn-apple-white px-5 py-2 rounded-full text-xs"
           >
-            {busy ? "Verificando DB..." : "Ejecutar snapshot ahora"}
+            {busy ? "Solicitando..." : "Solicitar respaldo"}
           </button>
         </form>
 
+        {!enabled && <p className="text-xs text-amber-300">Solicitudes desactivadas hasta configurar el worker externo.</p>}
+        {feedback && <p role="status" className="text-xs text-[#a19d94]">{feedback}</p>}
         <div className="border-y border-white/[0.1] divide-y divide-white/[0.08] text-xs">
           {backups.length === 0 ? (
             <p className="py-5 text-[#86868b]">Sin snapshots registrados aún.</p>
@@ -117,11 +129,12 @@ export function StaffBackupsReleasesPanel() {
                 <div>
                   <p className="font-semibold text-[#f5f5f7]">{b.label}</p>
                   <p className="text-[11px] text-[#86868b] font-mono">
-                    {b.tablesCount} tablas · {b.sizeKb} KB · SHA-256: {b.checksumSha256.slice(0, 16)}…
+                    {b.status === "COMPLETED" && b.archiveBytes !== null ? `${(b.archiveBytes / 1024 / 1024).toFixed(2)} MB · SHA-256: ${b.checksumSha256.slice(0, 16)}…` : b.status === "LEGACY_UNVERIFIED" ? "Registro histórico sin archivo restaurable" : b.failureCode ?? "Sin archivo verificado"}
                   </p>
                 </div>
-                <span className="text-[11px] text-emerald-400">
-                  {b.status} · {new Date(b.createdAt).toLocaleString("es-MX")}
+                <span className={`text-[11px] ${b.status === "COMPLETED" ? "text-emerald-400" : b.status === "FAILED" ? "text-red-400" : "text-amber-300"}`}>
+                  {({ COMPLETED: "Archivo verificado", QUEUED: "En cola", RUNNING: "En ejecución", FAILED: "Fallido", LEGACY_UNVERIFIED: "Histórico no verificado" } as Record<string, string>)[b.status] ?? b.status} · {new Date(b.createdAt).toLocaleString("es-MX")}
+                  {b.restoreVerifiedAt && <span className="block">Ensayo restaurado: {new Date(b.restoreVerifiedAt).toLocaleString("es-MX")}</span>}
                 </span>
               </div>
             ))

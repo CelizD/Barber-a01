@@ -1,7 +1,9 @@
+import { settleAll } from "@/lib/cron/coordinator";
+import { withCronJob } from "@/lib/cron/store";
 import { NextResponse } from "next/server";
 import { runUpcomingRemindersJob } from "@/modules/cron/reminders";
 import { expirePendingDeposits } from "@/modules/booking/service";
-import { verifyCronAuthorization, withCronAdvisoryLock } from "@/lib/security/cron";
+import { verifyCronAuthorization } from "@/lib/security/cron";
 
 import { qualifyReferrals } from "@/modules/loyalty/growth";
 import { dispatchCampaigns } from "@/modules/loyalty/campaigns";
@@ -11,23 +13,30 @@ import { runGoogleWalletSync } from "@/modules/loyalty/google-wallet";
 import { runAppleWalletSync } from "@/modules/loyalty/apple-wallet";
 export const dynamic = "force-dynamic";
 
-const REMINDERS_LOCK_ID = 700101;
-
 async function handleReminders(request: Request) {
   const authError = verifyCronAuthorization(request);
   if (authError) return authError;
 
-  const locked = await withCronAdvisoryLock(REMINDERS_LOCK_ID, async () => {
-    const [reminders, expiredDeposits, loyaltyEvents, referrals, campaigns, googleWallet] =
-      await Promise.all([
-        runUpcomingRemindersJob(),
-        expirePendingDeposits(30),
-        runLoyaltyAutomation(),
-        qualifyReferrals(),
-        dispatchCampaigns(),
-        runGoogleWalletSync(),
-      ]);
-    const appleWallet = await runAppleWalletSync();
+  const locked = await withCronJob("reminders", async () => {
+    const [
+      reminders,
+      expiredDeposits,
+      loyaltyEvents,
+      referrals,
+      campaigns,
+      googleWallet,
+      appleWallet,
+    ] = await settleAll([
+      runUpcomingRemindersJob(),
+      expirePendingDeposits(30),
+      runLoyaltyAutomation(),
+      qualifyReferrals(),
+      dispatchCampaigns(),
+      withCronJob("google-wallet", runGoogleWalletSync).then((job) =>
+        job.acquired ? job.result : { skipped: job.reason },
+      ),
+      runAppleWalletSync(),
+    ] as const);
     return {
       ...reminders,
       expiredDeposits,
@@ -40,7 +49,7 @@ async function handleReminders(request: Request) {
   });
 
   if (!locked.acquired) {
-    return NextResponse.json({ ok: true, skipped: "already_running" });
+    return NextResponse.json({ ok: true, skipped: locked.reason });
   }
 
   return NextResponse.json({ ok: true, ...locked.result });

@@ -3,7 +3,7 @@ import { connect } from "node:http2";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { encryptSensitive, decryptSensitive } from "@/lib/security/crypto";
-import { withCronAdvisoryLock } from "@/lib/security/cron";
+import { withCronJob } from "@/lib/cron/store";
 import type { SessionPayload } from "@/lib/auth/jwt";
 import { cardFor, member, GrowthError, type Scope } from "./growth";
 import { applePass, walletReadiness } from "./wallet";
@@ -279,10 +279,10 @@ export async function processAppleUpdates(c: AppleConfig, provider: ApplePushPro
 export async function runAppleWalletSync() {
   if (!appleUpdatesEnabled()) return { disabled: true };
   try {
-    const locked = await withCronAdvisoryLock(700104, () =>
+    const locked = await withCronJob("apple-wallet", () =>
       processAppleUpdates(appleConfig(), sendApplePush),
     );
-    return locked.acquired ? locked.result : { skipped: "already_running" };
+    return locked.acquired ? locked.result : { skipped: locked.reason };
   } catch {
     return { error: "APPLE_WALLET_SYNC_UNAVAILABLE" };
   }

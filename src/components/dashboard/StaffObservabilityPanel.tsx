@@ -12,6 +12,7 @@ interface ObservabilityPayload {
     activeSessionsCount: number;
     churnRiskCount: number;
   };
+  cronRuns: { id: string; job_key: string; status: string; started_at: string; finished_at: string | null; stale: boolean }[];
   churnRisks: { tenantId: string; tenantName: string; reason: string; deadline: string }[];
   recentWebhooks: { id: string; provider: string; eventType: string; eventId: string; processedAt: string }[];
   events: {
@@ -115,6 +116,24 @@ export function StaffObservabilityPanel() {
               </p>
             </div>
           </div>
+
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold">Trabajos programados · última ejecución</h3>
+            <div className="border-y border-white/[0.1] divide-y divide-white/[0.08] text-xs">
+              {data.cronRuns.length === 0 && <p className="py-3 text-[#86868b]">Sin ejecuciones registradas.</p>}
+              {data.cronRuns.map((run) => (
+                <div key={run.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-medium">{run.job_key}</p>
+                    <p className="text-[#86868b]">{new Date(run.started_at).toLocaleString("es-MX")} · {run.id}</p>
+                  </div>
+                  <span className={run.stale || ["FAILED","DEGRADED","ABANDONED"].includes(run.status) ? "text-amber-300" : "text-[#86868b]"}>
+                    {run.stale ? "Revisión manual requerida" : run.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
 
           {/* Churn Risk Detector */}
           <section className="space-y-2">

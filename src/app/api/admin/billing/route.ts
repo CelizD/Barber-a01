@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
@@ -16,7 +17,7 @@ const subSchema = z.object({
 const invoiceSchema = z.object({
   tenantId: z.string().uuid(),
   periodLabel: z.string().min(4).max(64),
-  markPaid: z.boolean().default(true),
+  markPaid: z.literal(false).default(false),
 });
 
 export async function GET() {
@@ -30,6 +31,8 @@ export async function GET() {
 export async function PATCH(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
+  if (!hasSameRequestOrigin(request))
+    return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
 
   const body = await request.json();
   const parsed = subSchema.safeParse(body);
@@ -52,6 +55,8 @@ export async function PATCH(request: Request) {
 export async function POST(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
+  if (!hasSameRequestOrigin(request))
+    return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
 
   const body = await request.json();
   const parsed = invoiceSchema.safeParse(body);

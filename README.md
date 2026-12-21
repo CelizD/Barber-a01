@@ -39,5 +39,5 @@ pnpm dev
 ## Comandos útiles
 ```bash
 pnpm check:all   # lint + typecheck + test (unit + PostgreSQL) + next build
-pnpm db:backup   # genera respaldo cifrado AES-256-GCM en backups/
+pnpm db:backup   # worker externo: procesa un respaldo solicitado (ver docs/F02_08_DISASTER_RECOVERY.md)
 ```

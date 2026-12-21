@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { desc, sql } from "drizzle-orm";
+import { desc, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { saasBackupSnapshots, saasReleases } from "@/db/schema";
+import { auditLogs, saasBackupSnapshots, saasReleases } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
-import { recordAuditLog } from "@/lib/audit";
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 
 const postSchema = z.discriminatedUnion("mode", [
   z.object({
@@ -31,6 +30,7 @@ export async function GET() {
 
   return NextResponse.json({
     backups: backups.map((b) => ({ ...b, createdAt: b.createdAt.toISOString() })),
+    backupRequestsEnabled: process.env.BACKUP_REQUESTS_ENABLED === "true",
     releases: releases.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
   });
 }
@@ -39,54 +39,36 @@ export async function POST(request: Request) {
   const auth = await requireStaffPermission("maintenance:write");
   if ("error" in auth) return auth.error;
 
-  const body = await request.json();
+  if (!hasSameRequestOrigin(request)) return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
+  const body = await request.json().catch(() => null);
   const parsed = postSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
   if (parsed.data.mode === "backup") {
-    const tablesRes = await db.execute(sql`
-      SELECT table_name
-      FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-      ORDER BY table_name
-    `);
-    const sizeRes = await db.execute(sql`
-      SELECT (pg_database_size(current_database()) / 1024)::int AS size_kb
-    `);
-
-    const tableRows = (tablesRes.rows ?? []) as { table_name: string }[];
-    const sizeKb = Number(((sizeRes.rows?.[0] as { size_kb?: number } | undefined)?.size_kb) ?? 0);
-    const checksum = createHash("sha256")
-      .update(`${Date.now()}:${tableRows.map((r) => r.table_name).join(",")}:${sizeKb}`)
-      .digest("hex");
-
-    const [snapshot] = await db
-      .insert(saasBackupSnapshots)
-      .values({
-        label: parsed.data.label.trim(),
-        type: "MANUAL",
-        status: "COMPLETED",
-        sizeKb,
-        tablesCount: tableRows.length,
-        checksumSha256: checksum,
-        createdByUserId: auth.session.sub,
-      })
-      .returning();
-
-    await recordAuditLog({
-      actorUserId: auth.session.sub,
-      action: "STAFF_BACKUP_SNAPSHOT_CREATED",
-      entityType: "saas_backup_snapshot",
-      entityId: snapshot.id,
-      metadata: { tablesCount: tableRows.length, sizeKb },
+    if (process.env.BACKUP_REQUESTS_ENABLED !== "true") {
+      return NextResponse.json({ error: "El worker de respaldos aún no está habilitado" }, { status: 503 });
+    }
+    const label = parsed.data.label.trim();
+    const backup = await db.transaction(async tx => {
+      const [created] = await tx.insert(saasBackupSnapshots).values({
+        label, type: "MANUAL", status: "QUEUED",
+        checksumSha256: "", createdByUserId: auth.session.sub,
+      }).onConflictDoNothing().returning();
+      if (!created) return null;
+      await tx.insert(auditLogs).values({
+        actorUserId: auth.session.sub, action: "STAFF_BACKUP_REQUESTED",
+        entityType: "saas_backup_snapshot", entityId: created.id,
+      });
+      return created;
     });
-
-    return NextResponse.json(
-      { ok: true, backup: { ...snapshot, createdAt: snapshot.createdAt.toISOString() } },
-      { status: 201 },
-    );
+    if (!backup) {
+      const [active] = await db.select({ id: saasBackupSnapshots.id }).from(saasBackupSnapshots)
+        .where(inArray(saasBackupSnapshots.status, ["QUEUED", "RUNNING"])).limit(1);
+      return NextResponse.json({ error: "Ya existe un respaldo activo", activeId: active?.id }, { status: 409 });
+    }
+    return NextResponse.json({ ok: true, backup }, { status: 202 });
   }
 
   const [release] = await db

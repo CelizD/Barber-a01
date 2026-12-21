@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
+import { acceptTestCheckout } from "@/modules/billing/lifecycle";
+export async function POST(request: Request) {
+  if (process.env.NODE_ENV === "production" || process.env.SAAS_STRIPE_TEST_ENABLED !== "true")
+    return NextResponse.json({ error: "disabled" }, { status: 503 });
+  const raw = await request.text();
+  if (
+    !verifyStripeWebhookSignature(
+      raw,
+      request.headers.get("stripe-signature"),
+      process.env.SAAS_STRIPE_TEST_WEBHOOK_SECRET ?? "",
+    )
+  )
+    return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  try {
+    const e = JSON.parse(raw);
+    if (e.livemode !== false || e.account || e.type !== "checkout.session.completed")
+      return NextResponse.json({ ignored: true });
+    await acceptTestCheckout(e.data.object.id);
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ error: "SAAS_PAYMENT_REVIEW_REQUIRED" }, { status: 503 });
+  }
+}

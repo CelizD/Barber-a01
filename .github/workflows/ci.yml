@@ -9,7 +9,9 @@ on:
 jobs:
   verify:
     name: Lint, Typecheck, Tests (PostgreSQL) & Build
-    runs-on: ubuntu-latest
+    # PostgreSQL 16 client packages are available on Ubuntu 24.04.
+    # Avoid a moving runner alias selecting a different PostgreSQL major.
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -63,6 +65,18 @@ jobs:
 
       - name: Run full verification (lint, typecheck, test, build)
         run: pnpm check:all
+
+      - name: Install PostgreSQL client tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client-16
+          /usr/lib/postgresql/16/bin/pg_dump --version
+          /usr/lib/postgresql/16/bin/pg_restore --version
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+
+      - name: Verify encrypted PostgreSQL backup and isolated recovery
+        env:
+          BACKUP_INTEGRATION_TEST: "true"
+        run: pnpm exec vitest run tests/backup-recovery.integration.test.ts
 
       - name: Install Chromium for end-to-end tests
         run: pnpm exec playwright install --with-deps chromium

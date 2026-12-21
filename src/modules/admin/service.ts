@@ -38,9 +38,15 @@ export async function getGlobalSaasMetrics(): Promise<GlobalSaasMetrics> {
       (SELECT count(*) FROM ${users}) AS "totalUsersCount",
       (SELECT count(*) FROM ${appointments}) AS "totalAppointmentsCount",
       (SELECT coalesce(sum(total_cents),0) FROM ${posSales} WHERE payment_status = 'PAID') AS "globalPosVolumeCents",
-      (SELECT coalesce(sum(p.price_cents),0) FROM ${saasSubscriptions} s
-        JOIN ${saasPlans} p ON p.id = s.plan_id WHERE s.status IN ('ACTIVE','TRIALING')) AS "mrrCents",
-      (SELECT coalesce(sum(amount_cents),0) FROM ${saasInvoices} WHERE status = 'PAID') AS "paidInvoicesTotalCents"
+      (SELECT round(coalesce(sum(CASE
+          WHEN s.effective_price_cents=0 AND s.applied_voucher_id IS NULL THEN
+            CASE s.billing_cycle WHEN 'ANNUAL' THEN p.price_cents*10 WHEN 'SEMIANNUAL' THEN round(p.price_cents*5.5) ELSE p.price_cents END
+          ELSE s.effective_price_cents END::numeric /
+          CASE s.billing_cycle WHEN 'ANNUAL' THEN 12 WHEN 'SEMIANNUAL' THEN 6 ELSE 1 END),0))
+        FROM ${saasSubscriptions} s JOIN ${saasPlans} p ON p.id=s.plan_id JOIN ${tenants} t ON t.id=s.tenant_id
+        WHERE s.status='ACTIVE' AND t.status='ACTIVE' AND s.current_period_end>now()
+          AND p.currency=coalesce((SELECT default_currency FROM public.global_settings WHERE id='default'),'MXN')) AS "mrrCents",
+      (SELECT coalesce(sum(amount_cents),0) FROM ${saasInvoices} WHERE status = 'PAID' AND currency=coalesce((SELECT default_currency FROM public.global_settings WHERE id='default'),'MXN')) AS "paidInvoicesTotalCents"
   `);
   const row = result.rows[0];
   return {
@@ -80,23 +86,33 @@ export async function updateUserByAdmin(params: {
   isActive?: boolean;
   actorAdminId: string;
 }) {
-  const updated = await db.transaction(async tx => {
-    const [old] = await tx.select({ role: users.role }).from(users).where(eq(users.id, params.userId)).for("update");
+  const updated = await db.transaction(async (tx) => {
+    const [old] = await tx
+      .select({ role: users.role })
+      .from(users)
+      .where(eq(users.id, params.userId))
+      .for("update");
     if (!old) return undefined;
     const [row] = await tx
-    .update(users)
-    .set({
-      role: params.role ?? undefined,
-      // Preserve a custom policy on same-role edits; a different employee role
-      // requires the owner to authorize modules again.
-      tenantPermissionsJson: params.role ? sql`CASE WHEN ${users.role} = ${params.role} THEN ${users.tenantPermissionsJson} WHEN ${params.role} IN ('BARBER','RECEPTIONIST') AND ${users.tenantPermissionsJson} IS NOT NULL THEN '[]'::jsonb ELSE NULL END` : undefined,
-      isActive: params.isActive ?? undefined,
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, params.userId))
-    .returning();
+      .update(users)
+      .set({
+        role: params.role ?? undefined,
+        // Preserve a custom policy on same-role edits; a different employee role
+        // requires the owner to authorize modules again.
+        tenantPermissionsJson: params.role
+          ? sql`CASE WHEN ${users.role} = ${params.role} THEN ${users.tenantPermissionsJson} WHEN ${params.role} IN ('BARBER','RECEPTIONIST') AND ${users.tenantPermissionsJson} IS NOT NULL THEN '[]'::jsonb ELSE NULL END`
+          : undefined,
+        isActive: params.isActive ?? undefined,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, params.userId))
+      .returning();
 
-    if (row && (params.isActive === false || (params.role !== undefined && params.role !== old.role))) await revokeUserSessionsInTx(tx, row.id);
+    if (
+      row &&
+      (params.isActive === false || (params.role !== undefined && params.role !== old.role))
+    )
+      await revokeUserSessionsInTx(tx, row.id);
     return row;
   });
 
@@ -131,6 +147,13 @@ export async function listBillingOverview() {
         priceCents: saasPlans.priceCents,
         maxBranches: saasPlans.maxBranches,
         status: saasSubscriptions.status,
+        billingCycle: saasSubscriptions.billingCycle,
+        effectivePriceCents: sql<number>`CASE WHEN ${saasSubscriptions.effectivePriceCents}=0 AND ${saasSubscriptions.appliedVoucherId} IS NULL
+          THEN CASE ${saasSubscriptions.billingCycle} WHEN 'ANNUAL' THEN ${saasPlans.priceCents}*10 WHEN 'SEMIANNUAL' THEN round(${saasPlans.priceCents}*5.5)::int ELSE ${saasPlans.priceCents} END
+          ELSE ${saasSubscriptions.effectivePriceCents} END`,
+        currency: saasPlans.currency,
+        managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${saasSubscriptions.id}) OR EXISTS(SELECT 1 FROM public.saas_stripe_contracts c WHERE c.subscription_id=${saasSubscriptions.id})`,
+        stripeManaged: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_stripe_contracts b WHERE b.subscription_id=${saasSubscriptions.id})`,
         currentPeriodEnd: saasSubscriptions.currentPeriodEnd,
       })
       .from(saasSubscriptions)
@@ -147,6 +170,9 @@ export async function listBillingOverview() {
         periodLabel: saasInvoices.periodLabel,
         issuedAt: saasInvoices.issuedAt,
         paidAt: saasInvoices.paidAt,
+        managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_cycles b WHERE b.invoice_id=${saasInvoices.id})`,
+        stripeManaged: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id})`,
+        refundedCents: sql<number>`coalesce((SELECT refunded_cents FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id}),0)`,
       })
       .from(saasInvoices)
       .innerJoin(tenants, eq(saasInvoices.tenantId, tenants.id))
@@ -186,49 +212,80 @@ export async function updateTenantSubscription(params: {
 
   const nextEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-  const subscription = await db.transaction(async tx => {
-    const [target] = await tx.select({ id: tenants.id }).from(tenants)
-      .where(eq(tenants.id, params.tenantId)).for("update").limit(1);
+  const subscription = await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(eq(tenants.id, params.tenantId))
+      .for("update")
+      .limit(1);
     if (!target) throw new Error("Barbería no encontrada");
-  const [existing] = await tx
-    .select()
-    .from(saasSubscriptions)
-    .where(eq(saasSubscriptions.tenantId, params.tenantId))
-    .limit(1);
-  const changingPlan = existing && existing.planId !== plan.id;
-  if ((!existing || changingPlan) && !plan.signupAvailable) throw new Error("La versión histórica no está disponible para una nueva contratación");
-  if (changingPlan && existing.appliedVoucherId) throw new Error("La suscripción tiene un cupón aplicado. Revisa el acuerdo comercial antes de cambiar de plan.");
-  await tx.update(tenants).set({ planId: plan.id, updatedAt: new Date() }).where(eq(tenants.id, params.tenantId));
-  let subscription;
-  if (existing) {
-    [subscription] = await tx
-      .update(saasSubscriptions)
-      .set({
-        planId: plan.id,
-        status: params.status ?? existing.status,
-        effectivePriceCents: changingPlan ? calculateCycleQuote(plan.priceCents, existing.billingCycle).billedTotalCents : undefined,
-        updatedAt: new Date(),
-      })
-      .where(eq(saasSubscriptions.id, existing.id))
-      .returning();
-  } else {
-    [subscription] = await tx
-      .insert(saasSubscriptions)
-      .values({
-        tenantId: params.tenantId,
-        planId: plan.id,
-        status: params.status ?? "ACTIVE",
-        effectivePriceCents: plan.priceCents,
-        currentPeriodEnd: nextEnd,
-      })
-      .returning();
-  }
+    const [existing] = await tx
+      .select()
+      .from(saasSubscriptions)
+      .where(eq(saasSubscriptions.tenantId, params.tenantId))
+      .limit(1);
+    const changingPlan = existing && existing.planId !== plan.id;
+    if (existing) {
+      const stripe=await tx.execute(sql`SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=${existing.id}`);
+      if(stripe.rows.length) throw new Error("La suscripción se administra mediante Stripe Billing");
+      const managed = await tx.execute(
+        sql`SELECT 1 FROM public.saas_billing_accounts WHERE subscription_id=${existing.id}`,
+      );
+      if (managed.rows.length && (params.status !== undefined || existing.status === "PAST_DUE"))
+        throw new Error("Gestiona el estado mediante conciliación del ciclo");
+    }
+    if ((!existing || changingPlan) && !plan.signupAvailable)
+      throw new Error("La versión histórica no está disponible para una nueva contratación");
+    if (changingPlan && existing.appliedVoucherId)
+      throw new Error(
+        "La suscripción tiene un cupón aplicado. Revisa el acuerdo comercial antes de cambiar de plan.",
+      );
+    await tx
+      .update(tenants)
+      .set({ planId: plan.id, updatedAt: new Date() })
+      .where(eq(tenants.id, params.tenantId));
+    let subscription;
+    if (existing) {
+      [subscription] = await tx
+        .update(saasSubscriptions)
+        .set({
+          planId: plan.id,
+          status: params.status ?? existing.status,
+          effectivePriceCents: changingPlan
+            ? calculateCycleQuote(plan.priceCents, existing.billingCycle).billedTotalCents
+            : undefined,
+          updatedAt: new Date(),
+        })
+        .where(eq(saasSubscriptions.id, existing.id))
+        .returning();
+    } else {
+      [subscription] = await tx
+        .insert(saasSubscriptions)
+        .values({
+          tenantId: params.tenantId,
+          planId: plan.id,
+          status: params.status ?? "ACTIVE",
+          effectivePriceCents: plan.priceCents,
+          currentPeriodEnd: nextEnd,
+        })
+        .returning();
+    }
 
     await tx.insert(auditLogs).values({
-      tenantId: params.tenantId, actorUserId: params.actorAdminId,
-      action: "SAAS_SUBSCRIPTION_UPDATED", entityType: "saas_subscription", entityId: subscription.id,
-      metadataJson: { previousPlanId: existing?.planId ?? null, nextPlanId: plan.id, planCode: plan.code,
-        status: subscription.status, previousPriceCents: existing?.effectivePriceCents ?? null, effectivePriceCents: subscription.effectivePriceCents },
+      tenantId: params.tenantId,
+      actorUserId: params.actorAdminId,
+      action: "SAAS_SUBSCRIPTION_UPDATED",
+      entityType: "saas_subscription",
+      entityId: subscription.id,
+      metadataJson: {
+        previousPlanId: existing?.planId ?? null,
+        nextPlanId: plan.id,
+        planCode: plan.code,
+        status: subscription.status,
+        previousPriceCents: existing?.effectivePriceCents ?? null,
+        effectivePriceCents: subscription.effectivePriceCents,
+      },
     });
     return subscription;
   });
@@ -242,49 +299,76 @@ export async function issueTenantInvoice(params: {
   actorAdminId: string;
   markPaid?: boolean;
 }) {
-  const [sub] = await db
-    .select({
-      subId: saasSubscriptions.id,
-      effectivePriceCents: saasSubscriptions.effectivePriceCents,
-      billingCycle: saasSubscriptions.billingCycle,
-      appliedVoucherId: saasSubscriptions.appliedVoucherId,
-      priceCents: saasPlans.priceCents,
-      currency: saasPlans.currency,
-    })
-    .from(saasSubscriptions)
-    .innerJoin(saasPlans, eq(saasSubscriptions.planId, saasPlans.id))
-    .where(eq(saasSubscriptions.tenantId, params.tenantId))
-    .limit(1);
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(eq(tenants.id, params.tenantId))
+      .for("update");
+    const [sub] = await tx
+      .select({
+        subId: saasSubscriptions.id,
+        effectivePriceCents: saasSubscriptions.effectivePriceCents,
+        billingCycle: saasSubscriptions.billingCycle,
+        appliedVoucherId: saasSubscriptions.appliedVoucherId,
+        priceCents: saasPlans.priceCents,
+        currency: saasPlans.currency,
+      })
+      .from(saasSubscriptions)
+      .innerJoin(saasPlans, eq(saasSubscriptions.planId, saasPlans.id))
+      .where(eq(saasSubscriptions.tenantId, params.tenantId))
+      .limit(1);
 
-  if (!sub) {
-    throw new Error("Suscripción no encontrada para el tenant");
-  }
+    if (!sub) {
+      throw new Error("Suscripción no encontrada para el tenant");
+    }
 
-  const status: InvoiceStatus = params.markPaid ? "PAID" : "OPEN";
-  const invoiceNumber = `VOR-${params.periodLabel}-${randomBytes(3).toString("hex").toUpperCase()}`;
+    const managed = await tx.execute(
+      sql`SELECT 1 FROM public.saas_billing_accounts WHERE subscription_id=${sub.subId} UNION ALL SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=${sub.subId}`,
+    );
+    if (managed.rows.length)
+      throw new Error("La facturación automática administra esta suscripción");
+    const prior = await tx
+      .select()
+      .from(saasInvoices)
+      .where(
+        sql`${saasInvoices.subscriptionId}=${sub.subId} AND ${saasInvoices.periodLabel}=${params.periodLabel}`,
+      )
+      .limit(1);
+    if (prior[0]) return prior[0];
+    const status: InvoiceStatus = params.markPaid ? "PAID" : "OPEN";
+    const invoiceNumber = `VOR-${randomBytes(12).toString("hex").toUpperCase()}`;
 
-  const [invoice] = await db
-    .insert(saasInvoices)
-    .values({
+    const [invoice] = await tx
+      .insert(saasInvoices)
+      .values({
+        tenantId: params.tenantId,
+        subscriptionId: sub.subId,
+        invoiceNumber,
+        amountCents:
+          sub.effectivePriceCents > 0 || sub.appliedVoucherId
+            ? sub.effectivePriceCents
+            : calculateCycleQuote(sub.priceCents, sub.billingCycle).billedTotalCents,
+        currency: sub.currency,
+        status,
+        periodLabel: params.periodLabel,
+        paidAt: params.markPaid ? new Date() : null,
+      })
+      .returning();
+
+    await tx.insert(auditLogs).values({
       tenantId: params.tenantId,
-      subscriptionId: sub.subId,
-      invoiceNumber,
-      amountCents: sub.effectivePriceCents > 0 || sub.appliedVoucherId ? sub.effectivePriceCents : calculateCycleQuote(sub.priceCents, sub.billingCycle).billedTotalCents,
-      currency: sub.currency,
-      status,
-      periodLabel: params.periodLabel,
-      paidAt: params.markPaid ? new Date() : null,
-    })
-    .returning();
+      actorUserId: params.actorAdminId,
+      action: "SAAS_INVOICE_ISSUED",
+      entityType: "saas_invoice",
+      entityId: invoice.id,
+      metadataJson: {
+        invoiceNumber: invoice.invoiceNumber,
+        amountCents: invoice.amountCents,
+        status,
+      },
+    });
 
-  await recordAuditLog({
-    tenantId: params.tenantId,
-    actorUserId: params.actorAdminId,
-    action: "SAAS_INVOICE_ISSUED",
-    entityType: "saas_invoice",
-    entityId: invoice.id,
-    metadata: { invoiceNumber: invoice.invoiceNumber, amountCents: invoice.amountCents, status },
+    return invoice;
   });
-
-  return invoice;
 }
