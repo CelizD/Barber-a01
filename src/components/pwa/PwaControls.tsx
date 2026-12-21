@@ -79,16 +79,19 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
 
   async function handleInstall() {
     if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === "accepted") {
+      try {
+        await deferredPrompt.prompt();
+        const choice = await deferredPrompt.userChoice;
+        if (choice.outcome === "accepted" || choice.outcome === "dismissed") {
+          setDeferredPrompt(null);
+        }
+      } catch {
+        setStatusToast("El navegador no pudo iniciar la instalación. Usa el menú de tu navegador para instalar la app.");
         setDeferredPrompt(null);
       }
       return;
     }
-    if (isIos) {
-      setShowIosHint((v) => !v);
-    }
+    if (isIos) setShowIosHint((v) => !v);
   }
 
   async function handleTogglePush() {
