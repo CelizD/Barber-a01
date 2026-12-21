@@ -77,7 +77,9 @@ it("isolates shops, calculates confirmed cohort retention and respects explicit 
       );
       if (refund)
         await db.execute(
-          sql`INSERT INTO public.financial_entries(tenant_id,reference_type,reference_id,kind,method,amount_cents,currency,resource_id) VALUES(${a.id}::uuid,'pos_sale',${id}::uuid,'REFUND','stripe',${-refund},'MXN',${randomUUID()})`,
+          // Timestamp fixtures explicitly inside the report window, after the capture.
+          // Database timestamps have microsecond precision but JS report cutoffs have milliseconds.
+          sql`INSERT INTO public.financial_entries(tenant_id,reference_type,reference_id,kind,method,amount_cents,currency,resource_id,created_at) VALUES(${a.id}::uuid,'pos_sale',${id}::uuid,'REFUND','stripe',${-refund},'MXN',${randomUUID()},${at}::timestamptz + interval '1 hour')`,
         );
     };
     await sale(40, 10000, 0);
