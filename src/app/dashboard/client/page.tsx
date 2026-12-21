@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
@@ -40,7 +40,7 @@ export default async function ClientDashboardPage() {
   const clientRecords = await db
     .select()
     .from(clients)
-    .where(or(eq(clients.userId, session.sub), eq(clients.email, session.email)));
+    .where(eq(clients.userId, session.sub));
 
   const clientIds = clientRecords.map((c) => c.id);
 
@@ -64,9 +64,10 @@ export default async function ClientDashboardPage() {
             })
             .from(appointments)
             .innerJoin(tenants, eq(appointments.tenantId, tenants.id))
-            .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-            .innerJoin(services, eq(appointments.serviceId, services.id))
-            .where(inArray(appointments.clientId, clientIds))
+            .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+            .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
+            .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
+            .where(and(inArray(appointments.clientId, clientIds), eq(clients.userId, session.sub)))
             .orderBy(desc(appointments.startsAt))
             .limit(40)
         : [],
@@ -74,13 +75,15 @@ export default async function ClientDashboardPage() {
         ? db
             .select({ appointmentId: reviews.appointmentId, rating: reviews.rating })
             .from(reviews)
-            .where(inArray(reviews.clientId, clientIds))
+            .innerJoin(clients, and(eq(reviews.clientId, clients.id), eq(reviews.tenantId, clients.tenantId)))
+            .where(and(inArray(reviews.clientId, clientIds), eq(clients.userId, session.sub)))
         : [],
       clientIds.length > 0
         ? db
             .select({ pointsDelta: loyaltyTransactions.pointsDelta })
             .from(loyaltyTransactions)
-            .where(inArray(loyaltyTransactions.clientId, clientIds))
+            .innerJoin(clients, and(eq(loyaltyTransactions.clientId, clients.id), eq(loyaltyTransactions.tenantId, clients.tenantId)))
+            .where(and(inArray(loyaltyTransactions.clientId, clientIds), eq(clients.userId, session.sub)))
         : [],
       listFollowedShops(session.sub).catch(() => []),
       listClientNotifications(session.sub).catch(() => []),

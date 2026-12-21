@@ -199,7 +199,7 @@ export function ClientPortalClient({
             </h2>
             {upcoming.length === 0 ? (
               <div className="py-8 border-y border-white/[0.09] text-sm text-[#86868b] flex flex-wrap items-center justify-between gap-4">
-                <span>No tienes citas agendadas todavía.</span>
+                <span>No hay citas próximas vinculadas a tu cuenta. Para recuperar un historial previo, consulta con tu barbería.</span>
                 <Link href="/marketplace" className="btn-gold px-4 py-2 rounded-full text-xs">
                   Reservar en una barbería
                 </Link>

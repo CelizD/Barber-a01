@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  appointments,
   clientMemberships,
   clients,
   membershipPlans,
@@ -75,8 +76,8 @@ export async function getMembershipsOverview(tenantId: string) {
         renewalsCount: clientMemberships.renewalsCount,
       })
       .from(clientMemberships)
-      .innerJoin(clients, eq(clientMemberships.clientId, clients.id))
-      .innerJoin(membershipPlans, eq(clientMemberships.planId, membershipPlans.id))
+      .innerJoin(clients, and(eq(clientMemberships.clientId, clients.id), eq(clientMemberships.tenantId, clients.tenantId)))
+      .innerJoin(membershipPlans, and(eq(clientMemberships.planId, membershipPlans.id), eq(clientMemberships.tenantId, membershipPlans.tenantId)))
       .where(eq(clientMemberships.tenantId, tenantId))
       .orderBy(desc(clientMemberships.createdAt)),
   ]);
@@ -112,12 +113,15 @@ export async function getClientActiveMembership(tenantId: string, clientId: stri
       benefitsJson: membershipPlans.benefitsJson,
     })
     .from(clientMemberships)
-    .innerJoin(membershipPlans, eq(clientMemberships.planId, membershipPlans.id))
+    .innerJoin(clients, and(eq(clientMemberships.clientId, clients.id), eq(clientMemberships.tenantId, clients.tenantId)))
+    .innerJoin(membershipPlans, and(eq(clientMemberships.planId, membershipPlans.id), eq(clientMemberships.tenantId, membershipPlans.tenantId)))
     .where(
       and(
         eq(clientMemberships.tenantId, tenantId),
         eq(clientMemberships.clientId, clientId),
         eq(clientMemberships.status, "ACTIVE"),
+        gt(clientMemberships.currentPeriodEnd, new Date()),
+        eq(membershipPlans.isActive, true),
       ),
     )
     .orderBy(desc(clientMemberships.createdAt))
@@ -247,24 +251,36 @@ export async function consumeMembershipCredit(params: {
         plan: membershipPlans,
       })
       .from(clientMemberships)
-      .innerJoin(membershipPlans, eq(clientMemberships.planId, membershipPlans.id))
+      .innerJoin(clients, and(eq(clientMemberships.clientId, clients.id), eq(clientMemberships.tenantId, clients.tenantId)))
+      .innerJoin(membershipPlans, and(eq(clientMemberships.planId, membershipPlans.id), eq(clientMemberships.tenantId, membershipPlans.tenantId)))
       .where(
         and(
           eq(clientMemberships.id, params.membershipId),
           eq(clientMemberships.tenantId, params.tenantId),
         ),
       )
-      .limit(1);
+      .limit(1).for("update", { of: clientMemberships });
 
     if (rows.length === 0) {
       throw new MembershipError("Membresía no encontrada");
     }
 
     const { membership, plan } = rows[0];
-    if (membership.status !== "ACTIVE") {
+    if (membership.status !== "ACTIVE" || !plan.isActive || membership.currentPeriodEnd <= new Date()) {
       throw new MembershipError("La membresía no está activa");
     }
 
+    if (params.appointmentId) {
+      const [appointment] = await tx.select({ id: appointments.id }).from(appointments).where(and(
+        eq(appointments.id, params.appointmentId), eq(appointments.tenantId, params.tenantId), eq(appointments.clientId, membership.clientId),
+      )).limit(1);
+      if (!appointment) throw new MembershipError("Cita no encontrada para esta membresía");
+      const [used] = await tx.select({ id: membershipUsageLogs.id }).from(membershipUsageLogs).where(and(
+        eq(membershipUsageLogs.tenantId, params.tenantId), eq(membershipUsageLogs.membershipId, membership.id),
+        eq(membershipUsageLogs.appointmentId, params.appointmentId), eq(membershipUsageLogs.action, "CONSUME"),
+      )).limit(1);
+      if (used) throw new MembershipError("Ya se registró un uso para esta cita");
+    }
     let nextCredits: number | null = null;
     let delta = 0;
 
@@ -283,7 +299,7 @@ export async function consumeMembershipCredit(params: {
         creditsRemaining: nextCredits,
         updatedAt: new Date(),
       })
-      .where(eq(clientMemberships.id, membership.id))
+      .where(and(eq(clientMemberships.id, membership.id), eq(clientMemberships.tenantId, params.tenantId)))
       .returning();
 
     await tx.insert(membershipUsageLogs).values({
@@ -363,8 +379,8 @@ export async function processMembershipAutoRenewals(now = new Date()) {
       tenant: tenants,
     })
     .from(clientMemberships)
-    .innerJoin(membershipPlans, eq(clientMemberships.planId, membershipPlans.id))
-    .innerJoin(clients, eq(clientMemberships.clientId, clients.id))
+    .innerJoin(membershipPlans, and(eq(clientMemberships.planId, membershipPlans.id), eq(clientMemberships.tenantId, membershipPlans.tenantId)))
+    .innerJoin(clients, and(eq(clientMemberships.clientId, clients.id), eq(clientMemberships.tenantId, clients.tenantId)))
     .innerJoin(tenants, eq(clientMemberships.tenantId, tenants.id))
     .where(
       and(

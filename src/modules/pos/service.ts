@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
-import { and, desc, eq, gte } from "drizzle-orm";
-import { db } from "@/db";
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { db, type Database } from "@/db";
 import {
   appointments,
   barbers,
@@ -12,6 +12,9 @@ import {
   inventoryProducts,
   posSaleItems,
   posSales,
+  paymentWebhookEvents,
+  services,
+  tenants,
   type PaymentMethod,
 } from "@/db/schema";
 import { recordAuditLog } from "@/lib/audit";
@@ -49,10 +52,26 @@ export async function createPosSale(params: {
   voucherCode?: string | null;
   notes?: string | null;
 }) {
-  const tipCents = Math.max(0, params.tipCents ?? 0);
-  const items = (params.items ?? []).filter((i) => i.quantity > 0);
+  const safeMoney = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
+  const tipCents = params.tipCents ?? 0;
+  if (!safeMoney(tipCents) || !safeMoney(params.serviceSubtotalCents ?? 0)) throw new PosError("Importe inválido");
+  const grouped = new Map<string, number>();
+  if ((params.items?.length ?? 0) > 100) throw new PosError("Demasiadas partidas");
+  for (const item of params.items ?? []) {
+    if (!Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) throw new PosError("Cantidad inválida");
+    const productId = item.productId.toLowerCase();
+    const quantity = (grouped.get(productId) ?? 0) + item.quantity;
+    if (quantity > 100) throw new PosError("Cantidad acumulada inválida");
+    grouped.set(productId, quantity);
+  }
+  const items = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([productId, quantity]) => ({ productId, quantity }));
 
   const result = await db.transaction(async (tx) => {
+    // Serialize sales, closures and payment settlement within the same tenant.
+    const [tenant] = await tx.select({ id: tenants.id, currency: tenants.currency }).from(tenants)
+      .where(and(eq(tenants.id, params.tenantId), eq(tenants.status, "ACTIVE"))).limit(1).for("update");
+    if (!tenant) throw new PosError("Barbería no disponible");
+    const saleId = randomUUID();
     let resolvedBarberId = params.barberId ?? null;
     let resolvedClientId = params.clientId ?? null;
     let resolvedBranchId: string | null = null;
@@ -70,12 +89,21 @@ export async function createPosSale(params: {
             eq(appointments.tenantId, params.tenantId),
           ),
         )
-        .limit(1);
+        .limit(1).for("update");
 
       if (!appt) {
         throw new PosError("Cita no encontrada para cobro");
       }
 
+      if (["CANCELLED", "NO_SHOW"].includes(appt.status)) throw new PosError("La cita no admite cobro");
+      const [previousSale] = await tx.select({ id: posSales.id }).from(posSales)
+        .where(and(eq(posSales.appointmentId, appt.id), eq(posSales.tenantId, params.tenantId))).limit(1);
+      if (previousSale) throw new PosError("La cita ya tiene una venta registrada");
+      if ((params.barberId && params.barberId !== appt.barberId) || (params.clientId && params.clientId !== appt.clientId)) throw new PosError("Datos de la cita no coinciden");
+      if (params.serviceSubtotalCents !== undefined && params.serviceSubtotalCents !== appt.priceCents) throw new PosError("El precio de una cita debe coincidir con su importe registrado");
+      const [service] = await tx.select({ id: services.id }).from(services)
+        .where(and(eq(services.id, appt.serviceId), eq(services.tenantId, params.tenantId))).limit(1);
+      if (!service) throw new PosError("Servicio no encontrado");
       resolvedBarberId = appt.barberId;
       resolvedClientId = appt.clientId;
       resolvedBranchId = appt.branchId;
@@ -92,14 +120,14 @@ export async function createPosSale(params: {
           tipCents,
           updatedAt: new Date(),
         })
-        .where(eq(appointments.id, appt.id));
+        .where(and(eq(appointments.id, appt.id), eq(appointments.tenantId, params.tenantId)));
 
       if (becameCompleted) {
         const [client] = await tx
           .select()
           .from(clients)
-          .where(eq(clients.id, appt.clientId))
-          .limit(1);
+          .where(and(eq(clients.id, appt.clientId), eq(clients.tenantId, params.tenantId)))
+          .limit(1).for("update");
         if (client) {
           const nextVisits = client.visitsCount + 1;
           await tx
@@ -110,11 +138,21 @@ export async function createPosSale(params: {
               lastVisitAt: new Date(),
               updatedAt: new Date(),
             })
-            .where(eq(clients.id, client.id));
+            .where(and(eq(clients.id, client.id), eq(clients.tenantId, params.tenantId)));
         }
       }
     }
 
+    if (resolvedClientId) {
+      const [client] = await tx.select({ id: clients.id }).from(clients)
+        .where(and(eq(clients.id, resolvedClientId), eq(clients.tenantId, params.tenantId))).limit(1);
+      if (!client) throw new PosError("Cliente no encontrado");
+    }
+    if (resolvedBranchId) {
+      const [branch] = await tx.select({ id: branches.id }).from(branches)
+        .where(and(eq(branches.id, resolvedBranchId), eq(branches.tenantId, params.tenantId))).limit(1);
+      if (!branch) throw new PosError("Sucursal no encontrada");
+    }
     if (!resolvedBranchId) {
       const [primaryBranch] = await tx
         .select({ id: branches.id })
@@ -132,7 +170,8 @@ export async function createPosSale(params: {
         .from(barbers)
         .where(and(eq(barbers.id, resolvedBarberId), eq(barbers.tenantId, params.tenantId)))
         .limit(1);
-      commissionRate = barber?.commissionRate ?? 0;
+      if (!barber) throw new PosError("Barbero no encontrado");
+      commissionRate = barber.commissionRate;
     }
 
     // 3. Validate products and calculate product subtotal
@@ -157,7 +196,7 @@ export async function createPosSale(params: {
             eq(inventoryProducts.isActive, true),
           ),
         )
-        .limit(1);
+        .limit(1).for("update");
 
       if (!prod) {
         throw new InventoryError("Uno de los productos seleccionados no existe");
@@ -181,7 +220,7 @@ export async function createPosSale(params: {
     }
 
     const grossTotalCents = serviceSubtotalCents + productsSubtotalCents + tipCents;
-    if (grossTotalCents <= 0) {
+    if (!safeMoney(grossTotalCents) || grossTotalCents <= 0) {
       throw new PosError("El monto total de la venta debe ser mayor a cero");
     }
 
@@ -217,10 +256,10 @@ export async function createPosSale(params: {
       params.paymentMethod === "PAYMENT_LINK" && totalCents > 0
         ? await createCheckoutLink({
             amountCents: totalCents,
-            currency: "MXN",
+            currency: tenant.currency,
             description: params.notes?.trim() || "Cobro Vorantheus Barber",
             referenceType: "pos_sale",
-            referenceId: params.appointmentId ?? `pos_${randomBytes(6).toString("hex")}`,
+            referenceId: saleId,
           })
         : null;
     const paymentLinkUrl = checkoutLink?.url ?? null;
@@ -230,13 +269,15 @@ export async function createPosSale(params: {
     const [sale] = await tx
       .insert(posSales)
       .values({
+        id: saleId,
         tenantId: params.tenantId,
         branchId: resolvedBranchId,
         appointmentId: params.appointmentId ?? null,
         barberId: resolvedBarberId,
         clientId: resolvedClientId,
         paymentMethod: params.paymentMethod,
-        paymentStatus: "PAID",
+        paymentStatus: params.paymentMethod === "PAYMENT_LINK" && totalCents > 0 ? "PENDING_LINK" : "PAID",
+        createdAt: new Date(),
         paymentLinkUrl,
         serviceSubtotalCents,
         productsSubtotalCents,
@@ -253,7 +294,7 @@ export async function createPosSale(params: {
       await tx
         .update(giftCardRedemptions)
         .set({ posSaleId: sale.id })
-        .where(eq(giftCardRedemptions.id, voucherRedemptionId));
+        .where(and(eq(giftCardRedemptions.id, voucherRedemptionId), eq(giftCardRedemptions.tenantId, params.tenantId)));
     }
 
     // 4. Insert line items and automatically deduct inventory stock
@@ -271,7 +312,7 @@ export async function createPosSale(params: {
       await tx
         .update(inventoryProducts)
         .set({ stockQuantity: line.nextStock, updatedAt: new Date() })
-        .where(eq(inventoryProducts.id, line.productId));
+        .where(and(eq(inventoryProducts.id, line.productId), eq(inventoryProducts.tenantId, params.tenantId)));
 
       await tx.insert(inventoryMovements).values({
         tenantId: params.tenantId,
@@ -315,8 +356,8 @@ export interface DailyCashSummary {
   grandTotalCents: number;
 }
 
-export async function getCurrentShiftSummary(tenantId: string): Promise<DailyCashSummary> {
-  const [lastClose] = await db
+export async function getCurrentShiftSummary(tenantId: string, executor: Pick<Database, "select"> = db): Promise<DailyCashSummary> {
+  const [lastClose] = await executor
     .select({ closedAt: cashRegisterCloses.closedAt })
     .from(cashRegisterCloses)
     .where(eq(cashRegisterCloses.tenantId, tenantId))
@@ -327,14 +368,14 @@ export async function getCurrentShiftSummary(tenantId: string): Promise<DailyCas
   startOfToday.setUTCHours(0, 0, 0, 0);
   const openedAt = lastClose?.closedAt ?? startOfToday;
 
-  const sales = await db
+  const sales = await executor
     .select()
     .from(posSales)
     .where(
       and(
         eq(posSales.tenantId, tenantId),
         eq(posSales.paymentStatus, "PAID"),
-        gte(posSales.createdAt, openedAt),
+        gte(sql<Date>`coalesce((select min(${paymentWebhookEvents.processedAt}) from ${paymentWebhookEvents} where ${paymentWebhookEvents.referenceType} = 'pos_sale' and ${paymentWebhookEvents.referenceId} = ${posSales.id}::text), ${posSales.createdAt})`, openedAt),
       ),
     );
 
@@ -369,16 +410,21 @@ export async function closeCashRegister(params: {
   countedCashCents: number;
   notes?: string | null;
 }) {
-  const summary = await getCurrentShiftSummary(params.tenantId);
+  if (!Number.isSafeInteger(params.countedCashCents) || params.countedCashCents < 0 || params.countedCashCents > 2147483647) throw new PosError("Monto inválido");
+  const closed = await db.transaction(async (tx) => {
+  const [tenant] = await tx.select({ id: tenants.id }).from(tenants)
+    .where(and(eq(tenants.id, params.tenantId), eq(tenants.status, "ACTIVE"))).limit(1).for("update");
+  if (!tenant) throw new PosError("Barbería no disponible");
+  const summary = await getCurrentShiftSummary(params.tenantId, tx);
   const discrepancyCents = params.countedCashCents - summary.cashTotalCents;
 
-  const [primaryBranch] = await db
+  const [primaryBranch] = await tx
     .select({ id: branches.id })
     .from(branches)
     .where(and(eq(branches.tenantId, params.tenantId), eq(branches.isPrimary, true)))
     .limit(1);
 
-  const [closed] = await db
+  const [row] = await tx
     .insert(cashRegisterCloses)
     .values({
       tenantId: params.tenantId,
@@ -397,6 +443,8 @@ export async function closeCashRegister(params: {
       notes: params.notes?.trim() || null,
     })
     .returning();
+  return row;
+  });
 
   await recordAuditLog({
     tenantId: params.tenantId,
@@ -432,8 +480,8 @@ export async function listRecentPosSales(tenantId: string) {
       clientName: clients.fullName,
     })
     .from(posSales)
-    .leftJoin(barbers, eq(posSales.barberId, barbers.id))
-    .leftJoin(clients, eq(posSales.clientId, clients.id))
+    .leftJoin(barbers, and(eq(posSales.barberId, barbers.id), eq(posSales.tenantId, barbers.tenantId)))
+    .leftJoin(clients, and(eq(posSales.clientId, clients.id), eq(posSales.tenantId, clients.tenantId)))
     .where(eq(posSales.tenantId, tenantId))
     .orderBy(desc(posSales.createdAt))
     .limit(50);

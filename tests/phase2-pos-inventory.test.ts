@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { createHmac, randomUUID } from "node:crypto";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -8,6 +9,7 @@ import {
   inventoryProducts,
   posSaleItems,
   posSales,
+  paymentWebhookEvents,
   tenants,
   users,
 } from "@/db/schema";
@@ -21,14 +23,17 @@ import {
   computeCommissionCents,
   createPosSale,
 } from "@/modules/pos/service";
+import { POST as webhookPost } from "@/app/api/webhooks/payments/route";
 import { getPayrollReport } from "@/modules/payroll/service";
 
 describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", () => {
   const createdSaleIds: string[] = [];
   const createdProductIds: string[] = [];
   const createdCloseIds: string[] = [];
+  const webhookIds: string[] = [];
 
   afterAll(async () => {
+    for (const id of webhookIds) await db.delete(paymentWebhookEvents).where(eq(paymentWebhookEvents.eventId, id));
     for (const id of createdSaleIds) {
       await db.delete(posSaleItems).where(eq(posSaleItems.saleId, id));
       await db.delete(inventoryMovements).where(eq(inventoryMovements.saleId, id));
@@ -91,6 +96,7 @@ describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", ()
     createdSaleIds.push(sale.id);
 
     expect(sale.paymentLinkUrl).toContain("/pay/sandbox/lnk_");
+    expect(sale.paymentStatus).toBe("PENDING_LINK");
     expect(sale.serviceSubtotalCents).toBe(50000);
     expect(sale.productsSubtotalCents).toBe(60000);
     expect(sale.tipCents).toBe(10000);
@@ -115,6 +121,24 @@ describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", ()
       }),
     ).rejects.toBeInstanceOf(InventoryError);
 
+    // Settle only after a signed provider event references the actual POS sale.
+    const eventId = randomUUID();
+    webhookIds.push(eventId);
+    const raw = JSON.stringify({ id: eventId, type: "checkout.session.completed", data: { object: {
+      payment_status: "paid", amount_total: sale.totalCents, currency: tenant.currency,
+      metadata: { referenceType: "pos_sale", referenceId: sale.id },
+    } } });
+    const secret = "test-only-webhook-secret";
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = createHmac("sha256", secret).update(timestamp + "." + raw).digest("hex");
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret);
+    try {
+      const result = await webhookPost(new Request("https://example.test/api/webhooks/payments", {
+        method: "POST", body: raw, headers: { "stripe-signature": "t=" + timestamp + ",v1=" + signature },
+      }));
+      expect(result.status).toBe(200);
+      expect((await result.json()).settled).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
     // Payroll report includes this barber's commission and tip
     const payroll = await getPayrollReport({
       tenantId: tenant.id,
