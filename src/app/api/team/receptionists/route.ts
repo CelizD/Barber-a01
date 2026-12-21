@@ -1,0 +1,249 @@
+import { randomBytes } from "node:crypto";
+import { NextResponse } from "next/server";
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { tenants, users } from "@/db/schema";
+import { requireRole } from "@/lib/auth/session";
+import { hashPassword } from "@/lib/auth/password";
+import { recordAuditLog } from "@/lib/audit";
+
+const createReceptionistSchema = z.object({
+  fullName: z.string().min(2).max(140),
+  email: z.string().email(),
+  password: z.string().min(6).max(120).optional().or(z.literal("")),
+});
+
+const patchReceptionistSchema = z.object({
+  id: z.string().uuid(),
+  fullName: z.string().min(2).max(140).optional(),
+  isActive: z.boolean().optional(),
+  resetPassword: z.boolean().optional(),
+  newPassword: z.string().min(6).max(120).optional(),
+});
+
+function generateStrongPassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%*";
+  const all = upper + lower + digits + symbols;
+  const pick = (pool: string) => pool[randomBytes(1)[0] % pool.length];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  for (let i = 0; i < 8; i++) chars.push(pick(all));
+  return chars.sort(() => (randomBytes(1)[0] % 3) - 1).join("");
+}
+
+function getSaasLoginUrl(): string {
+  const host = (process.env.SAAS_APP_HOST || process.env.APP_URL || "barber.vorantheus.com")
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  return `https://${host}/login`;
+}
+
+export async function GET() {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
+  }
+
+  const rows = await db
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      isActive: users.isActive,
+      lastLoginAt: users.lastLoginAt,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(and(eq(users.tenantId, auth.session.tenantId), eq(users.role, "RECEPTIONIST")))
+    .orderBy(desc(users.createdAt));
+
+  return NextResponse.json({
+    receptionists: rows.map((r) => ({
+      ...r,
+      lastLoginAt: r.lastLoginAt ? r.lastLoginAt.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+    })),
+  });
+}
+
+export async function POST(request: Request) {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
+  }
+
+  const body = await request.json();
+  const parsed = createReceptionistSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos de recepcionista inválidos" }, { status: 400 });
+  }
+
+  const tenantId = auth.session.tenantId;
+  const normalizedEmail = parsed.data.email.trim().toLowerCase();
+
+  const [existing] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, normalizedEmail))
+    .limit(1);
+  if (existing) {
+    return NextResponse.json(
+      { error: "Ese correo electrónico ya está registrado en el sistema." },
+      { status: 409 },
+    );
+  }
+
+  const plainPassword = parsed.data.password?.trim() || generateStrongPassword();
+  const [created] = await db
+    .insert(users)
+    .values({
+      tenantId,
+      email: normalizedEmail,
+      passwordHash: hashPassword(plainPassword),
+      fullName: parsed.data.fullName.trim(),
+      role: "RECEPTIONIST",
+      isActive: true,
+    })
+    .returning({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      isActive: users.isActive,
+      lastLoginAt: users.lastLoginAt,
+      createdAt: users.createdAt,
+    });
+
+  const [tenantRow] = await db
+    .select({ name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
+  await recordAuditLog({
+    tenantId,
+    actorUserId: auth.session.sub,
+    action: "RECEPTIONIST_CREATED",
+    entityType: "user",
+    entityId: created.id,
+    metadata: { email: created.email, fullName: created.fullName },
+  });
+
+  return NextResponse.json(
+    {
+      receptionist: {
+        ...created,
+        lastLoginAt: null,
+        createdAt: created.createdAt.toISOString(),
+      },
+      credentialsPackage: {
+        role: "RECEPTIONIST",
+        roleLabel: "Recepción",
+        shopName: tenantRow?.name ?? "Barbería",
+        fullName: created.fullName,
+        email: created.email,
+        password: plainPassword,
+        loginUrl: getSaasLoginUrl(),
+      },
+    },
+    { status: 201 },
+  );
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireRole(["OWNER"]);
+  if ("error" in auth) return auth.error;
+  if (!auth.session.tenantId) {
+    return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
+  }
+
+  const body = await request.json();
+  const parsed = patchReceptionistSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+  }
+
+  const tenantId = auth.session.tenantId;
+  const [existing] = await db
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      isActive: users.isActive,
+    })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, parsed.data.id),
+        eq(users.tenantId, tenantId),
+        eq(users.role, "RECEPTIONIST"),
+      ),
+    )
+    .limit(1);
+
+  if (!existing) {
+    return NextResponse.json({ error: "Recepcionista no encontrado" }, { status: 404 });
+  }
+
+  const updateFields: Record<string, unknown> = { updatedAt: new Date() };
+  if (parsed.data.fullName !== undefined) updateFields.fullName = parsed.data.fullName.trim();
+  if (parsed.data.isActive !== undefined) updateFields.isActive = parsed.data.isActive;
+
+  let issuedPassword: string | null = null;
+  if (parsed.data.resetPassword || parsed.data.newPassword) {
+    issuedPassword = parsed.data.newPassword?.trim() || generateStrongPassword();
+    updateFields.passwordHash = hashPassword(issuedPassword);
+  }
+
+  const [updated] = await db
+    .update(users)
+    .set(updateFields)
+    .where(eq(users.id, existing.id))
+    .returning({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      isActive: users.isActive,
+      lastLoginAt: users.lastLoginAt,
+      createdAt: users.createdAt,
+    });
+
+  const [tenantRow] = await db
+    .select({ name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
+  await recordAuditLog({
+    tenantId,
+    actorUserId: auth.session.sub,
+    action: issuedPassword ? "RECEPTIONIST_PASSWORD_RESET" : "RECEPTIONIST_UPDATED",
+    entityType: "user",
+    entityId: updated.id,
+    metadata: { isActive: updated.isActive },
+  });
+
+  return NextResponse.json({
+    receptionist: {
+      ...updated,
+      lastLoginAt: updated.lastLoginAt ? updated.lastLoginAt.toISOString() : null,
+      createdAt: updated.createdAt.toISOString(),
+    },
+    credentialsPackage: issuedPassword
+      ? {
+          role: "RECEPTIONIST",
+          roleLabel: "Recepción",
+          shopName: tenantRow?.name ?? "Barbería",
+          fullName: updated.fullName,
+          email: updated.email,
+          password: issuedPassword,
+          loginUrl: getSaasLoginUrl(),
+        }
+      : null,
+  });
+}

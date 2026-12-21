@@ -1,9 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { barbers } from "@/db/schema";
+import { barbers, tenants, users } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { hashPassword } from "@/lib/auth/password";
 import { recordAuditLog } from "@/lib/audit";
 
 const patchBarberSchema = z.object({
@@ -12,8 +14,32 @@ const patchBarberSchema = z.object({
   bio: z.string().max(400).optional().nullable(),
   avatarUrl: z.string().max(400_000).optional().nullable(),
   commissionRate: z.number().int().min(0).max(100).optional(),
+  branchId: z.string().uuid().optional().nullable(),
   isActive: z.boolean().optional(),
+  accountEmail: z.string().email().optional(),
+  resetPassword: z.boolean().optional(),
+  newPassword: z.string().min(6).max(120).optional(),
 });
+
+function generateStrongPassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%*";
+  const all = upper + lower + digits + symbols;
+  const pick = (pool: string) => pool[randomBytes(1)[0] % pool.length];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  for (let i = 0; i < 8; i++) chars.push(pick(all));
+  return chars.sort(() => (randomBytes(1)[0] % 3) - 1).join("");
+}
+
+function getSaasLoginUrl(): string {
+  const host = (process.env.SAAS_APP_HOST || process.env.APP_URL || "barber.vorantheus.com")
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  return `https://${host}/login`;
+}
 
 export async function PATCH(
   request: Request,
@@ -26,34 +52,133 @@ export async function PATCH(
   }
 
   const { id } = await context.params;
+  const tenantId = auth.session.tenantId;
   const body = await request.json();
   const parsed = patchBarberSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos de barbero inválidos" }, { status: 400 });
   }
 
-  const [updated] = await db
-    .update(barbers)
-    .set(parsed.data)
-    .where(and(eq(barbers.id, id), eq(barbers.tenantId, auth.session.tenantId)))
-    .returning();
+  const [existing] = await db
+    .select()
+    .from(barbers)
+    .where(and(eq(barbers.id, id), eq(barbers.tenantId, tenantId)))
+    .limit(1);
 
-  if (!updated) {
+  if (!existing) {
     return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   }
 
+  const { accountEmail, resetPassword, newPassword, ...barberFields } = parsed.data;
+  let linkedUserId = existing.userId;
+  let linkedEmail: string | null = null;
+  let issuedPassword: string | null = null;
+
+  if (existing.userId) {
+    const [linkedUser] = await db
+      .select({ id: users.id, email: users.email })
+      .from(users)
+      .where(eq(users.id, existing.userId))
+      .limit(1);
+    linkedEmail = linkedUser?.email ?? null;
+  }
+
+  // Create a login account for an existing barber that didn't have one
+  if (accountEmail && !existing.userId) {
+    const normalized = accountEmail.trim().toLowerCase();
+    const [conflict] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, normalized))
+      .limit(1);
+    if (conflict) {
+      return NextResponse.json(
+        { error: "Ese correo ya está registrado por otro usuario." },
+        { status: 409 },
+      );
+    }
+    issuedPassword = newPassword?.trim() || generateStrongPassword();
+    const [createdUser] = await db
+      .insert(users)
+      .values({
+        tenantId,
+        email: normalized,
+        passwordHash: hashPassword(issuedPassword),
+        fullName: barberFields.displayName?.trim() || existing.displayName,
+        role: "BARBER",
+        isActive: barberFields.isActive ?? existing.isActive,
+      })
+      .returning({ id: users.id, email: users.email });
+    linkedUserId = createdUser.id;
+    linkedEmail = createdUser.email;
+  } else if (existing.userId && (resetPassword || newPassword)) {
+    issuedPassword = newPassword?.trim() || generateStrongPassword();
+    await db
+      .update(users)
+      .set({ passwordHash: hashPassword(issuedPassword), updatedAt: new Date() })
+      .where(eq(users.id, existing.userId));
+  }
+
+  if (linkedUserId && barberFields.isActive !== undefined) {
+    await db
+      .update(users)
+      .set({ isActive: barberFields.isActive, updatedAt: new Date() })
+      .where(eq(users.id, linkedUserId));
+  }
+
+  const updatePayload: Record<string, unknown> = { ...barberFields };
+  if (linkedUserId !== existing.userId) {
+    updatePayload.userId = linkedUserId;
+  }
+
+  const [updated] =
+    Object.keys(updatePayload).length > 0
+      ? await db
+          .update(barbers)
+          .set(updatePayload)
+          .where(and(eq(barbers.id, id), eq(barbers.tenantId, tenantId)))
+          .returning()
+      : [existing];
+
+  const [tenantRow] = await db
+    .select({ name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
   await recordAuditLog({
-    tenantId: auth.session.tenantId,
+    tenantId,
     actorUserId: auth.session.sub,
-    action: "BARBER_UPDATED",
+    action: issuedPassword ? "BARBER_CREDENTIALS_ISSUED" : "BARBER_UPDATED",
     entityType: "barber",
     entityId: updated.id,
     metadata: {
       isActive: updated.isActive,
       commissionRate: updated.commissionRate,
       hasAvatar: Boolean(updated.avatarUrl),
+      hasAccount: Boolean(linkedUserId),
     },
   });
 
-  return NextResponse.json({ barber: updated });
+  return NextResponse.json({
+    barber: {
+      ...updated,
+      email: linkedEmail,
+      hasAccount: Boolean(linkedUserId),
+    },
+    credentialsPackage:
+      issuedPassword && linkedEmail
+        ? {
+            role: "BARBER",
+            roleLabel: "Barbero",
+            shopName: tenantRow?.name ?? "Barbería",
+            fullName: updated.displayName,
+            email: linkedEmail,
+            password: issuedPassword,
+            loginUrl: getSaasLoginUrl(),
+            commissionRate: updated.commissionRate,
+            specialty: updated.specialty,
+          }
+        : null,
+  });
 }

@@ -12,7 +12,7 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 
-export type UserRole = "SUPER_ADMIN" | "OWNER" | "BARBER" | "CLIENT";
+export type UserRole = "SUPER_ADMIN" | "OWNER" | "RECEPTIONIST" | "BARBER" | "CLIENT";
 export type TenantStatus = "ACTIVE" | "SUSPENDED" | "DELETED";
 export type AppointmentStatus =
   | "PENDING"
