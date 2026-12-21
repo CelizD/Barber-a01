@@ -15,6 +15,7 @@ import {
 import { requireRole } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
 import { recordAuditLog } from "@/lib/audit";
+import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { getTenantOpeningHours } from "@/modules/schedules/service";
 
 const createBarberSchema = z.object({
@@ -131,12 +132,16 @@ export async function POST(request: Request) {
     resolvedBranchId = primaryBranch?.id ?? null;
   }
 
+  const shopHours = await getTenantOpeningHours(tenantId);
+  try {
+  const { created, issuedPassword, createdUserId } = await db.transaction(async (tx) => {
+  await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for("update");
   let createdUserId: string | null = null;
   let issuedPassword: string | null = null;
 
   if (normalizedEmail) {
     issuedPassword = parsed.data.password?.trim() || generateStrongTeamPassword();
-    const [createdUser] = await db
+    const [createdUser] = await tx
       .insert(users)
       .values({
         tenantId,
@@ -150,7 +155,7 @@ export async function POST(request: Request) {
     createdUserId = createdUser.id;
   }
 
-  const [created] = await db
+  const [created] = await tx
     .insert(barbers)
     .values({
       tenantId,
@@ -165,14 +170,13 @@ export async function POST(request: Request) {
     .returning();
 
   // Default Mon-Sat schedule + link active services
-  const tenantServices = await db
+  const tenantServices = await tx
     .select({ id: services.id })
     .from(services)
     .where(and(eq(services.tenantId, tenantId), eq(services.isActive, true)));
 
-  const shopHours = await getTenantOpeningHours(tenantId);
   for (const d of shopHours) {
-    await db.insert(barberSchedules).values({
+    await tx.insert(barberSchedules).values({
       tenantId,
       barberId: created.id,
       dayOfWeek: d.dayOfWeek,
@@ -183,12 +187,15 @@ export async function POST(request: Request) {
   }
 
   for (const svc of tenantServices) {
-    await db.insert(barberServices).values({
+    await tx.insert(barberServices).values({
       tenantId,
       barberId: created.id,
       serviceId: svc.id,
     });
   }
+
+  return { created, issuedPassword, createdUserId };
+  });
 
   const [tenantRow] = await db
     .select({ name: tenants.name })
@@ -233,4 +240,8 @@ export async function POST(request: Request) {
     },
     { status: 201, headers: { "Cache-Control": "no-store" } },
   );
+  } catch (error) {
+    const limit = commercialLimitMessage(error);
+    return NextResponse.json({ error: limit ?? "No fue posible crear el barbero" }, { status: limit ? 403 : 500 });
+  }
 }

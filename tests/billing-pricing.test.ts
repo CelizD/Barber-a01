@@ -5,6 +5,7 @@ import {
   computeTrialEndDate,
   DEFAULT_TRIAL_DAYS,
 } from "@/modules/billing/pricing";
+import { formatCurrency } from "@/lib/format";
 import { validateStrongPassword } from "@/lib/security/password-policy";
 import { hasStaffPermission } from "@/lib/security/staff-rbac";
 
@@ -28,6 +29,12 @@ describe("SaaS Billing Cycles (7-day trial, Monthly, Semiannual 50% off 1 month,
     expect(a.regularTotalCents).toBe(1200000);
     expect(a.billedTotalCents).toBe(1000000); // 2 months free
     expect(a.savingsCents).toBe(200000);
+  });
+
+  it("preserves fractional peso amounts in the commercial cycle display", () => {
+    const semiannual = calculateCycleQuote(49900, "SEMIANNUAL");
+    expect(semiannual.billedTotalCents).toBe(274450);
+    expect(formatCurrency(semiannual.billedTotalCents, "MXN", "es-MX")).toContain("2,744.5");
   });
 
   it("applies FREE_MONTHS and PERCENT_DISCOUNT vouchers and computes 7-day trial + free months", () => {

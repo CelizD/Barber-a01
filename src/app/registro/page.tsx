@@ -19,7 +19,7 @@ export default async function RegistroPage(props: {
 }) {
   const search = await props.searchParams;
   const [plans, [settings]] = await Promise.all([
-    db.select().from(saasPlans).orderBy(asc(saasPlans.priceCents)),
+    db.select().from(saasPlans).where(eq(saasPlans.signupAvailable, true)).orderBy(asc(saasPlans.priceCents)),
     db.select().from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
   ]);
 
@@ -61,6 +61,8 @@ export default async function RegistroPage(props: {
             currency: p.currency,
             maxBarbers: p.maxBarbers,
             maxBranches: p.maxBranches,
+            maxReceptionists: p.maxReceptionists,
+            photoStorageGb: p.photoStorageGb,
             features: p.featuresJson,
           }))}
           trialDays={settings?.defaultTrialDays ?? DEFAULT_TRIAL_DAYS}

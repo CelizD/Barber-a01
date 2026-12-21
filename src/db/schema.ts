@@ -39,6 +39,9 @@ export const saasPlans = pgTable("saas_plans", {
   currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
   maxBarbers: integer("max_barbers").notNull().default(5),
   maxBranches: integer("max_branches").notNull().default(1),
+  maxReceptionists: integer("max_receptionists"),
+  photoStorageGb: integer("photo_storage_gb"),
+  signupAvailable: boolean("signup_available").notNull().default(true),
   featuresJson: jsonb("features_json").$type<string[]>().notNull().default([]),
   featureFlagsJson: jsonb("feature_flags_json")
     .$type<Record<string, boolean>>()
@@ -1618,3 +1621,29 @@ export const paymentWebhookJobs = pgTable("payment_webhook_jobs", {
  createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
  updatedAt: timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
 });
+
+// Internal unpaid product holds. Not exposed through the public API until payment lifecycle is integrated.
+export const bookingProductHolds = pgTable("booking_product_holds", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  appointmentId: uuid("appointment_id").notNull().references(() => appointments.id, { onDelete: "restrict" }),
+  requestId: uuid("request_id").notNull(),
+  requestHash: varchar("request_hash", { length: 64 }).notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  totalCents: integer("total_cents").notNull(),
+  state: varchar("state", { length: 16 }).$type<"HELD" | "RELEASED">().notNull().default("HELD"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
+}, t => [
+  uniqueIndex("booking_product_holds_appointment_id_request_id_key").on(t.appointmentId, t.requestId),
+  index("booking_product_holds_expiry_idx").on(t.state, t.expiresAt),
+]);
+
+export const bookingProductHoldItems = pgTable("booking_product_hold_items", {
+  holdId: uuid("hold_id").notNull().references(() => bookingProductHolds.id, { onDelete: "cascade" }),
+  productId: uuid("product_id").notNull().references(() => inventoryProducts.id, { onDelete: "restrict" }),
+  productName: varchar("product_name", { length: 140 }).notNull(),
+  quantity: integer("quantity").notNull(),
+  unitPriceCents: integer("unit_price_cents").notNull(),
+}, t => [primaryKey({ columns: [t.holdId, t.productId] })]);

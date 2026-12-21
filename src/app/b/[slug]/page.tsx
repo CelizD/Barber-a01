@@ -4,7 +4,7 @@ import { Clock, MapPin, Phone, Star } from "lucide-react";
 import { db } from "@/db";
 import { appointments, barbers, clients, reviews, services, tenants, users } from "@/db/schema";
 import { listPublicInventory } from "@/modules/inventory/service";
-import { formatCurrency } from "@/lib/format";
+import { PublicProductCart } from "@/components/booking/PublicProductCart";
 import { listApprovedClientRecords } from "@/modules/client-portal/identity";
 import { getSession } from "@/lib/auth/session";
 import { formatAppointmentFolio } from "@/lib/booking/folio";
@@ -198,22 +198,7 @@ export default async function PublicBarbershopPage(props: {
           minimumDate={new Date().toISOString().slice(0, 10)}
         />
 
-        {publicProducts.length > 0 && (
-          <section className="mt-12 border-t border-white/[0.08] pt-8" aria-labelledby="public-products">
-            <h2 id="public-products" className="text-2xl font-semibold text-[#f5f5f7]">Productos de la barbería</h2>
-            <p className="mt-2 text-sm text-[#a19d94]">Consulta los productos disponibles y cómpralos al visitar la barbería.</p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {publicProducts.map(product => (
-                <article key={product.id} className="surface-card rounded-xl p-4">
-                  <p className="text-xs text-[#a19d94]">{product.category}</p>
-                  <h3 className="mt-1 font-medium text-[#f5f5f7]">{product.name}</h3>
-                  <p className="mt-3 font-semibold text-[#d4b06a]">{formatCurrency(product.priceCents, tenant.currency, tenant.locale)}</p>
-                  <p className="text-xs text-[#a19d94]">Disponible en tienda</p>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
+        <PublicProductCart key={tenant.id} slug={tenant.slug} currency={tenant.currency} locale={tenant.locale} products={publicProducts} />
         <BarbershopReviewModule
           slug={tenant.slug}
           shopName={tenant.name}
