@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
+import { getEmployeePermissions } from "@/lib/auth/tenant-permissions";
 import { getSession } from "@/lib/auth/session";
 import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { getBarberRankings } from "@/modules/reviews/service";
@@ -15,6 +16,7 @@ export default async function BarberDashboardPage() {
   if (!session) redirect("/login");
   if (session.role !== "BARBER" || !session.tenantId) redirect("/dashboard");
 
+  const permissions = await getEmployeePermissions(session);
   const [tenant] = await db
     .select()
     .from(tenants)
@@ -33,15 +35,15 @@ export default async function BarberDashboardPage() {
   if (!tenant || !barber) redirect("/login");
 
   const [apptRows, rankings] = await Promise.all([
-    db
+    permissions.includes("agenda") ? db
       .select({
         id: appointments.id,
         startsAt: appointments.startsAt,
         status: appointments.status,
         priceCents: appointments.priceCents,
         tipCents: appointments.tipCents,
-        clientName: clients.fullName,
-        clientPhone: clients.phone,
+        clientName: sql<string>`coalesce(${appointments.bookingContactName}, ${clients.fullName})`,
+        clientPhone: sql<string>`coalesce(${appointments.bookingContactPhone}, ${clients.phone})`,
         serviceName: services.name,
       })
       .from(appointments)
@@ -49,8 +51,8 @@ export default async function BarberDashboardPage() {
       .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
       .where(and(eq(appointments.barberId, barber.id), eq(appointments.tenantId, tenant.id)))
       .orderBy(desc(appointments.startsAt))
-      .limit(40),
-    getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
+      .limit(40) : [],
+    permissions.includes("earnings") ? getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }) : [],
   ]);
 
   const idx = rankings.findIndex((r) => r.barberId === barber.id);
@@ -64,7 +66,8 @@ export default async function BarberDashboardPage() {
       publicSlug={tenant.slug}
     >
       <BarberDashboardClient
-        barber={barber}
+        barber={{ id: barber.id, displayName: barber.displayName, specialty: barber.specialty, commissionRate: permissions.includes("earnings") ? barber.commissionRate : 0 }}
+        permissions={permissions}
         currency={tenant.currency}
         locale={tenant.locale}
         initialAppointments={apptRows.map((a) => ({

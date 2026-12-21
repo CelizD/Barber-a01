@@ -1,15 +1,17 @@
+import { validateTenantPermissions } from "@/lib/security/tenant-permissions";
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { tenants, users } from "@/db/schema";
-import { requireRole } from "@/lib/auth/session";
+import { requireRole, revokeUserSessionsInTx } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
 import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { recordAuditLog } from "@/lib/audit";
 
 const createReceptionistSchema = z.object({
+  permissions: z.array(z.string()).max(20).optional(),
   fullName: z.string().min(2).max(140),
   email: z.string().email(),
   password: z.string().min(6).max(120).optional().or(z.literal("")),
@@ -86,6 +88,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos de recepcionista inválidos" }, { status: 400 });
   }
 
+  if (parsed.data.permissions !== undefined && (auth.session.impersonatedByAdminId || !validateTenantPermissions("RECEPTIONIST", parsed.data.permissions))) {
+    return NextResponse.json({ error: "Permisos inválidos para el rol" }, { status: 400 });
+  }
+
   const tenantId = auth.session.tenantId;
   const normalizedEmail = parsed.data.email.trim().toLowerCase();
 
@@ -110,6 +116,7 @@ export async function POST(request: Request) {
       passwordHash: hashPassword(plainPassword),
       fullName: parsed.data.fullName.trim(),
       role: "RECEPTIONIST",
+      tenantPermissionsJson: parsed.data.permissions ?? null,
       isActive: true,
     })
     .returning({
@@ -133,7 +140,7 @@ export async function POST(request: Request) {
     action: "RECEPTIONIST_CREATED",
     entityType: "user",
     entityId: created.id,
-    metadata: { email: created.email, fullName: created.fullName },
+    metadata: { permissions: parsed.data.permissions ?? null },
   });
 
   return NextResponse.json(
@@ -209,10 +216,11 @@ export async function PATCH(request: Request) {
   }
 
   try {
-  const [updated] = await db
+  const updated = await db.transaction(async tx => {
+    const [row] = await tx
     .update(users)
     .set(updateFields)
-    .where(eq(users.id, existing.id))
+    .where(and(eq(users.id, existing.id), eq(users.tenantId, tenantId), eq(users.role, "RECEPTIONIST")))
     .returning({
       id: users.id,
       fullName: users.fullName,
@@ -221,6 +229,11 @@ export async function PATCH(request: Request) {
       lastLoginAt: users.lastLoginAt,
       createdAt: users.createdAt,
     });
+
+    if (row && (issuedPassword || parsed.data.isActive === false)) await revokeUserSessionsInTx(tx, row.id);
+    return row;
+  });
+  if (!updated) return NextResponse.json({ error: "Recepcionista no encontrado" }, { status: 404 });
 
   const [tenantRow] = await db
     .select({ name: tenants.name })

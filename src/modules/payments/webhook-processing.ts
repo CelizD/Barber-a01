@@ -6,6 +6,7 @@ import {
   appointments,
   appointmentPaymentLinks,
   auditLogs,
+  bookingProductHolds,
   paymentWebhookEvents,
   posSales,
   posPaymentLinks,
@@ -250,6 +251,11 @@ async function processVerifiedPaymentEvent(params: {
         .from(posPaymentLinks)
         .where(eq(posPaymentLinks.saleId, row.sale.id))
         .limit(1);
+      const [bookingOrder] = await tx.select({ id: bookingProductHolds.id, accountId: bookingProductHolds.providerAccountId, checkoutStatus: bookingProductHolds.checkoutStatus })
+        .from(bookingProductHolds).where(and(eq(bookingProductHolds.saleId, row.sale.id), eq(bookingProductHolds.tenantId, row.sale.tenantId)));
+      if (bookingOrder && (!binding || bookingOrder.checkoutStatus !== "LINKED" ||
+        !params.paymentId || !params.providerAccountId || bookingOrder.accountId !== params.providerAccountId))
+        throw new WebhookValidationError("Pedido de productos sin vinculación verificada", 422);
       if (
         binding &&
         (binding.tenantId !== row.sale.tenantId ||

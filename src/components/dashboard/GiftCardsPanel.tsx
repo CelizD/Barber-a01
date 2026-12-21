@@ -16,6 +16,7 @@ interface ServiceOption {
 }
 
 interface Props {
+  allowNew?: boolean;
   currency: string;
   locale: string;
   services: ServiceOption[];
@@ -39,7 +40,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   MANUAL: "Manual",
 };
 
-export function GiftCardsPanel({ currency, locale, services, initialOverview }: Props) {
+export function GiftCardsPanel({ currency, locale, services, initialOverview, allowNew = true }: Props) {
   const [plans, setPlans] = useState<PackagePlanItem[]>(initialOverview.plans);
   const [cards, setCards] = useState<GiftCardItem[]>(initialOverview.cards);
   const [redemptions, setRedemptions] = useState<GiftCardRedemptionItem[]>(
@@ -232,10 +233,11 @@ export function GiftCardsPanel({ currency, locale, services, initialOverview }: 
         </div>
       )}
 
+      {!allowNew && <p className="surface-card rounded-xl p-4 text-sm text-[#a19d94]">Emisión de nuevas tarjetas y paquetes no habilitada. Los códigos existentes conservan su validez y se pueden consultar o canjear.</p>}
       {/* Forms Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Issue Gift Card / Prepaid Package */}
-        <form onSubmit={handleIssue} className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4">
+        {allowNew && <form onSubmit={handleIssue} className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-serif text-2xl font-semibold flex items-center gap-2">
               <Gift className="h-5 w-5 text-[#c9a45c]" />
@@ -402,7 +404,7 @@ export function GiftCardsPanel({ currency, locale, services, initialOverview }: 
           <button type="submit" disabled={issuing} className="btn-gold w-full py-2.5 rounded-md text-sm">
             {issuing ? "Generando código..." : "Emitir código canjeable"}
           </button>
-        </form>
+        </form>}
 
         {/* Prepaid Package Templates */}
         <div className="lg:col-span-5 surface-card rounded-xl p-6 space-y-4 h-fit">
@@ -414,7 +416,7 @@ export function GiftCardsPanel({ currency, locale, services, initialOverview }: 
             Crea bonos con descuento (ej. &ldquo;5 cortes con 15% OFF&rdquo;) para vender rápido en recepción.
           </p>
 
-          <form onSubmit={handleCreatePlan} className="space-y-3 border-b border-white/[0.08] pb-4">
+          {allowNew && <form onSubmit={handleCreatePlan} className="space-y-3 border-b border-white/[0.08] pb-4">
             <input
               required
               value={planName}
@@ -478,7 +480,7 @@ export function GiftCardsPanel({ currency, locale, services, initialOverview }: 
               <Plus className="h-3.5 w-3.5" />
               {creatingPlan ? "Guardando..." : "Crear plantilla de paquete"}
             </button>
-          </form>
+          </form>}
 
           <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
             {plans.length === 0 ? (
@@ -498,6 +500,7 @@ export function GiftCardsPanel({ currency, locale, services, initialOverview }: 
                   </div>
                   <button
                     type="button"
+                    disabled={!allowNew && !p.isActive}
                     onClick={() => handleTogglePlan(p.id, !p.isActive)}
                     className={`px-2 py-1 rounded text-[11px] font-medium ${
                       p.isActive

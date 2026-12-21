@@ -1,5 +1,7 @@
 "use client";
 
+import { EmployeePermissionsPicker } from "./EmployeePermissionsPicker";
+import { defaultTenantPermissions } from "@/lib/security/tenant-permissions";
 import { useEffect, useState } from "react";
 import {
   CalendarClock,
@@ -14,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   Scissors,
-  ShieldCheck,
   Sparkles,
   UserCheck,
 } from "lucide-react";
@@ -163,6 +164,9 @@ export function BarbersPanel({
   initialBarbers,
   onBarbersChanged,
 }: Props) {
+  const [barberPermissions, setBarberPermissions] = useState(() => defaultTenantPermissions("BARBER"));
+  const [linkPermissions, setLinkPermissions] = useState(() => defaultTenantPermissions("BARBER"));
+  const [recPermissions, setRecPermissions] = useState(() => defaultTenantPermissions("RECEPTIONIST"));
   const [section, setSection] = useState<"barbers" | "reception">("barbers");
   const [barbers, setBarbers] = useState<BarberItem[]>(initialBarbers);
   const [receptionists, setReceptionists] = useState<ReceptionistItem[]>([]);
@@ -264,6 +268,7 @@ export function BarbersPanel({
           branchId: newBranchId || null,
           email: newBarberEmail.trim(),
           password: newBarberPassword.trim(),
+          permissions: newBarberEmail.trim() ? barberPermissions : undefined,
         }),
       });
       const data = await res.json();
@@ -277,6 +282,7 @@ export function BarbersPanel({
       setNewBio("");
       setNewBarberEmail("");
       setNewBarberPassword("");
+      setBarberPermissions(defaultTenantPermissions("BARBER"));
       setFeedback(`Barbero ${data.barber.displayName} registrado con horario L–S y servicios asignados.`);
       if (data.credentialsPackage) {
         setIssuedPkg(data.credentialsPackage);
@@ -295,6 +301,7 @@ export function BarbersPanel({
       body: JSON.stringify({
         accountEmail: linkEmail.trim(),
         newPassword: linkPassword.trim() || undefined,
+        permissions: linkPermissions,
       }),
     });
     const data = await res.json();
@@ -306,6 +313,7 @@ export function BarbersPanel({
     setLinkingBarberId(null);
     setLinkEmail("");
     setLinkPassword("");
+    setLinkPermissions(defaultTenantPermissions("BARBER"));
     setFeedback(`Acceso creado para ${data.barber.displayName}.`);
     if (data.credentialsPackage) setIssuedPkg(data.credentialsPackage);
   }
@@ -340,6 +348,7 @@ export function BarbersPanel({
           fullName: recName,
           email: recEmail.trim(),
           password: recPassword.trim(),
+          permissions: recPermissions,
         }),
       });
       const data = await res.json();
@@ -351,6 +360,7 @@ export function BarbersPanel({
       setRecName("");
       setRecEmail("");
       setRecPassword("");
+      setRecPermissions(defaultTenantPermissions("RECEPTIONIST"));
       setFeedback(`Cuenta de Recepción creada para ${data.receptionist.fullName}.`);
       if (data.credentialsPackage) setIssuedPkg(data.credentialsPackage);
     } finally {
@@ -645,6 +655,7 @@ export function BarbersPanel({
                               setLinkingBarberId(null);
                             } else {
                               setLinkingBarberId(barber.id);
+                              setLinkPermissions(defaultTenantPermissions("BARBER"));
                               setLinkEmail(generateQuickEmail(barber.displayName, tenantSlug, "barbero"));
                               setLinkPassword(generateQuickPassword());
                             }
@@ -693,6 +704,7 @@ export function BarbersPanel({
                           className="input-dark rounded-lg px-3 py-2 text-xs font-mono"
                         />
                       </div>
+                      <EmployeePermissionsPicker role="BARBER" value={linkPermissions} onChange={setLinkPermissions} />
                       <div className="flex gap-2">
                         <button
                           type="button"
@@ -936,6 +948,7 @@ export function BarbersPanel({
               </div>
             </div>
 
+            {newBarberEmail.trim() && <EmployeePermissionsPicker role="BARBER" value={barberPermissions} onChange={setBarberPermissions} />}
             <button
               type="submit"
               disabled={savingBarber}
@@ -1083,16 +1096,7 @@ export function BarbersPanel({
               </div>
             </div>
 
-            <div className="py-3 border-y border-white/[0.08] space-y-1.5 text-[11px] text-[#86868b]">
-              <p className="font-medium text-[#f5f5f7] flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#d4b06a]" />
-                Permisos incluidos para Recepción:
-              </p>
-              <p>✓ Agenda de citas, Fila Walk-in y Lista de espera</p>
-              <p>✓ Caja POS, cobros, recibos, Gift Cards y Club VIP</p>
-              <p>✓ Alta y seguimiento de clientes (CRM)</p>
-              <p className="text-[#86868b]/70">✕ Sin acceso a Nómina, Reportes, Equipo ni Configuración</p>
-            </div>
+            <EmployeePermissionsPicker role="RECEPTIONIST" value={recPermissions} onChange={setRecPermissions} />
 
             <button
               type="submit"

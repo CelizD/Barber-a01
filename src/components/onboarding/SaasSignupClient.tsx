@@ -1,5 +1,7 @@
 "use client";
 
+import { PlanFeatureList } from "@/components/brand/PlanComparison";
+import type { CommercialEntitlements } from "@/modules/billing/commercial-catalog";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Check, Gift } from "lucide-react";
@@ -16,7 +18,7 @@ interface PlanOption {
   maxBranches: number;
   maxReceptionists?: number | null;
   photoStorageGb?: number | null;
-  features: string[];
+  entitlements: CommercialEntitlements;
 }
 
 export function SaasSignupClient({
@@ -216,19 +218,16 @@ export function SaasSignupClient({
                     {p.maxBranches === 1 ? "sucursal" : "sucursales"}
                   </li>
                   {p.maxReceptionists != null && <li>Hasta {p.maxReceptionists} cuentas de recepción</li>}
-                  {p.photoStorageGb != null && <li>Almacenamiento previsto: {p.photoStorageGb} GB (próximamente)</li>}
-                  {p.features.map((f) => (
-                    <li key={f} className="flex items-center gap-2">
-                      <Check className="h-3.5 w-3.5 text-[#d4b06a]" />
-                      {f}
-                    </li>
-                  ))}
+                  {p.photoStorageGb != null && <li>{p.photoStorageGb} GB de almacenamiento de fotos</li>}
                 </ul>
+                <div className="mt-4"><PlanFeatureList entitlements={p.entitlements} /></div>
               </div>
             </button>
           );
         })}
       </div>
+
+      <p className="text-xs text-[#a19d94]">Las cuotas de fotos incluyen portafolio y perfiles de barberos. Pro y Enterprise comparten módulos avanzados; la diferencia es la capacidad. Las funciones no incluidas requieren otro plan.</p>
 
       {/* Step 3: Registration Form + Voucher Redemption */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-10">

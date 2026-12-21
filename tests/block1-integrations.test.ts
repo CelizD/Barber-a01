@@ -48,6 +48,18 @@ describe("Block 1: Live Payment Webhooks, Checkout Adapter & Idempotent 24h Remi
     expect(link.url).toContain("/pay/sandbox/lnk_");
   });
 
+  it("never returns a sandbox link for a checkout claim bound to a connected account", async () => {
+    await expect(createCheckoutLink({
+      tenantId: "00000000-0000-4000-8000-000000000001",
+      amountCents: 1000,
+      currency: "MXN",
+      description: "Productos",
+      referenceType: "pos_sale",
+      referenceId: "sale-123",
+      requiredAccount: { id: "00000000-0000-4000-8000-000000000002", provider: "stripe" },
+    })).rejects.toMatchObject({ status: 503 });
+  });
+
   it("dispatches 24h upcoming appointment reminders idempotently without duplicates", async () => {
     const [tenant] = await db
       .select()

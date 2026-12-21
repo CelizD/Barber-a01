@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth/session";
 import { listPosRedemptions } from "@/modules/loyalty/redemption-history";
 export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "pos");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId || auth.session.impersonatedByAdminId)
     return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });

@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
   if (
-    request.headers.get("origin") !== new URL(request.url).origin ||
+    !hasSameRequestOrigin(request) ||
     !auth.session.jti ||
     auth.session.impersonatedByAdminId
   )

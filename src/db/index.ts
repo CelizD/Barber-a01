@@ -6,40 +6,8 @@ const connectionString =
   process.env.DATABASE_URL ??
   "postgresql://vorantheus:vorantheus_dev_password@localhost:5432/vorantheus_barber";
 
-export function shouldUseDbSsl(url: string): boolean {
-  if (process.env.DATABASE_SSL === "true") return true;
-  if (process.env.DATABASE_SSL === "false") return false;
-  return (
-    url.includes("supabase.co") ||
-    url.includes("supabase.com") ||
-    url.includes("sslmode=require")
-  );
-}
-
-function sanitizeConnectionString(url: string, useSsl: boolean): string {
-  if (!useSsl) return url;
-  try {
-    const parsed = new URL(url);
-    parsed.searchParams.delete("sslmode");
-    return parsed.toString();
-  } catch {
-    return url;
-  }
-}
-
-export function resolveDbSslConfig(url: string):
-  | { ca?: string; rejectUnauthorized: boolean }
-  | undefined {
-  if (!shouldUseDbSsl(url)) return undefined;
-  const rawCa = process.env.DATABASE_SSL_CA?.trim();
-  if (rawCa) {
-    const ca = rawCa.includes("BEGIN CERTIFICATE")
-      ? rawCa.replace(/\\n/g, "\n")
-      : Buffer.from(rawCa, "base64").toString("utf8");
-    return { ca, rejectUnauthorized: true };
-  }
-  return { rejectUnauthorized: false };
-}
+import { shouldUseDbSsl, sanitizeConnectionString, resolveDbSslConfig } from "../lib/security/db-ssl";
+export { shouldUseDbSsl, resolveDbSslConfig } from "../lib/security/db-ssl";
 
 const useSsl = shouldUseDbSsl(connectionString);
 const effectiveConnectionString = sanitizeConnectionString(connectionString, useSsl);

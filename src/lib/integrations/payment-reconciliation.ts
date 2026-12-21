@@ -109,6 +109,7 @@ const stripeSession = z.object({
     .object({ recovery: z.object({ enabled: z.boolean() }).nullable() })
     .nullable(),
   payment_link: z.null(),
+  url: z.string().nullable().optional(),
 });
 const stripeIntent = z.object({
   id: ident,
@@ -300,6 +301,8 @@ async function inspectStripe(b: PaymentBinding, ctx: ProviderContext): Promise<P
 const pref = z.object({
   id: ident,
   collector_id: numberId.optional(),
+  init_point: z.string().optional(),
+  sandbox_init_point: z.string().optional(),
   external_reference: z.string(),
   expires: z.boolean(),
   expiration_date_from: z.string().nullable().optional(),
@@ -440,6 +443,20 @@ async function inspectMP(b: PaymentBinding, ctx: ProviderContext): Promise<Provi
     refunds: approved.map((r) => ({ id: r.id, amountCents: money(r.amount) })),
     preferenceExpired: expired,
   };
+}
+/** Recover a known resource after an ambiguous create response. Identity is
+ * verified by the same provider/account/amount/reference constraints as reconciliation.
+ * Never creates a new resource. */
+export async function verifyExistingCheckoutResource(b: PaymentBinding, x: QueryExecutor = db) {
+  check(b.providerAccountId);
+  const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);
+  if (b.provider === "stripe") {
+    const s = await session(b, ctx);
+    return { url: s.status === "open" ? s.url ?? null : null };
+  }
+  const p = await preference(b, ctx);
+  const expired = p.expires && !!p.expiration_date_to && Date.parse(p.expiration_date_to) <= Date.now();
+  return { url: expired ? null : (ctx.liveMode ? p.init_point : p.sandbox_init_point) ?? null };
 }
 export async function inspectPayment(b: PaymentBinding, x: QueryExecutor = db) {
   const ctx = await providerContext(b.provider, b.providerAccountId, b.tenantId, x);

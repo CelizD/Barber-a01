@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -10,7 +11,7 @@ export async function GET() {
   return NextResponse.json({ wallets: await listWallets(auth.session) });
 }
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const auth = await requireRole(["CLIENT"]);
   if ("error" in auth) return auth.error;

@@ -15,6 +15,8 @@ import {
 } from "@/lib/auth/recovery-codes";
 import { recordAuditLog } from "@/lib/audit";
 
+import { reserveAuthAttempt, clearLoginFailures } from "@/lib/auth/rate-limit";
+
 const actionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("rotate"),
@@ -55,31 +57,7 @@ export async function GET() {
     });
   }
 
-  // First-time bootstrap only (when totpSecret was not yet set)
-  const secret = generateTotpSecret();
-  await db
-    .update(users)
-    .set({ totpSecret: sealTotpSecret(secret, user.id), totpEnabled: true, updatedAt: new Date() })
-    .where(eq(users.id, user.id));
-
-  const recoveryCodes = await generateRecoveryCodesForUser(user.id, 8);
-  const otpauthUri = buildTotpUri(secret, user.email);
-  const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
-    margin: 1,
-    width: 220,
-    color: { dark: "#09090b", light: "#f4f1ea" },
-  });
-
-  return NextResponse.json({
-    email: user.email,
-    totpEnabled: true,
-    locked: false,
-    secret,
-    otpauthUri,
-    qrDataUrl,
-    recoveryCodes,
-    recoveryCodesRemaining: recoveryCodes.length,
-  });
+  return NextResponse.json({ error: "Inicia sesión nuevamente para configurar 2FA" }, { status: 403 });
 }
 
 export async function POST(request: Request) {
@@ -105,10 +83,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
   }
 
+  const rateKey = "mfa-settings:" + user.id;
+  if (!(await reserveAuthAttempt(rateKey))) return NextResponse.json({ error: "Demasiados intentos" }, { status: 429 });
   if (parsed.data.action === "verify_test") {
     const valid = user.totpSecret
       ? verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, parsed.data.code)
       : false;
+    if (valid) await clearLoginFailures(rateKey);
     return NextResponse.json({ valid });
   }
 
@@ -132,6 +113,7 @@ export async function POST(request: Request) {
     );
   }
 
+  await clearLoginFailures(rateKey);
   if (parsed.data.action === "regenerate_recovery_codes") {
     const recoveryCodes = await generateRecoveryCodesForUser(user.id, 8);
     await recordAuditLog({

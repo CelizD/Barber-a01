@@ -6,6 +6,7 @@ import { formatCurrency } from "@/lib/format";
 import type { ClientMembershipItem, MembershipPlanItem } from "@/modules/memberships/service";
 
 interface Props {
+  allowNew?: boolean;
   currency: string;
   locale: string;
   clients: { id: string; fullName: string; phone: string }[];
@@ -17,7 +18,7 @@ interface Props {
   };
 }
 
-export function MembershipsPanel({ currency, locale, clients, initialOverview }: Props) {
+export function MembershipsPanel({ currency, locale, clients, initialOverview, allowNew = true }: Props) {
   const [overview, setOverview] = useState(initialOverview);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -218,6 +219,7 @@ export function MembershipsPanel({ currency, locale, clients, initialOverview }:
                   <td className="py-3 px-4">
                     <button
                       type="button"
+                      disabled={!allowNew && !m.autoRenew}
                       onClick={() => handleToggleAutoRenew(m)}
                       className={`px-2 py-0.5 rounded border inline-flex items-center gap-1 ${
                         m.autoRenew
@@ -264,8 +266,9 @@ export function MembershipsPanel({ currency, locale, clients, initialOverview }:
         </div>
       </section>
 
+      {!allowNew && <p className="surface-card rounded-xl p-4 text-sm text-[#a19d94]">Creación de planes, nuevas inscripciones y renovaciones nuevas no habilitadas. Los créditos existentes pueden utilizarse hasta su vencimiento.</p>}
       {/* Forms: Enroll Client & Create Plan */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {allowNew && <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <form onSubmit={handleEnroll} className="lg:col-span-6 surface-card rounded-xl p-6 space-y-3.5">
           <h3 className="font-serif text-xl font-semibold">Inscribir cliente al Club VIP</h3>
           <div>
@@ -367,7 +370,7 @@ export function MembershipsPanel({ currency, locale, clients, initialOverview }:
             Guardar plan VIP
           </button>
         </form>
-      </div>
+      </div>}
     </div>
   );
 }

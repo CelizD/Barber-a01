@@ -15,7 +15,7 @@ const payoutSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const auth = await requireRole(["OWNER", "BARBER"]);
+  const auth = await requireRole(["OWNER", "BARBER"], "earnings");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });

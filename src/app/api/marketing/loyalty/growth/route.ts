@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loyaltyFeatureEnabled } from "@/modules/loyalty/analytics";
@@ -39,7 +40,7 @@ export async function GET() {
   );
 }
 export async function POST(req: Request) {
-  if (req.headers.get("origin") !== new URL(req.url).origin)
+  if (!hasSameRequestOrigin(req))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const a = await requireRole(["OWNER"]);
   if ("error" in a) return a.error;

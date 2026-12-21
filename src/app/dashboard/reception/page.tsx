@@ -1,7 +1,10 @@
+import { getCommercialEntitlements } from "@/modules/billing/commercial-access";
 import { redirect } from "next/navigation";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
+import { getEmployeePermissions } from "@/lib/auth/tenant-permissions";
+import { defaultTenantPermissions, type TenantPermission } from "@/lib/security/tenant-permissions";
 import { getSession } from "@/lib/auth/session";
 import { getCurrentShiftSummary, listRecentPosSales } from "@/modules/pos/service";
 import { listInventory } from "@/modules/inventory/service";
@@ -23,6 +26,9 @@ export default async function ReceptionDashboardPage() {
     redirect("/dashboard");
   }
 
+  const permissions = session.role === "OWNER" ? defaultTenantPermissions("RECEPTIONIST") : await getEmployeePermissions(session);
+  const can = (permission: TenantPermission) => permissions.includes(permission);
+
   const [tenant] = await db
     .select()
     .from(tenants)
@@ -31,6 +37,7 @@ export default async function ReceptionDashboardPage() {
 
   if (!tenant) redirect("/login");
 
+  const commercialEntitlements = await getCommercialEntitlements(tenant.id);
   const [
     apptRows,
     barberRows,
@@ -48,7 +55,7 @@ export default async function ReceptionDashboardPage() {
     fiscalProfile,
     saleReceipts,
   ] = await Promise.all([
-    db
+    can("agenda") ? db
       .select({
         id: appointments.id,
         startsAt: appointments.startsAt,
@@ -59,8 +66,8 @@ export default async function ReceptionDashboardPage() {
         tipCents: appointments.tipCents,
         reviewToken: appointments.reviewToken,
         barberName: barbers.displayName,
-        clientName: clients.fullName,
-        clientPhone: clients.phone,
+        clientName: sql<string>`coalesce(${appointments.bookingContactName}, ${clients.fullName})`,
+        clientPhone: sql<string>`coalesce(${appointments.bookingContactPhone}, ${clients.phone})`,
         clientFrequent: clients.isFrequent,
         serviceId: services.id,
       serviceName: services.name,
@@ -71,25 +78,25 @@ export default async function ReceptionDashboardPage() {
       .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
       .where(eq(appointments.tenantId, tenant.id))
       .orderBy(desc(appointments.startsAt))
-      .limit(50),
-    db.select().from(barbers).where(eq(barbers.tenantId, tenant.id)),
-    db
+      .limit(50) : [],
+    can("directory") ? db.select().from(barbers).where(eq(barbers.tenantId, tenant.id)) : [],
+    can("clients") ? db
       .select()
       .from(clients)
       .where(eq(clients.tenantId, tenant.id))
-      .orderBy(desc(clients.visitsCount)),
-    getCurrentShiftSummary(tenant.id),
-    listRecentPosSales(tenant.id),
-    listInventory(tenant.id),
-    listTenantBranches(tenant.id),
-    db.select().from(services).where(eq(services.tenantId, tenant.id)),
-    getMembershipsOverview(tenant.id),
-    getTenantWalkInQueue(tenant.id),
-    getWalkInReceptionQr(tenant.slug),
-    listTenantWaitlist(tenant.id),
-    listGiftCardOverview(tenant.id),
-    getTenantFiscalProfile(tenant.id),
-    listTenantReceipts(tenant.id),
+      .orderBy(desc(clients.visitsCount)) : [],
+    can("pos") ? getCurrentShiftSummary(tenant.id) : { openedAt: "", salesCount: 0, cashTotalCents: 0, cashAdjustmentCents: 0, onlineRefundCents: 0, depositCollectedCents: 0, cardTotalCents: 0, paymentLinkTotalCents: 0, tipsTotalCents: 0, grandTotalCents: 0 },
+    can("pos") ? listRecentPosSales(tenant.id) : [],
+    can("inventory") ? listInventory(tenant.id) : { products: [] },
+    can("directory") ? listTenantBranches(tenant.id) : { branches: [], maxBranches: 0, planName: "" },
+    can("directory") ? db.select().from(services).where(eq(services.tenantId, tenant.id)) : [],
+    can("memberships") ? getMembershipsOverview(tenant.id) : { plans: [], memberships: [], activeMembersCount: 0, membershipMrrCents: 0 },
+    can("walkin") ? getTenantWalkInQueue(tenant.id) : { entries: [], waitingCount: 0, estimatedNextWaitMinutes: 0 },
+    can("walkin") ? getWalkInReceptionQr(tenant.slug) : { walkInUrl: "", qrDataUrl: "" },
+    can("waitlist") ? listTenantWaitlist(tenant.id) : [],
+    can("giftcards") ? listGiftCardOverview(tenant.id) : { plans: [], cards: [], recentRedemptions: [] },
+    can("receipts") ? getTenantFiscalProfile(tenant.id) : null,
+    can("receipts") ? listTenantReceipts(tenant.id) : [],
   ]);
 
   return (
@@ -102,6 +109,8 @@ export default async function ReceptionDashboardPage() {
       <OwnerDashboardClient
         cashierUserId={session.sub}
         roleMode="RECEPTIONIST"
+        employeePermissions={permissions}
+        commercialEntitlements={commercialEntitlements}
         tenant={tenant}
         initialAppointments={apptRows.map((a) => ({
           ...a,

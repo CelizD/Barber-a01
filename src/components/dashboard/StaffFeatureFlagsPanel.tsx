@@ -1,5 +1,6 @@
 "use client";
 
+import { catalogEntitlements, commercialFeatures, commercialFeatureKeys } from "@/modules/billing/commercial-catalog";
 import { useEffect, useState } from "react";
 
 interface PlanFlagsRow {
@@ -9,21 +10,13 @@ interface PlanFlagsRow {
   priceCents: number;
   maxBranches: number;
   maxBarbers: number;
+  maxReceptionists: number | null;
+  photoStorageGb: number | null;
+  signupAvailable: boolean;
   featureFlags: Record<string, boolean>;
 }
 
-const CATALOG_FLAGS = [
-  { key: "bookings_24_7", label: "Gestión de citas 24/7" },
-  { key: "multi_branch", label: "Sucursales múltiples" },
-  { key: "pos_inventory", label: "Caja POS e Inventario" },
-  { key: "advanced_reports", label: "Reportes avanzados" },
-  { key: "marketing_crm", label: "CRM, Puntos y Campañas" },
-  { key: "loyalty_analytics", label: "Analítica de fidelización" },
-  { key: "loyalty_campaigns", label: "Campañas programadas y Web Push" },
-  { key: "loyalty_wallet", label: "Emisión de tarjetas Apple / Google Wallet" },
-  { key: "cfdi_receipts", label: "Recibos y CFDI 4.0" },
-  { key: "enterprise_api", label: "API Empresarial" },
-];
+const CATALOG_FLAGS = commercialFeatureKeys.map(key => ({ key, label: commercialFeatures[key] }));
 
 export function StaffFeatureFlagsPanel() {
   const [plans, setPlans] = useState<PlanFlagsRow[]>([]);
@@ -39,6 +32,7 @@ export function StaffFeatureFlagsPanel() {
   const [busy, setBusy] = useState(false);
   async function toggleFlag(plan: PlanFlagsRow, key: string) {
     if (busy) return;
+    if (!plan.signupAvailable || !window.confirm("¿Modificar esta función para todas las barberías con el plan " + plan.name + "?")) return;
     setBusy(true);
     try {
       const res = await fetch("/api/admin/feature-flags", {
@@ -53,12 +47,7 @@ export function StaffFeatureFlagsPanel() {
           p.id === plan.id
             ? {
                 ...p,
-                featureFlags: {
-                  loyalty_analytics: true,
-                  loyalty_campaigns: true,
-                  loyalty_wallet: true,
-                  ...updated.featureFlagsJson,
-                },
+                featureFlags: catalogEntitlements(updated),
               }
             : p,
         ),
@@ -94,7 +83,7 @@ export function StaffFeatureFlagsPanel() {
               <th className="py-3.5 pr-4 font-medium">Funcionalidad</th>
               {plans.map((p) => (
                 <th key={p.id} className="py-3.5 px-4 font-semibold text-[#f5f5f7] text-center">
-                  {p.name}
+                  {p.name}<div className="text-[10px] font-normal text-[#86868b]">{p.maxBarbers} barberos · {p.maxBranches} suc. · {p.maxReceptionists ?? "—"} recep. · {p.photoStorageGb ?? "—"} GB</div>{!p.signupAvailable && <span className="text-[10px] text-[#86868b]">Histórico · protegido</span>}
                 </th>
               ))}
             </tr>
@@ -109,7 +98,7 @@ export function StaffFeatureFlagsPanel() {
                     <td key={p.id} className="py-3.5 px-4 text-center">
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || !p.signupAvailable}
                         onClick={() => toggleFlag(p, flag.key)}
                         className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors ${
                           enabled

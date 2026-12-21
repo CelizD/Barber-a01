@@ -1,7 +1,9 @@
+import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { barbers } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import {
@@ -21,14 +23,19 @@ const createSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const auth = await requireRole(["OWNER", "BARBER"]);
+  const auth = await requireRole(["OWNER", "BARBER"], "portfolio");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
   const { searchParams } = new URL(request.url);
-  const barberId = searchParams.get("barberId") || undefined;
+  let barberId = searchParams.get("barberId") || undefined;
+  if (auth.session.role === "BARBER") {
+    const own = await resolveActiveBarberId(auth.session);
+    if (!own || (barberId && barberId !== own)) return NextResponse.json({ error: "No tienes acceso a ese portafolio" }, { status: 403 });
+    barberId = own;
+  }
 
   const items = await listTenantPortfolio({
     tenantId: auth.session.tenantId,
@@ -39,7 +46,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["OWNER", "BARBER"]);
+  const auth = await requireRole(["OWNER", "BARBER"], "portfolio");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -63,7 +70,7 @@ export async function POST(request: Request) {
         .where(
           and(
             eq(barbers.tenantId, auth.session.tenantId),
-            eq(barbers.userId, auth.session.sub),
+            eq(barbers.userId, auth.session.sub), eq(barbers.isActive, true),
           ),
         )
         .limit(1);
@@ -89,9 +96,11 @@ export async function POST(request: Request) {
       isFeatured: parsed.data.isFeatured,
     });
 
-    const items = await listTenantPortfolio({ tenantId: auth.session.tenantId });
+    const items = await listTenantPortfolio({ tenantId: auth.session.tenantId, barberId: auth.session.role === "BARBER" ? resolvedBarberId : undefined });
     return NextResponse.json({ item, items }, { status: 201 });
   } catch (err) {
+    const limit = commercialLimitMessage(err);
+    if (limit) return NextResponse.json({ error: limit, code: "PLAN_CAPACITY_LOCKED" }, { status: 403 });
     if (err instanceof PortfolioError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }

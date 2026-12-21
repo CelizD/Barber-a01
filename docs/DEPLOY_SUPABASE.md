@@ -20,7 +20,7 @@ npx tsx scripts/seed-phase3.ts
 npx tsx scripts/seed-phase4.ts
 ```
 
-> El pool de PostgreSQL y el migrador detectan automáticamente `*.supabase.co` / `*.supabase.com` y habilitan SSL sin configuración adicional.
+> El pool de PostgreSQL y el migrador detectan automáticamente `*.supabase.co` / `*.supabase.com` y habilitan SSL verificando el certificado. Si tu certificado no encadena a una CA del sistema, configura `DATABASE_SSL_CA` con la CA correcta (PEM o base64); comprueba en staging tanto el pool como el migrador antes del despliegue. No desactives la verificación para conectarte a producción.
 
 ## 3. Publicar la aplicación con HTTPS
 

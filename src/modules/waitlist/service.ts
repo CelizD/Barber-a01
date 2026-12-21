@@ -146,7 +146,7 @@ export async function notifyWaitlistForFreedSlot(params: {
   const [barber] = await db
     .select({ displayName: barbers.displayName })
     .from(barbers)
-    .where(eq(barbers.id, params.barberId))
+    .where(and(eq(barbers.id, params.barberId), eq(barbers.tenantId, params.tenantId)))
     .limit(1);
 
   const candidates = await db
@@ -178,11 +178,13 @@ export async function notifyWaitlistForFreedSlot(params: {
   const barberName = barber?.displayName ?? "tu barbero";
   const now = new Date();
 
+  let notifiedCount = 0;
   for (const entry of matched) {
-    await db
-      .update(waitlistEntries)
-      .set({ status: "NOTIFIED", notifiedAt: now })
-      .where(eq(waitlistEntries.id, entry.id));
+    const [claimed] = await db.update(waitlistEntries).set({ status: "NOTIFIED", notifiedAt: now })
+      .where(and(eq(waitlistEntries.id, entry.id), eq(waitlistEntries.tenantId, params.tenantId), eq(waitlistEntries.status, "WAITING")))
+      .returning({ id: waitlistEntries.id });
+    if (!claimed) continue;
+    notifiedCount++;
 
     const payload = {
       tenantName: tenant.name,
@@ -215,10 +217,10 @@ export async function notifyWaitlistForFreedSlot(params: {
     tenantId: tenant.id,
     action: "WAITLIST_AUTO_NOTIFIED",
     entityType: "waitlist_entry",
-    metadata: { desiredDate, barberId: params.barberId, notifiedCount: matched.length },
+    metadata: { desiredDate, barberId: params.barberId, notifiedCount },
   });
 
-  return { notifiedCount: matched.length };
+  return { notifiedCount };
 }
 
 export async function listTenantWaitlist(tenantId: string): Promise<WaitlistRow[]> {
@@ -237,8 +239,8 @@ export async function listTenantWaitlist(tenantId: string): Promise<WaitlistRow[
       createdAt: waitlistEntries.createdAt,
     })
     .from(waitlistEntries)
-    .innerJoin(services, eq(waitlistEntries.serviceId, services.id))
-    .leftJoin(barbers, eq(waitlistEntries.barberId, barbers.id))
+    .innerJoin(services, and(eq(waitlistEntries.serviceId, services.id), eq(waitlistEntries.tenantId, services.tenantId)))
+    .leftJoin(barbers, and(eq(waitlistEntries.barberId, barbers.id), eq(waitlistEntries.tenantId, barbers.tenantId)))
     .where(eq(waitlistEntries.tenantId, tenantId))
     .orderBy(desc(waitlistEntries.createdAt))
     .limit(60);

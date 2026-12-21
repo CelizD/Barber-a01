@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -14,7 +15,7 @@ export async function POST(r: Request) {
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId || auth.session.impersonatedByAdminId)
     return json({ error: "Permisos insuficientes" }, 403);
-  if (r.headers.get("origin") !== new URL(r.url).origin)
+  if (!hasSameRequestOrigin(r))
     return json({ error: "Origen no permitido" }, 403);
   const p = schema.safeParse(await r.json().catch(() => null));
   if (!p.success) return json({ error: "Confirma que no hubo entrega e indica motivo" }, 400);

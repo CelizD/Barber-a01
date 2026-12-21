@@ -1,3 +1,4 @@
+import { assertCommercialFeature } from "@/modules/billing/commercial-access";
 import { and, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, clients, posSales, services } from "@/db/schema";
@@ -67,6 +68,7 @@ export async function getBusinessReports(params: {
   tenantId: string;
   period?: ReportPeriod;
 }): Promise<BusinessReport> {
+  await assertCommercialFeature(params.tenantId, "business_reports");
   const period = params.period ?? "month";
   const since = getPeriodCutoff(period);
 
@@ -91,7 +93,7 @@ export async function getBusinessReports(params: {
         clientId: appointments.clientId,
       })
       .from(appointments)
-      .innerJoin(services, eq(appointments.serviceId, services.id))
+      .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
       .where(and(eq(appointments.tenantId, params.tenantId), gte(appointments.startsAt, since))),
     db.select().from(clients).where(eq(clients.tenantId, params.tenantId)),
     getBarberRankings({

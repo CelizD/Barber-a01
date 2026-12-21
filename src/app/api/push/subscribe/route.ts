@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
@@ -30,7 +31,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   try {
     const body = await request.json();
@@ -45,11 +46,12 @@ export async function POST(request: Request) {
     const session = await getSession();
     if (session?.impersonatedByAdminId)
       return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
+    if (!session) return NextResponse.json({ error: "Inicia sesión para activar notificaciones" }, { status: 401 });
     const saved = await savePushSubscription({
       tenantId: session?.tenantId ?? null,
-      tenantSlug: parsed.data.tenantSlug ?? null,
+      tenantSlug: null,
       userId: session?.sub ?? null,
-      clientPhone: parsed.data.clientPhone ?? null,
+      clientPhone: null,
       endpoint: parsed.data.endpoint,
       p256dh: parsed.data.keys.p256dh,
       auth: parsed.data.keys.auth,
@@ -63,7 +65,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   try {
     const body = await request.json();
@@ -74,6 +76,7 @@ export async function DELETE(request: Request) {
     const session = await getSession();
     if (session?.impersonatedByAdminId)
       return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
+    if (!session) return NextResponse.json({ error: "Inicia sesión para desactivar notificaciones" }, { status: 401 });
     const removed = await removePushSubscription(parsed.data.endpoint, session?.sub ?? null);
     return NextResponse.json({ removed });
   } catch {

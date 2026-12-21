@@ -16,8 +16,8 @@ test.describe("Vorantheus Barber SaaS — E2E Smoke Flows", () => {
     });
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Control operativo");
-    await expect(page.getByRole("link", { name: /Probar reserva pública/i })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Precisión absoluta en cada silla");
+    await expect(page.getByRole("link", { name: /Buscar barberías cerca/i })).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -26,14 +26,15 @@ test.describe("Vorantheus Barber SaaS — E2E Smoke Flows", () => {
   }) => {
     await page.goto("/b/vorantheus-club");
     await expect(page.getByRole("heading", { name: "Vorantheus Grooming Club" })).toBeVisible();
-    await expect(page.getByText("Corte Signature Vorantheus")).toBeVisible();
-    await expect(page.getByText("Mateo Navarro")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Corte Signature Vorantheus/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Mateo Navarro/ })).toBeVisible();
     await expect(page.locator("#booking-date")).toBeVisible();
   });
 
   test("owner can log in and navigate to /dashboard/owner", async ({ page }) => {
     await page.goto("/login");
-    await page.getByRole("button", { name: "Dueño", exact: true }).click();
+    await page.locator("#login-email").fill("owner@vorantheus.com");
+    await page.locator("#login-password").fill("Owner123!");
     await page.locator("#login-submit-btn").click();
     await page.waitForURL("**/dashboard/owner");
     await expect(page.getByText("Agenda Interna")).toBeVisible();

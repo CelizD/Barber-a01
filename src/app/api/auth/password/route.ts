@@ -11,6 +11,8 @@ import { consumeRecoveryCode } from "@/lib/auth/recovery-codes";
 import { validateStrongPassword } from "@/lib/security/password-policy";
 import { recordAuditLog } from "@/lib/audit";
 
+import { reserveAuthAttempt, clearLoginFailures } from "@/lib/auth/rate-limit";
+
 const schema = z.object({
   currentPassword: z.string().min(6),
   newPassword: z.string().min(10).max(128),
@@ -44,6 +46,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
   }
 
+  const rateKey = "password-change:" + user.id;
+  if (!(await reserveAuthAttempt(rateKey))) return NextResponse.json({ error: "Demasiados intentos" }, { status: 429 });
   if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
     return NextResponse.json({ error: "Contraseña actual incorrecta." }, { status: 401 });
   }
@@ -65,6 +69,7 @@ export async function POST(request: Request) {
     .set({ passwordHash: hashPassword(parsed.data.newPassword), updatedAt: new Date() })
     .where(eq(users.id, user.id));
 
+  await clearLoginFailures(rateKey);
   const revokedOtherSessions = await revokeAllUserSessions(user.id, session.jti);
 
   await recordAuditLog({

@@ -1,3 +1,4 @@
+import { assertCommercialFeature } from "@/modules/billing/commercial-access";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -288,6 +289,7 @@ export async function createOffPeakPromotion(params: {
   startTime: string;
   endTime: string;
 }) {
+  await assertCommercialFeature(params.tenantId, "advanced_promotions");
   const [created] = await db
     .insert(offPeakPromotions)
     .values({
@@ -323,6 +325,7 @@ export async function launchMarketingCampaign(params: {
   messageBody: string;
   inactiveDays?: number;
 }) {
+  await assertCommercialFeature(params.tenantId, "loyalty_campaigns");
   if (process.env.NOTIFICATIONS_MODE === "live") throw new MarketingError("Usa campañas de fidelización con consentimiento por canal para envíos reales");
   const tenantClients = await db
     .select()

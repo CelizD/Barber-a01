@@ -8,7 +8,7 @@ export async function POST() {
       jti: session.jti,
       userId: session.sub,
       exp: session.exp,
-    }).catch(() => undefined);
+    });
   }
   const res = NextResponse.json({ ok: true });
   clearSessionCookies(res);

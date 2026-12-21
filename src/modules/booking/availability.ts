@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barberSchedules, tenants, timeBlocks } from "@/db/schema";
 
@@ -128,6 +128,7 @@ export function computeAvailableSlots(params: {
 }): AvailabilitySlot[] {
   const step = params.stepMinutes ?? 30;
   const tz = params.timeZone ?? "UTC";
+  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(params.durationMinutes) || params.durationMinutes <= 0) return [];
   const [year, month, day] = params.dateYmd.split("-").map(Number);
   if (!year || !month || !day) return [];
 
@@ -168,19 +169,21 @@ export async function getBarberAvailabilityForDate(params: {
   dateYmd: string;
   durationMinutes: number;
   excludeAppointmentId?: string;
+  timeZone?: string;
 }): Promise<AvailabilitySlot[]> {
   const [year, month, day] = params.dateYmd.split("-").map(Number);
   if (!year || !month || !day) return [];
 
-  const [tenantRow] = await db
+  const timeZone = params.timeZone || (await db
     .select({ timezone: tenants.timezone })
     .from(tenants)
     .where(eq(tenants.id, params.tenantId))
-    .limit(1);
-  const timeZone = tenantRow?.timezone || "America/Mexico_City";
+    .limit(1))[0]?.timezone || "America/Mexico_City";
 
   const dayStart = zonedDateTimeToUtc(params.dateYmd, "00:00", timeZone);
-  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+  // Local midnight of the next calendar day, including 23/25-hour DST days.
+  const nextDate = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  const dayEnd = zonedDateTimeToUtc(nextDate, "00:00", timeZone);
   const dayOfWeek = utcToZonedParts(
     zonedDateTimeToUtc(params.dateYmd, "12:00", timeZone),
     timeZone,
@@ -215,8 +218,8 @@ export async function getBarberAvailabilityForDate(params: {
           eq(appointments.tenantId, params.tenantId),
           eq(appointments.barberId, params.barberId),
           inArray(appointments.status, ["PENDING", "CONFIRMED", "IN_PROGRESS"]),
-          gte(appointments.endsAt, dayStart),
-          lte(appointments.startsAt, dayEnd),
+          gt(appointments.endsAt, dayStart),
+          lt(appointments.startsAt, dayEnd),
         ),
       ),
     db
@@ -229,8 +232,8 @@ export async function getBarberAvailabilityForDate(params: {
         and(
           eq(timeBlocks.tenantId, params.tenantId),
           eq(timeBlocks.barberId, params.barberId),
-          gte(timeBlocks.endsAt, dayStart),
-          lte(timeBlocks.startsAt, dayEnd),
+          gt(timeBlocks.endsAt, dayStart),
+          lt(timeBlocks.startsAt, dayEnd),
         ),
       ),
   ]);
@@ -305,8 +308,8 @@ export async function validateSlotAgainstBarberSchedule(params: {
       and(
         eq(timeBlocks.tenantId, params.tenantId),
         eq(timeBlocks.barberId, params.barberId),
-        lte(timeBlocks.startsAt, params.endsAt),
-        gte(timeBlocks.endsAt, params.startsAt),
+        lt(timeBlocks.startsAt, params.endsAt),
+        gt(timeBlocks.endsAt, params.startsAt),
       ),
     )
     .limit(1);

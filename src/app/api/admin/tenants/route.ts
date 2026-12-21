@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { branches, saasPlans, saasSubscriptions, tenants, users } from "@/db/schema";
@@ -48,13 +48,20 @@ export async function POST(request: Request) {
   const [plan] = await db
     .select()
     .from(saasPlans)
-    .where(eq(saasPlans.code, parsed.data.planCode))
+    .where(and(eq(saasPlans.code, parsed.data.planCode), eq(saasPlans.signupAvailable, true)))
     .limit(1);
 
+  if (!plan) return NextResponse.json({ error: "Plan comercial no disponible" }, { status: 400 });
   const plainPassword =
     parsed.data.ownerPassword?.trim() || `Vor#${randomBytes(6).toString("base64url")}9!`;
   const trialEndsAt = computeTrialEndDate(new Date(), parsed.data.freeDays, 0);
-  const quote = plan ? calculateCycleQuote(plan.priceCents, parsed.data.billingCycle) : null;
+  const quote = calculateCycleQuote(plan.priceCents, parsed.data.billingCycle);
+  const paidPeriodEnd = new Date();
+  const day = paidPeriodEnd.getUTCDate();
+  paidPeriodEnd.setUTCDate(1);
+  paidPeriodEnd.setUTCMonth(paidPeriodEnd.getUTCMonth() + quote.months);
+  const lastDay = new Date(Date.UTC(paidPeriodEnd.getUTCFullYear(), paidPeriodEnd.getUTCMonth() + 1, 0)).getUTCDate();
+  paidPeriodEnd.setUTCDate(Math.min(day, lastDay));
 
   try {
     const created = await db.transaction(async (tx) => {
@@ -93,7 +100,7 @@ export async function POST(request: Request) {
           trialEndsAt: parsed.data.freeDays > 0 ? trialEndsAt : null,
           effectivePriceCents: quote?.billedTotalCents ?? plan.priceCents,
           currentPeriodStart: new Date(),
-          currentPeriodEnd: trialEndsAt,
+          currentPeriodEnd: parsed.data.freeDays > 0 ? trialEndsAt : paidPeriodEnd,
         });
       }
 

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, barbers, services } from "@/db/schema";
+import { appointments, barbers, services, tenants } from "@/db/schema";
 import { ReviewFormClient } from "@/components/booking/ReviewFormClient";
 
 export const dynamic = "force-dynamic";
@@ -17,9 +17,10 @@ export default async function ReviewPage(props: {
       serviceName: services.name,
     })
     .from(appointments)
-    .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-    .innerJoin(services, eq(appointments.serviceId, services.id))
-    .where(eq(appointments.reviewToken, token))
+    .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+    .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
+    .innerJoin(tenants, and(eq(tenants.id, appointments.tenantId), eq(tenants.status, "ACTIVE")))
+    .where(and(eq(appointments.reviewToken, token), eq(tenants.slug, slug)))
     .limit(1);
 
   if (rows.length === 0) notFound();

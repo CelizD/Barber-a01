@@ -122,6 +122,7 @@ describe("PostgreSQL Booking, Anti-Double-Booking, CRM & Ranking Integration", (
     // Submit 5-star review
     const review = await submitReviewByToken({
       reviewToken: booking.appointment.reviewToken,
+      tenantSlug: tenant.slug,
       rating: 5,
       comment: "Servicio impecable en prueba de integración.",
     });

@@ -1,3 +1,4 @@
+import { validateTenantPermissions } from "@/lib/security/tenant-permissions";
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
@@ -19,6 +20,7 @@ import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { getTenantOpeningHours } from "@/modules/schedules/service";
 
 const createBarberSchema = z.object({
+  permissions: z.array(z.string()).max(20).optional(),
   displayName: z.string().min(2).max(120),
   specialty: z.string().min(2).max(160),
   bio: z.string().max(400).optional(),
@@ -49,7 +51,7 @@ function getSaasLoginUrl(): string {
 }
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "directory");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -96,8 +98,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos de barbero inválidos" }, { status: 400 });
   }
 
+  if (parsed.data.permissions !== undefined && (auth.session.impersonatedByAdminId || !validateTenantPermissions("BARBER", parsed.data.permissions))) {
+    return NextResponse.json({ error: "Permisos inválidos para el rol" }, { status: 400 });
+  }
+
   const tenantId = auth.session.tenantId;
   const normalizedEmail = parsed.data.email?.trim().toLowerCase() || null;
+
+  if (!normalizedEmail && parsed.data.permissions !== undefined) return NextResponse.json({ error: "Se requiere un correo para configurar permisos" }, { status: 400 });
 
   if (normalizedEmail) {
     const [existingUser] = await db
@@ -149,6 +157,7 @@ export async function POST(request: Request) {
         passwordHash: hashPassword(issuedPassword),
         fullName: parsed.data.displayName.trim(),
         role: "BARBER",
+        tenantPermissionsJson: parsed.data.permissions ?? null,
         isActive: true,
       })
       .returning({ id: users.id });
@@ -213,6 +222,7 @@ export async function POST(request: Request) {
       displayName: created.displayName,
       hasAccount: Boolean(createdUserId),
       email: normalizedEmail,
+      permissions: parsed.data.permissions ?? null,
     },
   });
 

@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -24,7 +25,7 @@ const loyaltySchema = z.discriminatedUnion("action", [
 ]);
 
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;

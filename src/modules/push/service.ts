@@ -1,7 +1,8 @@
 import * as webpush from "web-push";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { pushSubscriptions, tenants, users } from "@/db/schema";
+import { effectiveTenantPermissions } from "@/lib/security/tenant-permissions";
+import { pushSubscriptions, tenants, users, barbers } from "@/db/schema";
 
 export function allowedPushEndpoint(endpoint: string) {
   try {
@@ -84,9 +85,9 @@ export async function savePushSubscription(params: {
     const [updated] = await db
       .update(pushSubscriptions)
       .set({
-        tenantId: resolvedTenantId ?? existing.tenantId,
+        tenantId: resolvedTenantId,
         userId: params.userId ?? existing.userId,
-        clientPhone: params.clientPhone ?? existing.clientPhone,
+        clientPhone: params.clientPhone ?? null,
         p256dh: params.p256dh,
         auth: params.auth,
         userAgent: params.userAgent?.slice(0, 240) ?? existing.userAgent,
@@ -198,13 +199,14 @@ export async function sendPushToUser(userId: string, payload: PushPayload) {
 
 export async function notifyTenantStaffOnNewBooking(params: {
   tenantId: string;
+  barberId?: string;
   clientName: string;
   serviceName: string;
   barberName: string;
   startsAtIso: string;
 }) {
-  const subs = await db
-    .select({ sub: pushSubscriptions })
+  const rows = await db
+    .select({ sub: pushSubscriptions, role: users.role, policy: users.tenantPermissionsJson, userId: users.id })
     .from(pushSubscriptions)
     .innerJoin(users, eq(users.id, pushSubscriptions.userId))
     .where(
@@ -214,8 +216,18 @@ export async function notifyTenantStaffOnNewBooking(params: {
         eq(users.isActive, true),
         inArray(users.role, ["OWNER", "RECEPTIONIST", "BARBER"]),
       ),
-    )
-    .then((rows) => rows.map((r) => r.sub));
+    );
+  const assigned = params.barberId ? await db.select({ userId: barbers.userId }).from(barbers)
+    .where(and(eq(barbers.id, params.barberId), eq(barbers.tenantId, params.tenantId), eq(barbers.isActive, true))).limit(1) : [];
+  const subs = rows.filter(row => {
+    if (row.role === "OWNER") return true;
+    if (row.role === "RECEPTIONIST") return effectiveTenantPermissions("RECEPTIONIST", row.policy).includes("agenda");
+    if (row.role === "BARBER") {
+      const permissions = effectiveTenantPermissions("BARBER", row.policy);
+      return assigned[0]?.userId === row.userId && permissions.includes("agenda") && permissions.includes("push");
+    }
+    return false;
+  }).map(row => row.sub);
 
   if (subs.length === 0) {
     return { sent: 0, failed: 0, mode: isWebPushConfigured() ? "live" : ("sandbox" as const) };
@@ -228,7 +240,7 @@ export async function notifyTenantStaffOnNewBooking(params: {
 
   return sendPushToSubscriptions(subs, {
     title: "Nueva reserva confirmada",
-    body: `${params.clientName} agendó ${params.serviceName} con ${params.barberName} (${timeLabel}).`,
+    body: `Tienes una nueva cita a las ${timeLabel}. Consulta tu agenda.`,
     url: "/dashboard",
     tag: `booking-${params.tenantId}`,
   });

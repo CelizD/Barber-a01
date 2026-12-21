@@ -1,8 +1,10 @@
+import { calculateCycleQuote } from "@/modules/billing/pricing";
 import { randomBytes } from "node:crypto";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
+  auditLogs,
   posSales,
   saasInvoices,
   saasPlans,
@@ -13,6 +15,7 @@ import {
   type SubscriptionStatus,
   type UserRole,
 } from "@/db/schema";
+import { revokeUserSessionsInTx } from "@/lib/auth/session";
 import { recordAuditLog } from "@/lib/audit";
 
 export interface GlobalSaasMetrics {
@@ -26,36 +29,28 @@ export interface GlobalSaasMetrics {
 }
 
 export async function getGlobalSaasMetrics(): Promise<GlobalSaasMetrics> {
-  const [tenantRows, userRows, apptRows, salesRows, subsRows, planRows, invoiceRows] =
-    await Promise.all([
-      db.select({ status: tenants.status }).from(tenants),
-      db.select({ id: users.id }).from(users),
-      db.select({ id: appointments.id }).from(appointments),
-      db.select({ totalCents: posSales.totalCents }).from(posSales).where(eq(posSales.paymentStatus,"PAID")),
-      db.select().from(saasSubscriptions),
-      db.select().from(saasPlans),
-      db.select().from(saasInvoices),
-    ]);
-
-  const planPriceById = new Map(planRows.map((p) => [p.id, p.priceCents]));
-  const mrrCents = subsRows
-    .filter((s) => s.status === "ACTIVE" || s.status === "TRIALING")
-    .reduce((acc, s) => acc + (planPriceById.get(s.planId) ?? 0), 0);
-
-  const paidInvoicesTotalCents = invoiceRows
-    .filter((i) => i.status === "PAID")
-    .reduce((acc, i) => acc + i.amountCents, 0);
-
-  const globalPosVolumeCents = salesRows.reduce((acc, s) => acc + s.totalCents, 0);
-
+  // Aggregate inside PostgreSQL rather than transferring historical tables to Node.
+  // A single statement also gives all counters the same MVCC snapshot.
+  const result = await db.execute(sql`
+    SELECT
+      (SELECT count(*) FROM ${tenants} WHERE status = 'ACTIVE') AS "activeTenantsCount",
+      (SELECT count(*) FROM ${tenants} WHERE status = 'SUSPENDED') AS "suspendedTenantsCount",
+      (SELECT count(*) FROM ${users}) AS "totalUsersCount",
+      (SELECT count(*) FROM ${appointments}) AS "totalAppointmentsCount",
+      (SELECT coalesce(sum(total_cents),0) FROM ${posSales} WHERE payment_status = 'PAID') AS "globalPosVolumeCents",
+      (SELECT coalesce(sum(p.price_cents),0) FROM ${saasSubscriptions} s
+        JOIN ${saasPlans} p ON p.id = s.plan_id WHERE s.status IN ('ACTIVE','TRIALING')) AS "mrrCents",
+      (SELECT coalesce(sum(amount_cents),0) FROM ${saasInvoices} WHERE status = 'PAID') AS "paidInvoicesTotalCents"
+  `);
+  const row = result.rows[0];
   return {
-    activeTenantsCount: tenantRows.filter((t) => t.status === "ACTIVE").length,
-    suspendedTenantsCount: tenantRows.filter((t) => t.status === "SUSPENDED").length,
-    totalUsersCount: userRows.length,
-    totalAppointmentsCount: apptRows.length,
-    globalPosVolumeCents,
-    mrrCents,
-    paidInvoicesTotalCents,
+    activeTenantsCount: Number(row.activeTenantsCount),
+    suspendedTenantsCount: Number(row.suspendedTenantsCount),
+    totalUsersCount: Number(row.totalUsersCount),
+    totalAppointmentsCount: Number(row.totalAppointmentsCount),
+    globalPosVolumeCents: Number(row.globalPosVolumeCents),
+    mrrCents: Number(row.mrrCents),
+    paidInvoicesTotalCents: Number(row.paidInvoicesTotalCents),
   };
 }
 
@@ -85,15 +80,25 @@ export async function updateUserByAdmin(params: {
   isActive?: boolean;
   actorAdminId: string;
 }) {
-  const [updated] = await db
+  const updated = await db.transaction(async tx => {
+    const [old] = await tx.select({ role: users.role }).from(users).where(eq(users.id, params.userId)).for("update");
+    if (!old) return undefined;
+    const [row] = await tx
     .update(users)
     .set({
       role: params.role ?? undefined,
+      // Preserve a custom policy on same-role edits; a different employee role
+      // requires the owner to authorize modules again.
+      tenantPermissionsJson: params.role ? sql`CASE WHEN ${users.role} = ${params.role} THEN ${users.tenantPermissionsJson} WHEN ${params.role} IN ('BARBER','RECEPTIONIST') AND ${users.tenantPermissionsJson} IS NOT NULL THEN '[]'::jsonb ELSE NULL END` : undefined,
       isActive: params.isActive ?? undefined,
       updatedAt: new Date(),
     })
     .where(eq(users.id, params.userId))
     .returning();
+
+    if (row && (params.isActive === false || (params.role !== undefined && params.role !== old.role))) await revokeUserSessionsInTx(tx, row.id);
+    return row;
+  });
 
   if (!updated) {
     throw new Error("Usuario no encontrado");
@@ -185,17 +190,15 @@ export async function updateTenantSubscription(params: {
     const [target] = await tx.select({ id: tenants.id }).from(tenants)
       .where(eq(tenants.id, params.tenantId)).for("update").limit(1);
     if (!target) throw new Error("Barbería no encontrada");
-  await tx
-    .update(tenants)
-    .set({ planId: plan.id, updatedAt: new Date() })
-    .where(eq(tenants.id, params.tenantId));
-
   const [existing] = await tx
     .select()
     .from(saasSubscriptions)
     .where(eq(saasSubscriptions.tenantId, params.tenantId))
     .limit(1);
-
+  const changingPlan = existing && existing.planId !== plan.id;
+  if ((!existing || changingPlan) && !plan.signupAvailable) throw new Error("La versión histórica no está disponible para una nueva contratación");
+  if (changingPlan && existing.appliedVoucherId) throw new Error("La suscripción tiene un cupón aplicado. Revisa el acuerdo comercial antes de cambiar de plan.");
+  await tx.update(tenants).set({ planId: plan.id, updatedAt: new Date() }).where(eq(tenants.id, params.tenantId));
   let subscription;
   if (existing) {
     [subscription] = await tx
@@ -203,6 +206,7 @@ export async function updateTenantSubscription(params: {
       .set({
         planId: plan.id,
         status: params.status ?? existing.status,
+        effectivePriceCents: changingPlan ? calculateCycleQuote(plan.priceCents, existing.billingCycle).billedTotalCents : undefined,
         updatedAt: new Date(),
       })
       .where(eq(saasSubscriptions.id, existing.id))
@@ -214,21 +218,19 @@ export async function updateTenantSubscription(params: {
         tenantId: params.tenantId,
         planId: plan.id,
         status: params.status ?? "ACTIVE",
+        effectivePriceCents: plan.priceCents,
         currentPeriodEnd: nextEnd,
       })
       .returning();
   }
 
+    await tx.insert(auditLogs).values({
+      tenantId: params.tenantId, actorUserId: params.actorAdminId,
+      action: "SAAS_SUBSCRIPTION_UPDATED", entityType: "saas_subscription", entityId: subscription.id,
+      metadataJson: { previousPlanId: existing?.planId ?? null, nextPlanId: plan.id, planCode: plan.code,
+        status: subscription.status, previousPriceCents: existing?.effectivePriceCents ?? null, effectivePriceCents: subscription.effectivePriceCents },
+    });
     return subscription;
-  });
-
-  await recordAuditLog({
-    tenantId: params.tenantId,
-    actorUserId: params.actorAdminId,
-    action: "SAAS_SUBSCRIPTION_UPDATED",
-    entityType: "saas_subscription",
-    entityId: subscription.id,
-    metadata: { planCode: plan.code, status: subscription.status },
   });
 
   return subscription;
@@ -243,6 +245,9 @@ export async function issueTenantInvoice(params: {
   const [sub] = await db
     .select({
       subId: saasSubscriptions.id,
+      effectivePriceCents: saasSubscriptions.effectivePriceCents,
+      billingCycle: saasSubscriptions.billingCycle,
+      appliedVoucherId: saasSubscriptions.appliedVoucherId,
       priceCents: saasPlans.priceCents,
       currency: saasPlans.currency,
     })
@@ -264,7 +269,7 @@ export async function issueTenantInvoice(params: {
       tenantId: params.tenantId,
       subscriptionId: sub.subId,
       invoiceNumber,
-      amountCents: sub.priceCents,
+      amountCents: sub.effectivePriceCents > 0 || sub.appliedVoucherId ? sub.effectivePriceCents : calculateCycleQuote(sub.priceCents, sub.billingCycle).billedTotalCents,
       currency: sub.currency,
       status,
       periodLabel: params.periodLabel,

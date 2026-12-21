@@ -63,3 +63,12 @@ jobs:
 
       - name: Run full verification (lint, typecheck, test, build)
         run: pnpm check:all
+
+      - name: Install Chromium for end-to-end tests
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Verify all dashboards and public booking in Chromium
+        env:
+          APP_URL: http://127.0.0.1:3000
+          COOKIE_SECURE: "false"
+        run: pnpm test:e2e

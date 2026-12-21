@@ -1,6 +1,7 @@
+import { getCommercialEntitlements, getCommercialUsage } from "@/modules/billing/commercial-access";
 import { ClientHistoryReviewPanel } from "@/components/dashboard/ClientHistoryReviewPanel";
 import { redirect } from "next/navigation";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
@@ -35,6 +36,7 @@ export default async function OwnerDashboardPage() {
 
   if (!tenant) redirect("/login");
 
+  const [commercialEntitlements, commercialUsage] = await Promise.all([getCommercialEntitlements(tenant.id), getCommercialUsage(tenant.id)]);
   const [
     apptRows,
     barberRows,
@@ -70,8 +72,8 @@ export default async function OwnerDashboardPage() {
         tipCents: appointments.tipCents,
         reviewToken: appointments.reviewToken,
         barberName: barbers.displayName,
-        clientName: clients.fullName,
-        clientPhone: clients.phone,
+        clientName: sql<string>`coalesce(${appointments.bookingContactName}, ${clients.fullName})`,
+        clientPhone: sql<string>`coalesce(${appointments.bookingContactPhone}, ${clients.phone})`,
         clientFrequent: clients.isFrequent,
         serviceId: services.id,
         serviceName: services.name,
@@ -97,7 +99,7 @@ export default async function OwnerDashboardPage() {
     listRecentPayouts(tenant.id),
     listInventory(tenant.id),
     getMarketingOverview(tenant.id),
-    getBusinessReports({ tenantId: tenant.id, period: "month" }),
+    commercialEntitlements.business_reports ? getBusinessReports({ tenantId: tenant.id, period: "month" }) : null,
     listTenantBranches(tenant.id),
     db.select().from(services).where(eq(services.tenantId, tenant.id)),
     getMembershipsOverview(tenant.id),
@@ -121,6 +123,8 @@ export default async function OwnerDashboardPage() {
       {!session.impersonatedByAdminId && <ClientHistoryReviewPanel />}
       <OwnerDashboardClient
         cashierUserId={session.sub}
+        commercialEntitlements={commercialEntitlements}
+        commercialUsage={commercialUsage}
         allowPaymentOperations={!session.impersonatedByAdminId}
         tenant={tenant}
         initialAppointments={apptRows.map((a) => ({

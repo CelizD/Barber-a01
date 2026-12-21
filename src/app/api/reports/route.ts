@@ -1,3 +1,4 @@
+import { CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/session";
 import { getBusinessReports, type ReportPeriod } from "@/modules/analytics/service";
@@ -15,6 +16,11 @@ export async function GET(request: Request) {
     ? (raw as ReportPeriod)
     : "month";
 
-  const report = await getBusinessReports({ tenantId: auth.session.tenantId, period });
-  return NextResponse.json({ report });
+  try {
+    const report = await getBusinessReports({ tenantId: auth.session.tenantId, period });
+    return NextResponse.json({ report });
+  } catch (error) {
+    if (error instanceof CommercialFeatureError) return NextResponse.json({ error: error.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
+    throw error;
+  }
 }

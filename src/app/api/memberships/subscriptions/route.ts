@@ -1,3 +1,4 @@
+import { CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -21,7 +22,7 @@ const patchSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "memberships");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -53,6 +54,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ membership }, { status: 201 });
   } catch (err) {
+    if (err instanceof CommercialFeatureError) return NextResponse.json({ error: err.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
     if (err instanceof MembershipError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
@@ -82,6 +84,7 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json({ membership });
   } catch (err) {
+    if (err instanceof CommercialFeatureError) return NextResponse.json({ error: err.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
     if (err instanceof MembershipError) {
       return NextResponse.json({ error: err.message }, { status: 404 });
     }

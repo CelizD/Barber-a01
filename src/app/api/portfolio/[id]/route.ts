@@ -53,7 +53,7 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireRole(["OWNER", "BARBER"]);
+  const auth = await requireRole(["OWNER", "BARBER"], "portfolio");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -69,7 +69,7 @@ export async function DELETE(
         .where(
           and(
             eq(barbers.tenantId, auth.session.tenantId),
-            eq(barbers.userId, auth.session.sub),
+            eq(barbers.userId, auth.session.sub), eq(barbers.isActive, true),
           ),
         )
         .limit(1);
@@ -85,7 +85,7 @@ export async function DELETE(
       barberIdRestriction,
       actorUserId: auth.session.sub,
     });
-    const items = await listTenantPortfolio({ tenantId: auth.session.tenantId });
+    const items = await listTenantPortfolio({ tenantId: auth.session.tenantId, barberId: barberIdRestriction });
     return NextResponse.json({ items });
   } catch (err) {
     if (err instanceof PortfolioError) {

@@ -46,7 +46,7 @@ export default async function MarketplacePage() {
 
   const marketplaceHost = getConfiguredMarketplaceHost();
   const requestHeaders = await headers();
-  const host = normalizeHost(requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host"));
+  const host = normalizeHost(requestHeaders.get("host"));
   const saas = getConfiguredSaasHost();
   // Public traffic has a canonical marketplace host; authenticated client navigation
   // remains on the SaaS host so the host-only session cookie is never lost.

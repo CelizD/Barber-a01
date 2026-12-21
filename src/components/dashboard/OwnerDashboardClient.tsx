@@ -1,5 +1,10 @@
 "use client";
 
+import { CommercialUsagePanel } from "./CommercialUsagePanel";
+import type { CommercialUsage } from "@/modules/billing/commercial-access";
+import type { CommercialEntitlements } from "@/modules/billing/commercial-catalog";
+import { TeamPermissionsPanel } from "./TeamPermissionsPanel";
+import { defaultTenantPermissions, type TenantPermission } from "@/lib/security/tenant-permissions";
 import { TenantAuditPanel } from "./TenantAuditPanel";
 
 import { useEffect, useState } from "react";
@@ -107,6 +112,10 @@ interface ReviewRow {
 
 interface SaleRow {
   id: string;
+  bookingProductOrderId?: string | null;
+  bookingProductCheckoutStatus?: string | null;
+  bookingProductFulfilled?: boolean;
+  bookingProductAppointmentId?: string | null;
   paymentMethod: string;
   paymentStatus: string;
   paymentLinkUrl: string | null;
@@ -184,7 +193,9 @@ interface Props {
     }[];
     inactiveClientsCount: number;
   };
-  initialBusinessReport: BusinessReport;
+  initialBusinessReport: BusinessReport | null;
+  commercialEntitlements: CommercialEntitlements;
+  commercialUsage?: CommercialUsage | null;
   initialBranchesData: {
     branches: {
       id: string;
@@ -220,6 +231,7 @@ interface Props {
   initialFiscalProfile: FiscalProfileView | null;
   initialReceipts: ReceiptListItem[];
   roleMode?: "OWNER" | "RECEPTIONIST";
+  employeePermissions?: TenantPermission[];
   allowPaymentOperations?:boolean;
 }
 
@@ -244,7 +256,7 @@ type Tab =
   | "branches"
   | "settings"
   | "support"
-  | "audit";
+  | "audit" | "permissions" | "plan";
 
 export function OwnerDashboardClient({
   tenant: initialTenant,
@@ -271,10 +283,18 @@ export function OwnerDashboardClient({
   initialFiscalProfile,
   initialReceipts,
   roleMode = "OWNER",
+  employeePermissions,
+  commercialEntitlements,
+  commercialUsage = null,
   allowPaymentOperations=false,
 }: Props) {
   const isReception = roleMode === "RECEPTIONIST";
-  const [tab, setTab] = useState<Tab>("agenda");
+  const [selectedTab, setTab] = useState<Tab>("agenda");
+  const allowed = employeePermissions ?? defaultTenantPermissions("RECEPTIONIST");
+  const receptionTabs: Partial<Record<Tab, TenantPermission>> = { agenda: "agenda", walkin: "walkin", waitlist: "waitlist", pos: "pos", receipts: "receipts", clients: "clients", memberships: "memberships", giftcards: "giftcards", inventory: "inventory", services: "directory" };
+  const isAllowedTab = (id: Tab) => !isReception || (receptionTabs[id] !== undefined && allowed.includes(receptionTabs[id]!));
+  const tab = isAllowedTab(selectedTab) ? selectedTab : (Object.keys(receptionTabs) as Tab[]).find(isAllowedTab);
+
   useEffect(()=>{if(!isReception&&allowPaymentOperations&&new URL(window.location.href).searchParams.has("paymentConnection"))setTab("pos");},[isReception,allowPaymentOperations]);
   const { setMobileNav } = useDashboardMobileNav();
   const [tenant, setTenant] = useState(initialTenant);
@@ -404,14 +424,16 @@ export function OwnerDashboardClient({
     { id: "giftcards", label: "Gift Cards & Paquetes", icon: <Gift className="h-4 w-4" /> },
     { id: "portfolio", label: "Portafolio", icon: <Camera className="h-4 w-4" /> },
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
-    { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
+    { id: "reports", label: commercialEntitlements.business_reports ? "Reportes" : "Reportes · bloqueado", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "schedules", label: "Horarios", icon: <Clock className="h-4 w-4" /> },
     { id: "barbers", label: "Equipo (Barberos y Recepción)", icon: <Scissors className="h-4 w-4" /> },
-    { id: "services", label: "Servicios", icon: <Sparkles className="h-4 w-4" /> },
+    { id: "services", label: isReception ? "Directorio y servicios" : "Servicios", icon: <Sparkles className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
     { id: "branches", label: "Sucursales", icon: <Building2 className="h-4 w-4" /> },
     { id: "settings", label: "Configuración", icon: <Settings className="h-4 w-4" /> },
+    ...(!isReception ? [{ id: "plan" as const, label: "Mi plan y consumo", icon: <Wallet className="h-4 w-4" /> }] : []),
+    ...(!isReception ? [{ id: "permissions" as const, label: "Permisos del equipo", icon: <Users className="h-4 w-4" /> }] : []),
     ...(!isReception ? [{ id: "audit" as const, label: "Registro de actividad", icon: <FileText className="h-4 w-4" /> }] : []),
     ...(!isReception ? [{ id: "support" as const, label: "Soporte Vorantheus", icon: <Headphones className="h-4 w-4" /> }] : []),
   ];
@@ -420,7 +442,7 @@ export function OwnerDashboardClient({
     const mobileGroups: { title: string; ids: Tab[] }[] = isReception
       ? [
           { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
-          { title: "Caja y Atención", ids: ["pos", "receipts", "clients", "memberships", "giftcards"] },
+          { title: "Caja y Atención", ids: ["pos", "receipts", "clients", "memberships", "giftcards", "inventory", "services"] },
         ]
       : [
           { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
@@ -431,12 +453,12 @@ export function OwnerDashboardClient({
           },
           {
             title: "Negocio y Equipo",
-            ids: ["schedules", "barbers", "services", "branches", "reports", "settings", "audit", "support"],
+            ids: ["schedules", "barbers", "services", "branches", "reports", "settings", "plan", "permissions", "audit", "support"],
           },
         ];
 
     setMobileNav({
-      activeId: tab,
+      activeId: tab ?? "",
       onSelect: (id) => {
         setTab(id as Tab);
         if (typeof window !== "undefined") {
@@ -446,6 +468,7 @@ export function OwnerDashboardClient({
       groups: mobileGroups.map((g) => ({
         title: g.title,
         items: g.ids
+          .filter(isAllowedTab)
           .map((id) => tabs.find((t) => t.id === id))
           .filter((item): item is NonNullable<typeof item> => Boolean(item)),
       })),
@@ -453,10 +476,11 @@ export function OwnerDashboardClient({
 
     return () => setMobileNav(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, lowStockCount, isReception]);
+  }, [tab, lowStockCount, isReception, employeePermissions]);
 
   return (
     <div className="space-y-6">
+      {!tab && <p className="surface-card rounded-xl p-5">No tienes módulos operativos habilitados. Consulta al propietario.</p>}
       {/* KPI summary — clean hairline bar (no cards) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
         <div className="py-4 lg:px-5 first:lg:pl-0">
@@ -600,7 +624,13 @@ export function OwnerDashboardClient({
       )}
 
       {/* TAB: SERVICES */}
-      {tab === "services" && (
+      {tab === "services" && isReception && <section className="surface-card rounded-xl p-5 space-y-5">
+        <h2 className="text-xl font-semibold">Directorio y servicios</h2>
+        <div><h3 className="font-medium mb-2">Equipo activo</h3><div className="space-y-2">{barbers.filter(b => b.isActive).map(b => <p className="text-sm" key={b.id}>{b.displayName} · {b.specialty}</p>)}</div></div>
+        <div><h3 className="font-medium mb-2">Servicios activos</h3><div className="space-y-2">{initialServices.filter(s => s.isActive).map(s => <p className="text-sm" key={s.id}>{s.name} · {s.durationMinutes} min · {formatCurrency(s.priceCents, tenant.currency, tenant.locale)}</p>)}</div></div>
+        <div><h3 className="font-medium mb-2">Sucursales</h3><div className="space-y-2">{initialBranchesData.branches.filter(b => b.isActive).map(b => <p className="text-sm" key={b.id}>{b.name} {b.address ? "· " + b.address : ""}</p>)}</div></div>
+      </section>}
+      {tab === "services" && !isReception && (
         <ServicesPanel
           currency={tenant.currency}
           locale={tenant.locale}
@@ -832,6 +862,8 @@ export function OwnerDashboardClient({
         </div>
       )}
 
+      {tab === "plan" && !isReception && <CommercialUsagePanel initialUsage={commercialUsage} initialEntitlements={commercialEntitlements} />}
+      {tab === "permissions" && !isReception && <TeamPermissionsPanel />}
       {tab === "audit" && !isReception && <TenantAuditPanel />}
 
       {/* TAB: VORANTHEUS SUPPORT */}
@@ -902,6 +934,7 @@ export function OwnerDashboardClient({
       {/* TAB: POS / CAJA */}
       {tab === "pos" && (
         <PosPanel
+          allowBookingRecovery={!isReception}
           tenantId={tenant.id}
           cashierUserId={cashierUserId}
           currency={tenant.currency}
@@ -928,7 +961,13 @@ export function OwnerDashboardClient({
       )}
 
       {/* TAB: INVENTORY */}
-      {tab === "inventory" && (
+      {tab === "inventory" && isReception && <section className="surface-card rounded-xl p-5 space-y-3">
+        <h2 className="text-xl font-semibold">Inventario · consulta</h2>
+        {products.length === 0 && <p className="text-sm text-[#a19d94]">Sin productos registrados.</p>}
+        <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="text-[#a19d94]"><tr><th className="p-2">Producto</th><th className="p-2">Existencias</th><th className="p-2">Precio</th></tr></thead>
+        <tbody className="divide-y divide-white/10">{products.map(p => <tr key={p.id}><td className="p-2">{p.name}{!p.isActive && " (Inactivo)"}</td><td className="p-2">{p.stockQuantity}{p.isLowStock && " · Bajo"}</td><td className="p-2">{formatCurrency(p.priceCents, tenant.currency, tenant.locale)}</td></tr>)}</tbody></table></div>
+      </section>}
+      {tab === "inventory" && !isReception && (
         <InventoryPanel
           currency={tenant.currency}
           locale={tenant.locale}
@@ -942,11 +981,13 @@ export function OwnerDashboardClient({
         <MarketingPanel
           locale={tenant.locale}
           initialOverview={initialMarketingOverview}
+          entitlements={commercialEntitlements}
         />
       )}
 
       {/* TAB: REPORTS */}
-      {tab === "reports" && (
+      {tab === "reports" && !commercialEntitlements.business_reports && <section className="surface-card rounded-xl p-6"><h2 className="text-xl font-semibold">Reportes avanzados no incluidos</h2><p className="mt-2 text-sm text-[#a19d94]">Consulta tu plan para habilitar reportes avanzados. Las ventas y los registros históricos se conservan.</p><button type="button" className="btn-gold rounded-lg px-4 py-2 mt-4 text-sm" onClick={() => setTab("plan")}>Ver mi plan</button></section>}
+      {tab === "reports" && commercialEntitlements.business_reports && initialBusinessReport && (
         <ReportsPanel
           currency={tenant.currency}
           locale={tenant.locale}
@@ -970,6 +1011,7 @@ export function OwnerDashboardClient({
           locale={tenant.locale}
           clients={clients}
           initialOverview={initialMembershipsOverview}
+          allowNew={!isReception && commercialEntitlements.memberships}
         />
       )}
 
@@ -988,6 +1030,7 @@ export function OwnerDashboardClient({
           locale={tenant.locale}
           services={initialServices}
           initialOverview={initialGiftCardsOverview}
+          allowNew={!isReception && commercialEntitlements.giftcards}
         />
       )}
 

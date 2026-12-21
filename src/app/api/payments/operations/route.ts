@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -85,7 +86,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const a = await actor();
   if ("error" in a) return a.error;
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return json({ error: "Origen no permitido" }, 403);
   const p = schema.safeParse(await request.json().catch(() => null));
   if (!p.success) return json({ error: "Solicitud inválida" }, 400);

@@ -3,6 +3,7 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, type Database } from "@/db";
 import {
   appointments,
+  bookingProductHolds,
   financialEntries,
   barbers,
   branches,
@@ -546,6 +547,10 @@ export async function listRecentPosSales(tenantId: string) {
   return db
     .select({
       id: posSales.id,
+      bookingProductOrderId: bookingProductHolds.id,
+      bookingProductCheckoutStatus: bookingProductHolds.checkoutStatus,
+      bookingProductFulfilled: sql<boolean>`coalesce(${bookingProductHolds.fulfilledAt} is not null, false)`,
+      bookingProductAppointmentId: bookingProductHolds.appointmentId,
       paymentMethod: posSales.paymentMethod,
       paymentStatus: posSales.paymentStatus,
       paymentLinkUrl: posSales.paymentLinkUrl,
@@ -564,6 +569,7 @@ export async function listRecentPosSales(tenantId: string) {
       clientName: clients.fullName,
     })
     .from(posSales)
+    .leftJoin(bookingProductHolds, and(eq(bookingProductHolds.saleId, posSales.id), eq(bookingProductHolds.tenantId, posSales.tenantId)))
     .leftJoin(barbers, and(eq(posSales.barberId, barbers.id), eq(posSales.tenantId, barbers.tenantId)))
     .leftJoin(clients, and(eq(posSales.clientId, clients.id), eq(posSales.tenantId, clients.tenantId)))
     .where(eq(posSales.tenantId, tenantId))

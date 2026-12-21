@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { tenants } from "@/db/schema";
+import { tenants, users } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { revokeUserSessionsInTx } from "@/lib/auth/session";
 import { recordAuditLog } from "@/lib/audit";
 
 const statusSchema = z.object({
@@ -24,11 +25,19 @@ export async function PATCH(
     return NextResponse.json({ error: "Estado inválido" }, { status: 400 });
   }
 
-  const [updated] = await db
+  const updated = await db.transaction(async tx => {
+    const [row] = await tx
     .update(tenants)
     .set({ status: parsed.data.status, updatedAt: new Date() })
     .where(eq(tenants.id, id))
     .returning();
+
+    if (row && parsed.data.status !== "ACTIVE") {
+      const accounts = await tx.select({ id: users.id }).from(users).where(eq(users.tenantId, id));
+      for (const account of accounts) await revokeUserSessionsInTx(tx, account.id);
+    }
+    return row;
+  });
 
   if (!updated) {
     return NextResponse.json({ error: "Barbería no encontrada" }, { status: 404 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Calendar, CheckCircle2, Clock, Scissors, Star, UserCheck } from "lucide-react";
+import { Calendar, CheckCircle2, Clock, Scissors, Star } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { PublicWaitlistCard } from "./PublicWaitlistCard";
 import { PublicPortfolioGallery } from "./PublicPortfolioGallery";
@@ -90,7 +90,6 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
     startsAt: string;
     priceCents: number;
     depositCents: number;
-    recognizedReturningClient: boolean;
     manageUrl: string;
     folio: string;
     qrDataUrl: string;
@@ -191,7 +190,6 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
         startsAt: data.appointment.startsAt,
         priceCents: data.appointment.priceCents,
         depositCents: data.appointment.depositCents,
-        recognizedReturningClient: Boolean(data.recognizedReturningClient),
         manageUrl: data.manageUrl,
         folio: data.folio ?? `VB-${String(data.appointment.manageToken ?? "").slice(0, 8).toUpperCase()}`,
         qrDataUrl: data.qrDataUrl ?? "",
@@ -215,12 +213,7 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
         <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7]">
           Tu lugar está reservado en {tenant.name}
         </h2>
-        {confirmation.recognizedReturningClient && (
-          <div className="mt-4 flex items-center gap-2 border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-2.5 text-xs text-[#e6c88a]">
-            <UserCheck className="h-4 w-4 shrink-0" />
-            <span>Te reconocimos automáticamente como cliente registrado. ¡Bienvenido de vuelta!</span>
-          </div>
-        )}
+
 
         {/* Folio + QR Pass */}
         <div className="mt-6 py-6 border-y border-white/[0.1] flex flex-col sm:flex-row items-center gap-6">
@@ -300,6 +293,7 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
         </dl>
 
         <div className="mt-6 flex flex-wrap gap-3">
+          <p className="text-xs text-[#a19d94]">En los detalles de tu cita puedes consultar y, cuando esté habilitado, comprar productos de la barbería.</p>
           <Link href={confirmation.manageUrl} className="btn-gold px-5 py-2.5 rounded-full text-sm">
             Ver comprobante / Reprogramar
           </Link>

@@ -56,11 +56,12 @@ export async function consumeRecoveryCode(userId: string, rawCode: string): Prom
 
   for (const row of unused) {
     if (verifyPassword(normalized, row.codeHash)) {
-      await db
+      const [consumed] = await db
         .update(userRecoveryCodes)
         .set({ usedAt: new Date() })
-        .where(eq(userRecoveryCodes.id, row.id));
-      return true;
+        .where(and(eq(userRecoveryCodes.id, row.id), isNull(userRecoveryCodes.usedAt)))
+        .returning({ id: userRecoveryCodes.id });
+      return !!consumed;
     }
   }
 

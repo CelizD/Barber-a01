@@ -12,7 +12,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "memberships");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });

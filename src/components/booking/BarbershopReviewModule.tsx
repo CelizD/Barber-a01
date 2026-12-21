@@ -25,10 +25,11 @@ interface LookupResult {
 interface Props {
   slug: string;
   shopName: string;
+  isClientSignedIn: boolean;
   myCompletedBookings?: PendingCompletedBooking[];
 }
 
-export function BarbershopReviewModule({ slug, shopName, myCompletedBookings = [] }: Props) {
+export function BarbershopReviewModule({ slug, shopName, isClientSignedIn, myCompletedBookings = [] }: Props) {
   const router = useRouter();
   const [folioInput, setFolioInput] = useState("");
   const [lookup, setLookup] = useState<LookupResult | null>(null);
@@ -107,11 +108,11 @@ export function BarbershopReviewModule({ slug, shopName, myCompletedBookings = [
             ¿Terminaste tu corte? Califica a tu barbero
           </h2>
           <p className="text-xs sm:text-sm text-[#86868b] mt-1">
-            Ingresa el folio de tu cita completada para calificar a quien te atendió y actualizar el ranking.
+            Usa el folio de una cita de tu historial verificado o abre el enlace privado de calificación de tu reserva.
           </p>
         </div>
 
-        <form
+        {isClientSignedIn && <form
           onSubmit={(e) => {
             e.preventDefault();
             void lookupFolio(folioInput);
@@ -135,7 +136,7 @@ export function BarbershopReviewModule({ slug, shopName, myCompletedBookings = [
           >
             {busy ? "Buscando..." : "Buscar folio"}
           </button>
-        </form>
+        </form>}
       </div>
 
       {/* Shortcut for signed-in clients with completed appointments at this shop */}

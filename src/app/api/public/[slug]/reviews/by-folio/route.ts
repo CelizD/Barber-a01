@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
-import { and, eq, ilike } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { appointments, barbers, reviews, services, tenants } from "@/db/schema";
+import { getSession } from "@/lib/auth/session";
+import { submitReviewByToken, ReviewError } from "@/modules/reviews/service";
+import { listApprovedClientRecords } from "@/modules/client-portal/identity";
 import { formatAppointmentFolio, normalizeFolioPrefix } from "@/lib/booking/folio";
 
 const submitSchema = z.object({
@@ -13,7 +16,10 @@ const submitSchema = z.object({
 
 async function findAppointmentByFolio(slug: string, rawFolio: string) {
   const prefix = normalizeFolioPrefix(rawFolio);
-  if (prefix.length < 4) return null;
+  if (!/^[a-z0-9]{8}$/.test(prefix)) return null;
+  const session = await getSession();
+  if (session?.role !== "CLIENT") return null;
+  const approved = await listApprovedClientRecords(session);
 
   const [tenant] = await db
     .select({ id: tenants.id, name: tenants.name })
@@ -21,8 +27,10 @@ async function findAppointmentByFolio(slug: string, rawFolio: string) {
     .where(and(eq(tenants.slug, slug), eq(tenants.status, "ACTIVE")))
     .limit(1);
   if (!tenant) return null;
+  const approvedIds = approved.filter(row => row.tenantId === tenant.id).map(row => row.id);
+  if (!approvedIds.length) return null;
 
-  const [row] = await db
+  const matches = await db
     .select({
       id: appointments.id,
       tenantId: appointments.tenantId,
@@ -31,26 +39,29 @@ async function findAppointmentByFolio(slug: string, rawFolio: string) {
       startsAt: appointments.startsAt,
       status: appointments.status,
       manageToken: appointments.manageToken,
+      reviewToken: appointments.reviewToken,
       barberName: barbers.displayName,
       serviceName: services.name,
     })
     .from(appointments)
-    .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-    .innerJoin(services, eq(appointments.serviceId, services.id))
+    .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+    .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
     .where(
       and(
         eq(appointments.tenantId, tenant.id),
-        ilike(appointments.manageToken, `${prefix}%`),
+        inArray(appointments.clientId, approvedIds),
+        sql`lower(left(regexp_replace(${appointments.manageToken}, '[^a-zA-Z0-9]', '', 'g'), 8)) = ${prefix}`,
       ),
     )
-    .limit(1);
+    .limit(2);
 
-  if (!row) return null;
+  if (matches.length !== 1) return null;
+  const row = matches[0];
 
   const [existingReview] = await db
     .select({ id: reviews.id, rating: reviews.rating })
     .from(reviews)
-    .where(eq(reviews.appointmentId, row.id))
+    .where(and(eq(reviews.appointmentId, row.id), eq(reviews.tenantId, tenant.id)))
     .limit(1);
 
   return {
@@ -129,28 +140,19 @@ export async function POST(
       );
     }
 
-    const [created] = await db
-      .insert(reviews)
-      .values({
-        tenantId: found.appointment.tenantId,
-        appointmentId: found.appointment.id,
-        barberId: found.appointment.barberId,
-        clientId: found.appointment.clientId,
-        rating: parsed.data.rating,
-        comment: parsed.data.comment?.trim() || null,
-        moderationStatus: "PUBLISHED",
-      })
-      .returning();
+    const created = await submitReviewByToken({ reviewToken: found.appointment.reviewToken,
+      tenantSlug: slug, rating: parsed.data.rating, comment: parsed.data.comment });
 
     return NextResponse.json(
       {
-        review: created,
+        review: { id: created.id, rating: created.rating, comment: created.comment },
         barberName: found.appointment.barberName,
         folio: found.folio,
       },
       { status: 201 },
     );
   } catch (err) {
+    if (err instanceof ReviewError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error("[reviews/by-folio] error:", err);
     return NextResponse.json({ error: "No fue posible guardar tu calificación." }, { status: 500 });
   }

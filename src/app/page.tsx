@@ -1,7 +1,10 @@
+import { PlanFeatureList } from "@/components/brand/PlanComparison";
+import { catalogEntitlements } from "@/modules/billing/commercial-catalog";
+import { calculateCycleQuote, DEFAULT_TRIAL_DAYS } from "@/modules/billing/pricing";
 import Link from "next/link";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { saasPlans } from "@/db/schema";
+import { globalSettings, saasPlans } from "@/db/schema";
 import { formatCurrency } from "@/lib/format";
 export const dynamic = "force-dynamic";
 import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
@@ -16,7 +19,11 @@ import {
 } from "lucide-react";
 
 export default async function HomePage() {
-  const plans = await db.select().from(saasPlans).where(eq(saasPlans.signupAvailable, true)).orderBy(asc(saasPlans.priceCents));
+  const [plans, [settings]] = await Promise.all([
+    db.select().from(saasPlans).where(eq(saasPlans.signupAvailable, true)).orderBy(asc(saasPlans.priceCents)),
+    db.select({ defaultTrialDays: globalSettings.defaultTrialDays }).from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
+  ]);
+  const trialDays = settings?.defaultTrialDays ?? DEFAULT_TRIAL_DAYS;
   return (
     <div className="min-h-screen flex flex-col">
       <header className="apple-nav sticky top-0 z-30">
@@ -60,8 +67,7 @@ export default async function HomePage() {
             Precisión absoluta en cada silla.
           </h1>
           <p className="mt-6 text-base sm:text-xl text-[#86868b] leading-relaxed max-w-2xl mx-auto font-normal">
-            Agenda pública 24/7 sin login, caja POS, nómina automática, CRM inteligente y consola
-            multi-sucursal. Diseñado con obsesión por la velocidad y la claridad.
+            Reservas online 24/7, caja POS, inventario, fidelización y gestión de tu equipo. Todo desde una sola cuenta, con funciones avanzadas según el plan.
           </p>
 
           <div className="mt-10 flex flex-wrap items-center justify-center gap-3.5">
@@ -69,7 +75,7 @@ export default async function HomePage() {
               href="/registro"
               className="btn-apple-white px-7 py-3.5 rounded-full text-sm sm:text-[15px] flex items-center gap-2"
             >
-              Empieza 7 días gratis
+              Empieza {trialDays} días gratis
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
@@ -96,21 +102,21 @@ export default async function HomePage() {
             </div>
             <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums">
-                0
+                POS
               </p>
-              <p className="text-xs text-[#86868b] mt-1">Dobles reservas en PostgreSQL</p>
+              <p className="text-xs text-[#86868b] mt-1">Cobros e inventario</p>
             </div>
             <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums">
-                14+
+                Wallet
               </p>
-              <p className="text-xs text-[#86868b] mt-1">Módulos operativos nativos</p>
+              <p className="text-xs text-[#86868b] mt-1">Fidelización digital</p>
             </div>
             <div className="px-6 py-6 text-left">
               <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums">
                 2FA
               </p>
-              <p className="text-xs text-[#86868b] mt-1">Seguridad TOTP y aislamiento</p>
+              <p className="text-xs text-[#86868b] mt-1">Seguridad TOTP para Staff</p>
             </div>
           </div>
         </section>
@@ -214,7 +220,7 @@ export default async function HomePage() {
         </section>
         <section id="planes" className="max-w-6xl mx-auto px-6 py-16">
           <h2 className="text-3xl sm:text-5xl font-semibold tracking-tight">Planes para tu barbería</h2>
-          <p className="mt-3 text-[#a19d94]">Precios mensuales. Consulta las opciones semestrales y anuales al registrarte.</p>
+          <p className="mt-3 text-[#a19d94]">Precios en pesos mexicanos. Compara las funciones y límites de cada plan, con opciones de pago mensual, semestral y anual.</p>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             {plans.map(plan => (
               <article key={plan.id} className="surface-card rounded-xl p-6 flex flex-col">
@@ -222,14 +228,17 @@ export default async function HomePage() {
                 <p className="my-4 text-3xl font-semibold text-[#d4b06a]">{formatCurrency(plan.priceCents, plan.currency)} <span className="text-sm text-[#a19d94]">{plan.currency} / mes</span></p>
                 <p className="text-sm">Hasta {plan.maxBarbers} barberos · {plan.maxBranches} {plan.maxBranches === 1 ? "sucursal" : "sucursales"}</p>
                 {plan.maxReceptionists !== null && <p className="text-sm">Hasta {plan.maxReceptionists} cuentas de recepción</p>}
-                {plan.photoStorageGb !== null && <p className="mt-1 text-xs text-[#a19d94]">Almacenamiento previsto: {plan.photoStorageGb} GB (próximamente)</p>}
-                <ul className="my-5 space-y-2 text-sm text-[#a19d94]">
-                  {plan.featuresJson.map(feature => <li key={feature}>✓ {feature}</li>)}
-                </ul>
+                {plan.photoStorageGb !== null && <p className="mt-1 text-xs text-[#a19d94]">{plan.photoStorageGb} GB de almacenamiento de fotos</p>}
+                <div className="my-4 rounded-lg border border-white/10 p-3 text-xs text-[#a19d94] space-y-1">
+                  <p>Semestral: {formatCurrency(calculateCycleQuote(plan.priceCents, "SEMIANNUAL").billedTotalCents, plan.currency)} total</p>
+                  <p>Anual: {formatCurrency(calculateCycleQuote(plan.priceCents, "ANNUAL").billedTotalCents, plan.currency)} total</p>
+                </div>
+                <div className="mb-5"><PlanFeatureList entitlements={catalogEntitlements(plan)} /></div>
                 <Link href={`/registro?plan=${encodeURIComponent(plan.code)}`} className="mt-auto btn-apple-white text-center rounded-full px-4 py-3 text-sm">Elegir {plan.name}</Link>
               </article>
             ))}
           </div>
+          <p className="text-xs text-[#a19d94] mt-5">La cuota incluye fotos subidas a perfiles de barberos y portafolio; las imágenes externas no cuentan. Pro y Enterprise ofrecen los mismos módulos avanzados, con mayor capacidad de equipo, sucursales y fotos en Enterprise. Los pagos en línea requieren configurar una cuenta de cobro habilitada.</p>
         </section>
       </main>
 

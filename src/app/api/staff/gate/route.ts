@@ -7,9 +7,11 @@ import {
   verifyStaffGateCredentials,
 } from "@/lib/security/staff-gate";
 
+import { reserveAuthAttempt, clearLoginFailures } from "@/lib/auth/rate-limit";
+
 const gateSchema = z.object({
-  username: z.string().min(1),
-  password: z.string().min(1),
+  username: z.string().min(1).max(256),
+  password: z.string().min(1).max(256),
 });
 
 export async function POST(request: Request) {
@@ -27,6 +29,8 @@ export async function POST(request: Request) {
       );
     }
 
+    const rateKey = "staff-gate:global";
+    if (!(await reserveAuthAttempt(rateKey))) return NextResponse.json({ error: "Demasiados intentos de acceso" }, { status: 429 });
     const valid = verifyStaffGateCredentials(parsed.data.username, parsed.data.password);
     if (!valid) {
       return NextResponse.json(
@@ -35,6 +39,7 @@ export async function POST(request: Request) {
       );
     }
 
+    await clearLoginFailures(rateKey);
     const token = await createStaffGateToken();
     const res = NextResponse.json({ ok: true });
     if (token) {

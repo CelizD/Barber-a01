@@ -1,6 +1,6 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { branches, saasPlans, tenants } from "@/db/schema";
+import { branches, saasPlans, saasSubscriptions, tenants } from "@/db/schema";
 import { recordAuditLog } from "@/lib/audit";
 
 export class BranchLimitError extends Error {
@@ -17,7 +17,8 @@ export async function listTenantBranches(tenantId: string) {
       planName: saasPlans.name,
     })
     .from(tenants)
-    .leftJoin(saasPlans, eq(tenants.planId, saasPlans.id))
+    .leftJoin(saasSubscriptions, eq(tenants.id, saasSubscriptions.tenantId))
+    .leftJoin(saasPlans, eq(saasPlans.id, sql`coalesce(${saasSubscriptions.planId}, ${tenants.planId})`))
     .where(eq(tenants.id, tenantId))
     .limit(1);
 
