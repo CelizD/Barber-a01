@@ -1,5 +1,5 @@
-const CACHE_NAME = "vorantheus-barber-v1";
-const STATIC_ASSETS = ["/", "/login", "/icons/icon-192.png", "/icons/icon-512.png", "/icon.svg"];
+const CACHE_NAME = "barbertheus-brand-v2";
+const STATIC_ASSETS = ["/", "/login", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-192.png", "/icons/icon-maskable-512.png", "/favicon.ico"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -33,7 +33,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok && (url.pathname.startsWith("/icons/") || url.pathname === "/icon.svg")) {
+        if (response.ok && (url.pathname.startsWith("/icons/") || url.pathname === "/favicon.ico")) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
@@ -45,7 +45,7 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "Vorantheus Barber",
+    title: "BARBERTHEUS",
     body: "Tienes una nueva actualización en tu barbería.",
     url: "/dashboard",
     tag: "vorantheus-push",

@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { LogIn, Menu, QrCode, Scissors, X } from "lucide-react";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
+import { LogIn, Menu, QrCode, X } from "lucide-react";
 import { PwaControls } from "@/components/pwa/PwaControls";
 
 interface Props {
@@ -18,9 +19,7 @@ export function PublicStorefrontHeader({ tenantName, tenantSlug }: Props) {
       <header className="apple-nav sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5 min-w-0 group">
-            <span className="h-8 w-8 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] shrink-0 transition-transform duration-200 group-hover:scale-105">
-              <Scissors className="h-4 w-4" />
-            </span>
+            <BrandMark />
             <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f7] truncate">
               {tenantName}
             </span>

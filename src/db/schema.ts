@@ -395,11 +395,16 @@ export const posSales = pgTable(
       .notNull()
       .default("PAID"),
     paymentLinkUrl: text("payment_link_url"),
+    loyaltyDiscountCents: integer("loyalty_discount_cents").notNull().default(0),
     depositAppliedCents: integer("deposit_applied_cents").notNull().default(0),
     serviceSubtotalCents: integer("service_subtotal_cents").notNull().default(0),
     productsSubtotalCents: integer("products_subtotal_cents").notNull().default(0),
     tipCents: integer("tip_cents").notNull().default(0),
     totalCents: integer("total_cents").notNull(),
+    cashReceivedCents: integer("cash_received_cents"),
+    cashChangeCents: integer("cash_change_cents"),
+    checkoutRequestId: uuid("checkout_request_id"),
+    checkoutRequestHash: varchar("checkout_request_hash", { length: 64 }),
     commissionRateSnapshot: smallint("commission_rate_snapshot").notNull().default(0),
     commissionCents: integer("commission_cents").notNull().default(0),
     notes: text("notes"),
@@ -407,6 +412,7 @@ export const posSales = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    uniqueIndex("pos_sales_checkout_request_idx").on(t.tenantId, t.checkoutRequestId),
     index("pos_sales_tenant_created_idx").on(t.tenantId, t.createdAt),
     index("pos_sales_barber_created_idx").on(t.barberId, t.createdAt),
   ],
@@ -510,7 +516,7 @@ export const payrollPayouts = pgTable(
 // Phase 3: Marketing, Loyalty & Off-Peak Promotions
 // ============================================================================
 
-export type LoyaltyTxType = "EARN" | "REDEEM" | "BONUS";
+export type LoyaltyTxType = "EARN" | "REDEEM" | "BONUS" | "REVERSAL" | "EXPIRE";
 export type CampaignType = "REACTIVATION" | "OFF_PEAK" | "LOYALTY_BLAST";
 export type CampaignChannel = "EMAIL" | "WHATSAPP" | "BOTH";
 
@@ -524,6 +530,7 @@ export const loyaltyRewards = pgTable(
     name: varchar("name", { length: 140 }).notNull(),
     description: text("description"),
     pointsRequired: integer("points_required").notNull(),
+    minTier: smallint("min_tier").notNull().default(0),
     discountPercent: smallint("discount_percent").notNull().default(100),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -543,6 +550,9 @@ export const loyaltyTransactions = pgTable(
       .references(() => clients.id, { onDelete: "cascade" }),
     rewardId: uuid("reward_id").references(() => loyaltyRewards.id, { onDelete: "set null" }),
     type: varchar("type", { length: 16 }).$type<LoyaltyTxType>().notNull(),
+    expiryCreditId: uuid("expiry_credit_id"),
+    sourceSaleId: uuid("source_sale_id"),
+    requestId: uuid("request_id"),
     pointsDelta: integer("points_delta").notNull(),
     reason: varchar("reason", { length: 180 }).notNull(),
     actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
@@ -550,6 +560,52 @@ export const loyaltyTransactions = pgTable(
   },
   (t) => [index("loyalty_tx_tenant_client_idx").on(t.tenantId, t.clientId, t.createdAt)],
 );
+
+export const loyaltyPrograms = pgTable("loyalty_programs", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  isActive: boolean("is_active").notNull().default(false),
+  mode: varchar("mode", { length: 12 }).$type<"VISIT" | "SPEND">().notNull().default("VISIT"),
+  points: integer("points").notNull().default(1),
+  spendStepCents: integer("spend_step_cents").notNull().default(10000),
+  silverPoints: integer("silver_points").notNull().default(100),
+  goldPoints: integer("gold_points").notNull().default(300),
+  vipPoints: integer("vip_points").notNull().default(600),
+  expiryDays: integer("expiry_days").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const loyaltyEnrollments = pgTable(
+  "loyalty_enrollments",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id").notNull(),
+    enrolledAt: timestamp("enrolled_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.clientId] })],
+);
+
+export const loyaltyPosTokens = pgTable("loyalty_pos_tokens", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  clientId: uuid("client_id").notNull(),
+  rewardId: uuid("reward_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  tokenHash: varchar("token_hash",{length:64}).notNull().unique(),
+  pointsRequired: integer("points_required").notNull(),
+  discountPercent: smallint("discount_percent").notNull(),
+  issuedAt: timestamp("issued_at",{withTimezone:true}).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at",{withTimezone:true}).notNull(),
+  usedSaleId: uuid("used_sale_id"),
+});
+export const loyaltyPointLots = pgTable("loyalty_point_lots", {
+  creditId: uuid("credit_id").primaryKey().references(()=>loyaltyTransactions.id,{onDelete:"cascade"}),
+  tenantId: uuid("tenant_id").notNull(), clientId: uuid("client_id").notNull(),
+  expiresAt: timestamp("expires_at",{withTimezone:true}).notNull(), remaining: integer("remaining").notNull(),
+  expired: integer("expired").notNull().default(0),
+});
 
 export const offPeakPromotions = pgTable(
   "off_peak_promotions",

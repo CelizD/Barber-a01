@@ -11,19 +11,25 @@ const loyaltySchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("award"),
     clientId: z.string().uuid(),
+    requestId: z.string().uuid(),
     points: z.number().int().min(1).max(10000),
     reason: z.string().min(2).max(180).default("Bono de fidelización"),
   }),
   z.object({
     action: z.literal("redeem"),
     clientId: z.string().uuid(),
+    requestId: z.string().uuid(),
     rewardId: z.string().uuid(),
   }),
 ]);
 
 export async function POST(request: Request) {
+  if (request.headers.get("origin") !== new URL(request.url).origin)
+    return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
+  if (auth.session.impersonatedByAdminId)
+    return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
@@ -39,6 +45,7 @@ export async function POST(request: Request) {
       const tx = await awardLoyaltyPoints({
         tenantId: auth.session.tenantId,
         clientId: parsed.data.clientId,
+        requestId: parsed.data.requestId,
         points: parsed.data.points,
         reason: parsed.data.reason,
         actorUserId: auth.session.sub,
@@ -49,6 +56,7 @@ export async function POST(request: Request) {
     const result = await redeemLoyaltyReward({
       tenantId: auth.session.tenantId,
       clientId: parsed.data.clientId,
+      requestId: parsed.data.requestId,
       rewardId: parsed.data.rewardId,
       actorUserId: auth.session.sub,
     });

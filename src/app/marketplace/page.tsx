@@ -1,6 +1,6 @@
 import Link from "next/link";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { and, eq } from "drizzle-orm";
-import { Scissors } from "lucide-react";
 import { db } from "@/db";
 import { barbers, reviews, services, tenants } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
@@ -106,11 +106,9 @@ export default async function MarketplacePage() {
       <header className="apple-nav sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-5 sm:px-6 h-14 flex items-center justify-between gap-3">
           <Link href="/marketplace" className="flex items-center gap-2.5 group">
-            <span className="h-8 w-8 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] transition-transform duration-200 group-hover:scale-105">
-              <Scissors className="h-4 w-4" />
-            </span>
+            <BrandMark />
             <span className="text-[15px] font-semibold tracking-[-0.02em]">
-              Vorantheus <span className="text-[#86868b] font-normal">Marketplace</span>
+              BARBERTHEUS <span className="text-[#86868b] font-normal">Marketplace</span>
             </span>
           </Link>
 

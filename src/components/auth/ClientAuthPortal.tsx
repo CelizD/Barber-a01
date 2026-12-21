@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, BellRing, QrCode, Scissors, Star } from "lucide-react";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
+import { ArrowRight, BellRing, QrCode, Star } from "lucide-react";
 
 export function ClientAuthPortal() {
   const router = useRouter();
@@ -50,11 +51,9 @@ export function ClientAuthPortal() {
       <header className="apple-nav sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-5 sm:px-6 h-14 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="h-8 w-8 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a]">
-              <Scissors className="h-4 w-4" />
-            </span>
+            <BrandMark />
             <span className="text-[15px] font-semibold tracking-[-0.02em]">
-              Vorantheus <span className="text-[#86868b] font-normal">Clientes</span>
+              BARBERTHEUS <span className="text-[#86868b] font-normal">Clientes</span>
             </span>
           </Link>
           <div className="flex items-center gap-3 text-xs">

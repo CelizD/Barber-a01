@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
 import {
   ArrowRight,
   CalendarClock,
@@ -15,11 +16,9 @@ export default function HomePage() {
       <header className="apple-nav sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-5 sm:px-6 h-14 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 group">
-            <span className="h-8 w-8 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] transition-transform duration-200 group-hover:scale-105">
-              <Scissors className="h-4 w-4" />
-            </span>
+            <BrandMark />
             <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f7]">
-              Vorantheus <span className="text-[#86868b] font-normal">Barber</span>
+              BARBERTHEUS
             </span>
           </Link>
 
@@ -50,9 +49,7 @@ export default function HomePage() {
       <main className="flex-1">
         {/* Centered Apple Keynote Hero */}
         <section className="max-w-5xl mx-auto px-6 pt-20 pb-16 sm:pt-28 sm:pb-24 text-center">
-          <p className="text-xs font-medium uppercase tracking-[0.2em] text-[#d4b06a] mb-5">
-            Vorantheus Barber OS
-          </p>
+          <BrandLogo className="mx-auto w-56 sm:w-72 h-auto mb-6" priority />
           <h1 className="text-4xl sm:text-6xl md:text-[68px] font-semibold tracking-[-0.04em] leading-[1.04] text-[#f5f5f7] max-w-4xl mx-auto">
             Precisión absoluta en cada silla.
           </h1>

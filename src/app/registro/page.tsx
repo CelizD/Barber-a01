@@ -1,6 +1,6 @@
 import Link from "next/link";
+import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { asc, eq } from "drizzle-orm";
-import { Scissors } from "lucide-react";
 import { db } from "@/db";
 import { globalSettings, saasPlans } from "@/db/schema";
 import { DEFAULT_TRIAL_DAYS } from "@/modules/billing/pricing";
@@ -28,11 +28,9 @@ export default async function RegistroPage(props: {
       <header className="apple-nav sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-5 sm:px-6 h-14 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="h-8 w-8 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a]">
-              <Scissors className="h-4 w-4" />
-            </span>
+            <BrandMark />
             <span className="text-[15px] font-semibold tracking-[-0.02em]">
-              Vorantheus <span className="text-[#86868b] font-normal">Barber</span>
+              BARBERTHEUS
             </span>
           </Link>
           <Link href="/login" className="btn-ghost px-4 py-1.5 rounded-full text-xs">

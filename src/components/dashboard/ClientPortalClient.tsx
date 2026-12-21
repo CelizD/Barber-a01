@@ -9,7 +9,6 @@ import {
   Calendar,
   Check,
   Crown,
-  Gift,
   Heart,
   MapPin,
   QrCode,
@@ -19,6 +18,8 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { useDashboardMobileNav } from "./DashboardShell";
+import { tierNames } from "@/modules/loyalty/types";
+import type { LoyaltyWallet } from "@/modules/loyalty/service";
 import type { ClientNotificationItem, FollowedShopItem } from "@/modules/client-portal/service";
 
 export interface ClientAppointmentCard {
@@ -55,7 +56,7 @@ interface Props {
   initialFollowedShops: FollowedShopItem[];
   initialNotifications: ClientNotificationItem[];
   activeOffers: ClientActiveOfferItem[];
-  pointsBalance: number;
+  initialWallets: LoyaltyWallet[];
   activeMembership: {
     planName: string;
     cutsRemaining: number;
@@ -71,15 +72,70 @@ export function ClientPortalClient({
   initialFollowedShops,
   initialNotifications,
   activeOffers,
-  pointsBalance,
+  initialWallets,
   activeMembership,
 }: Props) {
   const [tab, setTab] = useState<ClientTab>("citas");
   const { setMobileNav } = useDashboardMobileNav();
   const [followedShops, setFollowedShops] = useState<FollowedShopItem[]>(initialFollowedShops);
-  const [notifications, setNotifications] = useState<ClientNotificationItem[]>(initialNotifications);
+  const [notifications, setNotifications] =
+    useState<ClientNotificationItem[]>(initialNotifications);
   const [expandedQrId, setExpandedQrId] = useState<string | null>(null);
 
+  const [wallets, setWallets] = useState(initialWallets);
+  const [walletFeedback, setWalletFeedback] = useState("");
+  const [enrolling, setEnrolling] = useState(false);
+  const [rewardCode, setRewardCode] = useState<{
+    clientId: string;
+    token: string;
+    qrDataUrl: string;
+    expiresAt: string;
+  } | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
+  async function generateRewardCode(w: LoyaltyWallet, rewardId: string) {
+    setCodeBusy(true);
+    setWalletFeedback("");
+    setRewardCode(null);
+    try {
+      const res = await fetch("/api/client/loyalty/code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId: w.tenantId, clientId: w.clientId, rewardId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setWalletFeedback(data.error ?? "No fue posible generar código");
+        return;
+      }
+      setRewardCode({ ...data, clientId: w.clientId });
+    } catch {
+      setWalletFeedback("Error de conexión");
+    } finally {
+      setCodeBusy(false);
+    }
+  }
+  async function enroll(w: LoyaltyWallet) {
+    setEnrolling(true);
+    setWalletFeedback("");
+    try {
+      const r = await fetch("/api/client/loyalty", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId: w.tenantId, clientId: w.clientId, accepted: true }),
+      });
+      if (!r.ok) {
+        setWalletFeedback((await r.json()).error ?? "No fue posible inscribirse");
+        return;
+      }
+      const updated = await fetch("/api/client/loyalty");
+      if (updated.ok) setWallets((await updated.json()).wallets);
+      setWalletFeedback("Inscripción confirmada.");
+    } catch {
+      setWalletFeedback("No fue posible conectar. Puedes reintentar.");
+    } finally {
+      setEnrolling(false);
+    }
+  }
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const upcoming = appointments.filter(
     (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
@@ -99,7 +155,11 @@ export function ClientPortalClient({
         {
           title: "Mi Cuenta de Cliente",
           items: [
-            { id: "citas", label: `Mis Citas (${appointments.length})`, icon: <Calendar className="h-4 w-4" /> },
+            {
+              id: "citas",
+              label: `Mis Citas (${appointments.length})`,
+              icon: <Calendar className="h-4 w-4" />,
+            },
             {
               id: "ofertas",
               label: unreadCount > 0 ? `Ofertas y Avisos (${unreadCount})` : "Ofertas y Avisos",
@@ -153,7 +213,8 @@ export function ClientPortalClient({
             Hola, {userName}
           </h1>
           <p className="text-xs text-[#86868b] mt-1">
-            Consulta tus folios y QR, califica a tus barberos y revisa ofertas de tus barberías favoritas.
+            Consulta tus folios y QR, califica a tus barberos y revisa ofertas de tus barberías
+            favoritas.
           </p>
         </div>
 
@@ -171,7 +232,9 @@ export function ClientPortalClient({
       <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
         <div className="py-4 lg:px-5 first:lg:pl-0">
           <p className="text-xs text-[#86868b]">Próximas citas</p>
-          <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">{upcoming.length}</p>
+          <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
+            {upcoming.length}
+          </p>
         </div>
         <div className="py-4 lg:px-5">
           <p className="text-xs text-[#86868b]">Barberías seguidas</p>
@@ -184,8 +247,10 @@ export function ClientPortalClient({
           <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">{unreadCount}</p>
         </div>
         <div className="py-4 lg:px-5 last:lg:pr-0">
-          <p className="text-xs text-[#86868b]">Puntos acumulados</p>
-          <p className="text-2xl font-semibold text-[#e6c88a] tabular-nums mt-1">{pointsBalance}</p>
+          <p className="text-xs text-[#86868b]">Tarjetas de fidelidad</p>
+          <p className="text-2xl font-semibold text-[#e6c88a] tabular-nums mt-1">
+            {wallets.filter((w) => w.enrolled).length}
+          </p>
         </div>
       </div>
 
@@ -199,7 +264,10 @@ export function ClientPortalClient({
             </h2>
             {upcoming.length === 0 ? (
               <div className="py-8 border-y border-white/[0.09] text-sm text-[#86868b] flex flex-wrap items-center justify-between gap-4">
-                <span>No hay citas próximas vinculadas a tu cuenta. Para recuperar un historial previo, consulta con tu barbería.</span>
+                <span>
+                  No hay citas próximas vinculadas a tu cuenta. Para recuperar un historial previo,
+                  consulta con tu barbería.
+                </span>
                 <Link href="/marketplace" className="btn-gold px-4 py-2 rounded-full text-xs">
                   Reservar en una barbería
                 </Link>
@@ -385,7 +453,8 @@ export function ClientPortalClient({
 
             {notifications.length === 0 ? (
               <p className="py-8 border-y border-white/[0.09] text-xs text-[#86868b]">
-                Aún no tienes notificaciones. Sigue a tus barberías favoritas para recibir alertas de promociones y ofertas.
+                Aún no tienes notificaciones. Sigue a tus barberías favoritas para recibir alertas
+                de promociones y ofertas.
               </p>
             ) : (
               <div className="divide-y divide-white/[0.09] border-y border-white/[0.09]">
@@ -487,15 +556,139 @@ export function ClientPortalClient({
       {/* TAB 4: BENEFICIOS */}
       {tab === "beneficios" && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 border-y border-white/[0.09] py-6">
-          <div className="space-y-2">
-            <p className="text-xs text-[#86868b] flex items-center gap-1.5">
-              <Gift className="h-4 w-4 text-[#d4b06a]" />
-              Puntos de lealtad acumulados
-            </p>
-            <p className="text-4xl font-semibold text-[#e6c88a] tabular-nums">{pointsBalance} pts</p>
-            <p className="text-xs text-[#86868b]">
-              Acumulas puntos automáticamente cada vez que completas una cita en barberías con programa de lealtad activo.
-            </p>
+          <div className="space-y-4">
+            <h2 className="text-base font-semibold">Mis tarjetas de puntos</h2>
+            {walletFeedback && (
+              <p role="status" className="text-xs text-[#e6c88a]">
+                {walletFeedback}
+              </p>
+            )}
+            {!wallets.length && (
+              <p className="text-sm text-[#86868b]">
+                Vincula tu perfil verificado con una barbería para consultar sus beneficios.
+              </p>
+            )}
+            {wallets.map((w) => (
+              <article
+                key={w.clientId}
+                className="rounded-xl border border-[#c9a45c]/30 bg-[#c9a45c]/5 p-4 space-y-3"
+              >
+                <p className="text-sm font-semibold">
+                  {w.shopName} · {tierNames[w.tier]}
+                </p>
+                <p className="text-3xl font-semibold text-[#e6c88a] tabular-nums">
+                  {Math.max(0, w.balance)} pts
+                </p>
+                {w.balance < 0 && (
+                  <p className="text-xs text-[#a19d94]">
+                    Ajuste pendiente por devolución: {Math.abs(w.balance)} pts.
+                  </p>
+                )}
+                {w.program?.isActive && (
+                  <p className="text-xs">
+                    {w.program.points} puntos{" "}
+                    {w.program.mode === "VISIT"
+                      ? "por cita pagada"
+                      : `por cada ${formatCurrency(w.program.spendStepCents, w.currency, "es-MX")} de cobro elegible`}
+                    . Los reembolsos revierten el premio de puntos.{" "}
+                    {w.program.expiryDays
+                      ? `Los puntos nuevos vencen después de ${w.program.expiryDays} días.`
+                      : "Los puntos nuevos no caducan."}
+                  </p>
+                )}
+                {w.program?.isActive && !w.enrolled && (
+                  <button
+                    type="button"
+                    disabled={enrolling}
+                    className="btn-gold rounded px-3 py-2 text-sm"
+                    onClick={() => enroll(w)}
+                  >
+                    Acepto las reglas y me inscribo
+                  </button>
+                )}
+                {w.enrolled && (
+                  <p className="text-xs text-[#a19d94]">
+                    {w.program?.isActive ? "Programa activo" : "Acumulación pausada"}
+                  </p>
+                )}
+                {w.rewards.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer text-sm">Recompensas</summary>
+                    <ul className="mt-2 space-y-2">
+                      {w.rewards.map((r) => (
+                        <li
+                          key={r.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <span>
+                            {r.name} · {r.discountPercent}% · {tierNames[r.minTier]}
+                          </span>
+                          <span>{r.pointsRequired} pts</span>
+                          {w.enrolled &&
+                            w.program?.isActive &&
+                            w.balance >= r.pointsRequired &&
+                            w.tier >= r.minTier && (
+                              <button
+                                type="button"
+                                disabled={codeBusy}
+                                className="btn-gold rounded px-2 py-1"
+                                onClick={() => generateRewardCode(w, r.id)}
+                              >
+                                Generar QR para caja
+                              </button>
+                            )}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {rewardCode?.clientId === w.clientId && (
+                  <div className="space-y-2 rounded-lg border border-white/10 p-3">
+                    <p className="text-sm">
+                      Presenta este código en caja. Vence a las{" "}
+                      {new Date(rewardCode.expiresAt).toLocaleTimeString("es-MX")}.
+                    </p>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      alt="QR de canje de recompensa"
+                      src={rewardCode.qrDataUrl}
+                      width={240}
+                      height={240}
+                      className="rounded bg-white max-w-full"
+                    />
+                    <code className="block break-all text-xs select-all">{rewardCode.token}</code>
+                    <button
+                      type="button"
+                      className="btn-ghost rounded px-2 py-1 text-xs"
+                      onClick={() => setRewardCode(null)}
+                    >
+                      Ocultar código
+                    </button>
+                  </div>
+                )}
+                {w.history.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer text-sm">Últimos movimientos</summary>
+                    <ul className="mt-2 space-y-2">
+                      {w.history.map((h) => (
+                        <li key={h.id} className="flex justify-between gap-2 text-xs">
+                          <span>
+                            {h.reason}
+                            <span className="block text-[#86868b]">
+                              {new Date(h.createdAt).toLocaleDateString("es-MX")}
+                            </span>
+                          </span>
+                          <span>
+                            {h.pointsDelta > 0 ? "+" : ""}
+                            {h.pointsDelta}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </article>
+            ))}
           </div>
           <div className="space-y-2 md:border-l md:border-white/[0.09] md:pl-8">
             <p className="text-xs text-[#86868b] flex items-center gap-1.5">
@@ -512,7 +705,8 @@ export function ClientPortalClient({
               </>
             ) : (
               <p className="text-xs text-[#86868b]">
-                Aún no tienes una membresía VIP activa. Pregunta en tu barbería favorita para suscribirte.
+                Aún no tienes una membresía VIP activa. Pregunta en tu barbería favorita para
+                suscribirte.
               </p>
             )}
           </div>

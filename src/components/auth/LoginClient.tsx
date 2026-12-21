@@ -3,14 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Check, Copy, KeyRound, Scissors, ShieldCheck } from "lucide-react";
-
-const DEMO_ACCOUNTS = [
-  { label: "Dueño", email: "owner@vorantheus.com", password: "Owner123!" },
-  { label: "Barbero", email: "mateo@vorantheus.com", password: "Barber123!" },
-  { label: "Cliente", email: "cliente@vorantheus.com", password: "Client123!" },
-  { label: "Super Admin (2FA)", email: "admin@vorantheus.com", password: "Admin123!" },
-];
+import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
+import { Check, Copy, KeyRound, ShieldCheck } from "lucide-react";
 
 export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) {
   const router = useRouter();
@@ -107,20 +101,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-5 py-12">
       <Link href={isStaffHost ? "/login" : "/"} className="flex flex-col items-center gap-3 mb-8 group">
-        <span className="h-12 w-12 rounded-2xl bg-white/[0.08] border border-white/[0.14] flex items-center justify-center text-[#d4b06a] shadow-lg transition-transform duration-200 group-hover:scale-105">
-          {isStaffHost ? <ShieldCheck className="h-5 w-5" /> : <Scissors className="h-5 w-5" />}
-        </span>
-        <span className="text-lg font-semibold tracking-[-0.025em] text-[#f5f5f7]">
-          {isStaffHost ? (
-            <>
-              Staff <span className="text-[#86868b] font-normal">Vorantheus</span>
-            </>
-          ) : (
-            <>
-              Vorantheus <span className="text-[#86868b] font-normal">Barber</span>
-            </>
-          )}
-        </span>
+        {isStaffHost ? <><BrandMark staff className="h-20 w-20" /><span className="text-sm font-medium text-[#dfbe7a]">BARBERTHEUS Staff · Vorantheus</span></> : <BrandLogo priority className="w-64 sm:w-72 h-auto" />}
       </Link>
 
       <div className="surface-card rounded-3xl p-8 sm:p-9 w-full max-w-[420px]">
@@ -190,30 +171,6 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
               {busy ? "Verificando..." : isStaffHost ? "Continuar a 2FA" : "Continuar"}
             </button>
 
-            {!isStaffHost &&
-              (process.env.NODE_ENV !== "production" ||
-                process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true") && (
-                <div className="pt-5 border-t border-white/[0.08]">
-                  <p className="text-[11px] font-medium text-[#86868b] mb-3 text-center">
-                    Accesos demo (entorno local)
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {DEMO_ACCOUNTS.map((acc) => (
-                      <button
-                        key={acc.email}
-                        type="button"
-                        onClick={() => {
-                          setEmail(acc.email);
-                          setPassword(acc.password);
-                        }}
-                        className="btn-ghost px-3 py-1.5 rounded-full text-xs"
-                      >
-                        {acc.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
           </form>
         ) : (
           <form onSubmit={handleVerify2FA} className="space-y-5">

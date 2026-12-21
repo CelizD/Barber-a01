@@ -78,6 +78,7 @@ interface AppointmentRow {
   clientName: string;
   clientPhone: string;
   clientFrequent: boolean;
+  serviceId: string;
   serviceName: string;
 }
 
@@ -108,10 +109,13 @@ interface SaleRow {
   paymentStatus: string;
   paymentLinkUrl: string | null;
   depositAppliedCents: number;
+  loyaltyDiscountCents:number;
   serviceSubtotalCents: number;
   productsSubtotalCents: number;
   tipCents: number;
   totalCents: number;
+  cashReceivedCents: number | null;
+  cashChangeCents: number | null;
   commissionCents: number;
   notes: string | null;
   createdAt: string;
@@ -131,6 +135,7 @@ interface PayoutRow {
 }
 
 interface Props {
+  cashierUserId: string;
   tenant: {
     id: string;
     slug: string;
@@ -154,12 +159,14 @@ interface Props {
   initialPayouts: PayoutRow[];
   initialProducts: ProductWithAlert[];
   initialMarketingOverview: {
+    program: import("@/modules/loyalty/types").ProgramInput | null;
     rewards: {
       id: string;
       name: string;
       description: string | null;
       pointsRequired: number;
       discountPercent: number;
+      minTier:number;
     }[];
     balances: ClientLoyaltyBalance[];
     promos: OffPeakPromoShape[];
@@ -238,6 +245,7 @@ type Tab =
 
 export function OwnerDashboardClient({
   tenant: initialTenant,
+  cashierUserId,
   initialAppointments,
   initialBarbers,
   initialServices,
@@ -888,6 +896,8 @@ export function OwnerDashboardClient({
       {/* TAB: POS / CAJA */}
       {tab === "pos" && (
         <PosPanel
+          tenantId={tenant.id}
+          cashierUserId={cashierUserId}
           currency={tenant.currency}
           locale={tenant.locale}
           initialSummary={initialCashSummary}
@@ -895,6 +905,7 @@ export function OwnerDashboardClient({
           appointments={appointments}
           barbers={barbers}
           products={products}
+          clients={clients}
           onDataChanged={refreshInventoryAndAppointments}
         />
       )}

@@ -37,6 +37,7 @@ export async function GET() {
       clientName: clients.fullName,
       clientPhone: clients.phone,
       clientFrequent: clients.isFrequent,
+      serviceId: services.id,
       serviceName: services.name,
       durationMinutes: services.durationMinutes,
     })

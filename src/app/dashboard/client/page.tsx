@@ -5,12 +5,12 @@ import {
   appointments,
   barbers,
   clients,
-  loyaltyTransactions,
   offPeakPromotions,
   reviews,
   services,
   tenants,
 } from "@/db/schema";
+import { listWallets } from "@/modules/loyalty/service";
 import { getSession } from "@/lib/auth/session";
 import { isClientEmailVerified, listApprovedClientRecords } from "@/modules/client-portal/identity";
 import { ClientIdentityPanel } from "@/components/dashboard/ClientIdentityPanel";
@@ -20,10 +20,7 @@ import {
   generateBookingQrDataUrl,
 } from "@/lib/booking/folio";
 import { getClientActiveMembership } from "@/modules/memberships/service";
-import {
-  listClientNotifications,
-  listFollowedShops,
-} from "@/modules/client-portal/service";
+import { listClientNotifications, listFollowedShops } from "@/modules/client-portal/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import {
   ClientPortalClient,
@@ -46,8 +43,8 @@ export default async function ClientDashboardPage() {
 
   const clientIds = clientRecords.map((c) => c.id);
 
-  const [rawAppointments, clientReviews, loyaltyTxs, followedShops, notifications] =
-    await Promise.all([
+  const [rawAppointments, clientReviews, wallets, followedShops, notifications] = await Promise.all(
+    [
       clientIds.length > 0
         ? db
             .select({
@@ -66,9 +63,27 @@ export default async function ClientDashboardPage() {
             })
             .from(appointments)
             .innerJoin(tenants, eq(appointments.tenantId, tenants.id))
-            .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
-            .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
-            .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
+            .innerJoin(
+              barbers,
+              and(
+                eq(appointments.barberId, barbers.id),
+                eq(appointments.tenantId, barbers.tenantId),
+              ),
+            )
+            .innerJoin(
+              services,
+              and(
+                eq(appointments.serviceId, services.id),
+                eq(appointments.tenantId, services.tenantId),
+              ),
+            )
+            .innerJoin(
+              clients,
+              and(
+                eq(appointments.clientId, clients.id),
+                eq(appointments.tenantId, clients.tenantId),
+              ),
+            )
             .where(and(inArray(appointments.clientId, clientIds), eq(clients.userId, session.sub)))
             .orderBy(desc(appointments.startsAt))
             .limit(40)
@@ -77,19 +92,17 @@ export default async function ClientDashboardPage() {
         ? db
             .select({ appointmentId: reviews.appointmentId, rating: reviews.rating })
             .from(reviews)
-            .innerJoin(clients, and(eq(reviews.clientId, clients.id), eq(reviews.tenantId, clients.tenantId)))
+            .innerJoin(
+              clients,
+              and(eq(reviews.clientId, clients.id), eq(reviews.tenantId, clients.tenantId)),
+            )
             .where(and(inArray(reviews.clientId, clientIds), eq(clients.userId, session.sub)))
         : [],
-      clientIds.length > 0
-        ? db
-            .select({ pointsDelta: loyaltyTransactions.pointsDelta })
-            .from(loyaltyTransactions)
-            .innerJoin(clients, and(eq(loyaltyTransactions.clientId, clients.id), eq(loyaltyTransactions.tenantId, clients.tenantId)))
-            .where(and(inArray(loyaltyTransactions.clientId, clientIds), eq(clients.userId, session.sub)))
-        : [],
+      listWallets(session),
       listFollowedShops(session.sub).catch(() => []),
       listClientNotifications(session.sub).catch(() => []),
-    ]);
+    ],
+  );
 
   // Active offers from followed barbershops
   const followedIds = followedShops.map((s) => s.tenantId);
@@ -134,11 +147,6 @@ export default async function ClientDashboardPage() {
   }
 
   const ratingByAppointment = new Map(clientReviews.map((r) => [r.appointmentId, r.rating]));
-  const pointsBalance = Math.max(
-    0,
-    loyaltyTxs.reduce((acc, t) => acc + t.pointsDelta, 0),
-  );
-
   // Generate QR codes for upcoming appointments
   const appointmentCards: ClientAppointmentCard[] = await Promise.all(
     rawAppointments.map(async (a) => {
@@ -181,7 +189,7 @@ export default async function ClientDashboardPage() {
         initialFollowedShops={followedShops}
         initialNotifications={notifications}
         activeOffers={activeOffers}
-        pointsBalance={pointsBalance}
+        initialWallets={wallets}
         activeMembership={activeMembership}
       />
     </DashboardShell>
