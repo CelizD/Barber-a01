@@ -213,7 +213,7 @@ export function SaasSignupClient({
                     Hasta {p.maxBarbers} barberos · {p.maxBranches}{" "}
                     {p.maxBranches === 1 ? "sucursal" : "sucursales"}
                   </li>
-                  {p.features.slice(0, 4).map((f) => (
+                  {p.features.map((f) => (
                     <li key={f} className="flex items-center gap-2">
                       <Check className="h-3.5 w-3.5 text-[#d4b06a]" />
                       {f}
