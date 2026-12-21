@@ -1,8 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { and, eq, isNull, ne } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/db";
-import { revokedSessions, userSessions, type UserRole } from "@/db/schema";
+import { revokedSessions, tenants, users, userSessions, type UserRole } from "@/db/schema";
 import {
   verifySessionToken,
   verifyTwoFactorChallenge,
@@ -105,6 +106,37 @@ export async function revokeAllUserSessions(
   return active.length;
 }
 
+// A signed JWT is not a guarantee that its permissions are still current.
+export async function isSessionIdentityCurrent(session: SessionPayload): Promise<boolean> {
+  if (!z.string().uuid().safeParse(session.sub).success) return false;
+
+  const [current] = await db
+    .select({
+      role: users.role,
+      tenantId: users.tenantId,
+      isActive: users.isActive,
+      totpEnabled: users.totpEnabled,
+      tenantStatus: tenants.status,
+    })
+    .from(users)
+    .leftJoin(tenants, eq(users.tenantId, tenants.id))
+    .where(eq(users.id, session.sub))
+    .limit(1);
+
+  if (!current || !current.isActive ||
+      current.role !== session.role || current.tenantId !== session.tenantId) {
+    return false;
+  }
+
+  if (session.role === "SUPER_ADMIN") {
+    return current.tenantId === null && current.totpEnabled && session.twoFactorVerified === true;
+  }
+  // Marketplace clients may hold a global account with no barbería.
+  if (session.role === "CLIENT" && current.tenantId === null) return true;
+
+  return current.tenantId !== null && current.tenantStatus === "ACTIVE";
+}
+
 export async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -114,6 +146,7 @@ export async function getSession(): Promise<SessionPayload | null> {
   if (session.jti && (await isSessionRevoked(session.jti))) {
     return null;
   }
+  if (!(await isSessionIdentityCurrent(session))) return null;
   return session;
 }
 
