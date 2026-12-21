@@ -64,7 +64,7 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r','p')
     'saas_backup_snapshots',
     'saas_releases',
     'client_email_verifications',
-    'client_history_claims')
+    'client_history_claims','pos_payment_links','appointment_payment_links','payment_review_cases','financial_entries')
 ORDER BY c.relname;
 SELECT schemaname, tablename, policyname, permissive, roles, cmd
 FROM pg_policies WHERE schemaname = 'public' ORDER BY tablename, policyname;

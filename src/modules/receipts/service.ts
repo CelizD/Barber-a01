@@ -288,6 +288,7 @@ export async function issueSaleReceipt(params: {
   if (!sale || sale.paymentStatus !== "PAID") {
     throw new ReceiptError("Venta POS no encontrada o pendiente de pago");
   }
+  if(sale.depositAppliedCents>0 && params.receiptType==="CFDI_4_0") throw new ReceiptError("CFDI de anticipos y saldos requiere conciliación fiscal especializada");
 
   const [tenant] = await db
     .select()
@@ -365,12 +366,12 @@ export async function issueSaleReceipt(params: {
     amountCents: number;
   }[] = [];
 
-  if (sale.serviceSubtotalCents > 0) {
+  if (sale.serviceSubtotalCents - sale.depositAppliedCents > 0) {
     conceptos.push({
-      description: "Servicio de barbería y cuidado personal",
+      description: sale.depositAppliedCents>0?"Saldo del servicio (anticipo aplicado)":"Servicio de barbería y cuidado personal",
       quantity: 1,
-      unitValueCents: sale.serviceSubtotalCents,
-      amountCents: sale.serviceSubtotalCents,
+      unitValueCents: sale.serviceSubtotalCents-sale.depositAppliedCents,
+      amountCents: sale.serviceSubtotalCents-sale.depositAppliedCents,
     });
   }
   for (const line of saleLines) {

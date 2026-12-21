@@ -54,6 +54,8 @@ export default async function ReceptionDashboardPage() {
         startsAt: appointments.startsAt,
         status: appointments.status,
         priceCents: appointments.priceCents,
+        depositCents: appointments.depositCents,
+        depositStatus: appointments.depositStatus,
         tipCents: appointments.tipCents,
         reviewToken: appointments.reviewToken,
         barberName: barbers.displayName,

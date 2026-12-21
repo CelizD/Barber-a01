@@ -31,6 +31,11 @@ export async function GET() {
 export async function POST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
+  if (auth.session.impersonatedByAdminId)
+    return NextResponse.json(
+      { error: "Operación financiera no permitida en suplantación" },
+      { status: 403 },
+    );
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
@@ -42,18 +47,19 @@ export async function POST(request: Request) {
   }
 
   try {
-  const closed = await closeCashRegister({
-    tenantId: auth.session.tenantId,
-    closedByUserId: auth.session.sub,
-    countedCashCents: parsed.data.countedCashCents,
-    notes: parsed.data.notes ?? null,
-  });
+    const closed = await closeCashRegister({
+      tenantId: auth.session.tenantId,
+      closedByUserId: auth.session.sub,
+      countedCashCents: parsed.data.countedCashCents,
+      notes: parsed.data.notes ?? null,
+    });
 
-  const nextSummary = await getCurrentShiftSummary(auth.session.tenantId);
+    const nextSummary = await getCurrentShiftSummary(auth.session.tenantId);
 
-  return NextResponse.json({ close: closed, summary: nextSummary }, { status: 201 });
+    return NextResponse.json({ close: closed, summary: nextSummary }, { status: 201 });
   } catch (error) {
-    if (error instanceof PosError) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof PosError)
+      return NextResponse.json({ error: error.message }, { status: 400 });
     throw error;
   }
 }

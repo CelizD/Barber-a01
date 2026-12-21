@@ -77,6 +77,7 @@ export interface GiftCardRedemptionItem {
   channel: RedemptionChannel;
   amountCents: number;
   creditsUsed: number;
+  reversedAt: string | null;
   notes: string | null;
   createdAt: string;
 }
@@ -236,7 +237,7 @@ export async function redeemGiftCardInTx(
     .select()
     .from(giftCards)
     .where(and(eq(giftCards.tenantId, params.tenantId), eq(giftCards.code, normalized)))
-    .limit(1);
+    .limit(1).for("update");
 
   if (!card) {
     throw new GiftCardError("Código de tarjeta o paquete no encontrado");
@@ -268,7 +269,7 @@ export async function redeemGiftCardInTx(
       status: isDepleted ? "DEPLETED" : "ACTIVE",
       updatedAt: new Date(),
     })
-    .where(eq(giftCards.id, card.id));
+    .where(and(eq(giftCards.id,card.id),eq(giftCards.tenantId,params.tenantId)));
 
   const [redemption] = await tx
     .insert(giftCardRedemptions)
@@ -492,11 +493,12 @@ export async function updateGiftCardStatus(params: {
   status: "ACTIVE" | "CANCELLED";
   actorUserId: string;
 }) {
-  const [existing] = await db
+  const updated=await db.transaction(async tx=>{
+  const [existing] = await tx
     .select()
     .from(giftCards)
     .where(and(eq(giftCards.id, params.cardId), eq(giftCards.tenantId, params.tenantId)))
-    .limit(1);
+    .limit(1).for("update");
 
   if (!existing) {
     throw new GiftCardError("Tarjeta o paquete no encontrado");
@@ -512,12 +514,14 @@ export async function updateGiftCardStatus(params: {
     }
   }
 
-  const [updated] = await db
+  const [saved] = await tx
     .update(giftCards)
     .set({ status: params.status, updatedAt: new Date() })
-    .where(eq(giftCards.id, existing.id))
+    .where(and(eq(giftCards.id,existing.id),eq(giftCards.tenantId,params.tenantId)))
     .returning();
 
+  return saved;
+  });
   await recordAuditLog({
     tenantId: params.tenantId,
     actorUserId: params.actorUserId,
@@ -562,7 +566,7 @@ export async function listGiftCardOverview(tenantId: string): Promise<{
         title: giftCards.title,
       })
       .from(giftCardRedemptions)
-      .innerJoin(giftCards, eq(giftCards.id, giftCardRedemptions.giftCardId))
+      .innerJoin(giftCards, and(eq(giftCards.id,giftCardRedemptions.giftCardId),eq(giftCards.tenantId,giftCardRedemptions.tenantId)))
       .where(eq(giftCardRedemptions.tenantId, tenantId))
       .orderBy(desc(giftCardRedemptions.createdAt))
       .limit(40),
@@ -609,6 +613,7 @@ export async function listGiftCardOverview(tenantId: string): Promise<{
       channel: r.redemption.channel,
       amountCents: r.redemption.amountCents,
       creditsUsed: r.redemption.creditsUsed,
+      reversedAt:r.redemption.reversedAt?.toISOString()??null,
       notes: r.redemption.notes,
       createdAt: r.redemption.createdAt.toISOString(),
     })),

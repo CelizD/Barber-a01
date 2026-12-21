@@ -21,7 +21,7 @@ export type AppointmentStatus =
   | "COMPLETED"
   | "CANCELLED"
   | "NO_SHOW";
-export type DepositStatus = "NOT_REQUIRED" | "PENDING" | "PAID";
+export type DepositStatus = "NOT_REQUIRED" | "PENDING" | "PAID" | "CANCELLED" | "REFUNDED";
 export type ModerationStatus = "PUBLISHED" | "HIDDEN" | "FLAGGED";
 export type NotificationChannel = "EMAIL" | "WHATSAPP";
 
@@ -350,7 +350,7 @@ export const auditLogs = pgTable(
 // ============================================================================
 
 export type PaymentMethod = "CASH" | "CARD" | "PAYMENT_LINK";
-export type PaymentStatus = "PAID" | "PENDING_LINK" | "REFUNDED";
+export type PaymentStatus = "PAID" | "PENDING_LINK" | "REFUNDED" | "CANCELLED";
 export type InventoryMovementType = "SALE" | "RESTOCK" | "ADJUSTMENT";
 export type PayrollStatus = "PENDING" | "PAID";
 
@@ -394,6 +394,7 @@ export const posSales = pgTable(
       .notNull()
       .default("PAID"),
     paymentLinkUrl: text("payment_link_url"),
+    depositAppliedCents: integer("deposit_applied_cents").notNull().default(0),
     serviceSubtotalCents: integer("service_subtotal_cents").notNull().default(0),
     productsSubtotalCents: integer("products_subtotal_cents").notNull().default(0),
     tipCents: integer("tip_cents").notNull().default(0),
@@ -464,6 +465,9 @@ export const cashRegisterCloses = pgTable(
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull(),
     closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
     salesCount: integer("sales_count").notNull().default(0),
+    cashAdjustmentCents: integer("cash_adjustment_cents").notNull().default(0),
+    onlineRefundCents: integer("online_refund_cents").notNull().default(0),
+    depositCollectedCents: integer("deposit_collected_cents").notNull().default(0),
     cashTotalCents: integer("cash_total_cents").notNull().default(0),
     cardTotalCents: integer("card_total_cents").notNull().default(0),
     paymentLinkTotalCents: integer("payment_link_total_cents").notNull().default(0),
@@ -886,6 +890,8 @@ export const giftCardRedemptions = pgTable(
     creditsUsed: integer("credits_used").notNull().default(0),
     notes: text("notes"),
     actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+    reversedByUserId: uuid("reversed_by_user_id").references(() => users.id, { onDelete:"set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("gift_card_redemptions_card_idx").on(t.giftCardId, t.createdAt)],
@@ -1417,8 +1423,45 @@ export const posPaymentLinks = pgTable("pos_payment_links", {
   externalId: varchar("external_id", { length: 180 }).notNull(),
   amountCents: integer("amount_cents").notNull(),
   currency: varchar("currency", { length: 8 }).notNull(),
+  cancellationEligible: boolean("cancellation_eligible").notNull().default(false),
+  cancelledAt: timestamp("cancelled_at",{withTimezone:true}),
+  cancelledByUserId: uuid("cancelled_by_user_id").references(()=>users.id,{onDelete:"set null"}),
+  cancellationReason: varchar("cancellation_reason",{length:400}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex("pos_payment_links_provider_external_id_key").on(t.provider, t.externalId),
   index("pos_payment_links_tenant_idx").on(t.tenantId),
 ]);
+
+export const appointmentPaymentLinks=pgTable("appointment_payment_links",{
+ appointmentId:uuid("appointment_id").primaryKey().references(()=>appointments.id,{onDelete:"cascade"}),
+ tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
+ provider:varchar("provider",{length:20}).$type<"stripe"|"mercadopago">().notNull(),
+ externalId:varchar("external_id",{length:180}).notNull(),checkoutUrl:text("checkout_url").notNull(),
+ amountCents:integer("amount_cents").notNull(),currency:varchar("currency",{length:8}).notNull(),
+ cancelledAt:timestamp("cancelled_at",{withTimezone:true}),createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[uniqueIndex("appointment_payment_links_provider_external_id_key").on(t.provider,t.externalId),index("appointment_payment_links_tenant_idx").on(t.tenantId)]);
+export const paymentReviewCases=pgTable("payment_review_cases",{
+ id:uuid("id").defaultRandom().primaryKey(),tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
+ referenceType:varchar("reference_type",{length:24}).$type<"pos_sale"|"appointment_deposit">().notNull(),referenceId:uuid("reference_id").notNull(),
+ kind:varchar("kind",{length:24}).$type<"CANCELLATION"|"REFUND"|"DISCREPANCY">().notNull(),
+ status:varchar("status",{length:24}).$type<"REVIEW_REQUIRED"|"REFUND_REQUESTED"|"REFUND_CONFIRMED"|"CANCELLED_CONFIRMED"|"RECONCILED">().notNull(),
+ reason:varchar("reason",{length:400}).notNull(),actorUserId:uuid("actor_user_id").references(()=>users.id,{onDelete:"set null"}),
+ evidenceJson:jsonb("evidence_json").$type<Record<string,unknown>>().notNull().default({}),
+ createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),updatedAt:timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[uniqueIndex("payment_review_cases_tenant_reference_kind_key").on(t.tenantId,t.referenceType,t.referenceId,t.kind),index("payment_review_cases_tenant_status_idx").on(t.tenantId,t.status,t.updatedAt)]);
+
+export const financialEntries = pgTable("financial_entries", {
+ id: uuid("id").defaultRandom().primaryKey(),
+ tenantId: uuid("tenant_id").notNull(),
+ referenceType: varchar("reference_type",{length:24}).$type<"pos_sale"|"appointment_deposit"|"cash_adjustment">().notNull(),
+ referenceId: uuid("reference_id").notNull(),
+ kind: varchar("kind",{length:20}).$type<"CAPTURE"|"REFUND"|"CASH_ADJUSTMENT">().notNull(),
+ method: varchar("method",{length:20}).$type<"CASH"|"CARD"|"stripe"|"mercadopago"|"sandbox">().notNull(),
+ amountCents: integer("amount_cents").notNull(),
+ currency: varchar("currency",{length:8}).notNull(),
+ resourceId: varchar("resource_id",{length:180}).notNull(),
+ actorUserId: uuid("actor_user_id"),
+ reason: varchar("reason",{length:400}),
+ createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[uniqueIndex("financial_entries_ref_resource_key").on(t.tenantId,t.referenceType,t.referenceId,t.kind,t.resourceId),index("financial_entries_tenant_time_idx").on(t.tenantId,t.createdAt)]);

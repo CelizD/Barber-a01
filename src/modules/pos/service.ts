@@ -3,6 +3,7 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, type Database } from "@/db";
 import {
   appointments,
+  financialEntries,
   barbers,
   branches,
   cashRegisterCloses,
@@ -21,6 +22,7 @@ import {
 import { recordAuditLog } from "@/lib/audit";
 import { InventoryError } from "@/modules/inventory/service";
 import { createCheckoutLink } from "@/lib/integrations/payments";
+import { appendEntry, verifiedDepositCredit } from "@/modules/payments/ledger";
 import { redeemGiftCardInTx } from "@/modules/giftcards/service";
 
 export class PosError extends Error {
@@ -78,6 +80,7 @@ export async function createPosSale(params: {
     let resolvedBranchId: string | null = null;
     let resolvedServiceId: string | null = null;
     let serviceSubtotalCents = Math.max(0, params.serviceSubtotalCents ?? 0);
+    let depositAppliedCents=0;
 
     // 1. If charging from an appointment, load it and mark COMPLETED
     if (params.appointmentId) {
@@ -97,6 +100,7 @@ export async function createPosSale(params: {
       }
 
       if (["CANCELLED", "NO_SHOW"].includes(appt.status)) throw new PosError("La cita no admite cobro");
+      try { depositAppliedCents=await verifiedDepositCredit(tx,appt,tenant.currency.toUpperCase()); } catch(e) { throw new PosError(e instanceof Error?e.message:"Anticipo no verificable"); }
       const [previousSale] = await tx.select({ id: posSales.id }).from(posSales)
         .where(and(eq(posSales.appointmentId, appt.id), eq(posSales.tenantId, params.tenantId))).limit(1);
       if (previousSale) throw new PosError("La cita ya tiene una venta registrada");
@@ -230,6 +234,7 @@ export async function createPosSale(params: {
     let voucherRedemptionId: string | null = null;
     let voucherNoteSuffix = "";
     if (params.voucherCode && params.voucherCode.trim().length > 0) {
+      if (depositAppliedCents>0) throw new PosError("No se admite un segundo cupón tras aplicar un anticipo");
       const targetForVoucher =
         serviceSubtotalCents > 0 ? serviceSubtotalCents + productsSubtotalCents : grossTotalCents;
       const redeemed = await redeemGiftCardInTx(tx, {
@@ -250,7 +255,7 @@ export async function createPosSale(params: {
           : `[Gift Card ${redeemed.code}: -$${(redeemed.discountCents / 100).toFixed(2)}]`;
     }
 
-    const totalCents = Math.max(0, grossTotalCents - voucherDiscountCents);
+    const totalCents = Math.max(0, grossTotalCents - voucherDiscountCents - depositAppliedCents);
     const commissionCents = computeCommissionCents(serviceSubtotalCents, commissionRate);
 
     const checkoutLink =
@@ -280,6 +285,7 @@ export async function createPosSale(params: {
         paymentStatus: params.paymentMethod === "PAYMENT_LINK" && totalCents > 0 ? "PENDING_LINK" : "PAID",
         createdAt: new Date(),
         paymentLinkUrl,
+        depositAppliedCents,
         serviceSubtotalCents,
         productsSubtotalCents,
         tipCents,
@@ -295,7 +301,12 @@ export async function createPosSale(params: {
       await tx.insert(posPaymentLinks).values({
         saleId: sale.id, tenantId: params.tenantId, provider: checkoutLink.provider,
         externalId: checkoutLink.externalId, amountCents: totalCents, currency: tenant.currency.toUpperCase(),
+        cancellationEligible: checkoutLink.provider === "stripe" && !params.appointmentId,
       });
+    }
+
+    if (!checkoutLink && sale.totalCents>0 && (sale.paymentMethod==="CASH"||sale.paymentMethod==="CARD")) {
+      await appendEntry(tx,{tenantId:params.tenantId,referenceType:"pos_sale",referenceId:sale.id,kind:"CAPTURE",method:sale.paymentMethod,amountCents:sale.totalCents,currency:tenant.currency.toUpperCase(),resourceId:sale.id,actorUserId:params.cashierUserId});
     }
 
     if (voucherRedemptionId) {
@@ -358,6 +369,9 @@ export interface DailyCashSummary {
   openedAt: string;
   salesCount: number;
   cashTotalCents: number;
+  cashAdjustmentCents: number;
+  onlineRefundCents: number;
+  depositCollectedCents: number;
   cardTotalCents: number;
   paymentLinkTotalCents: number;
   tipsTotalCents: number;
@@ -382,7 +396,7 @@ export async function getCurrentShiftSummary(tenantId: string, executor: Pick<Da
     .where(
       and(
         eq(posSales.tenantId, tenantId),
-        eq(posSales.paymentStatus, "PAID"),
+        sql`(${posSales.paymentStatus} = 'PAID' OR (${posSales.paymentStatus} = 'REFUNDED' AND EXISTS (SELECT 1 FROM ${financialEntries} WHERE ${financialEntries.referenceId}=${posSales.id} AND ${financialEntries.tenantId}=${posSales.tenantId} AND ${financialEntries.referenceType}='pos_sale' AND ${financialEntries.kind}='CAPTURE')))`,
         gte(sql<Date>`coalesce((select min(${paymentWebhookEvents.processedAt}) from ${paymentWebhookEvents} where ${paymentWebhookEvents.referenceType} = 'pos_sale' and ${paymentWebhookEvents.referenceId} = ${posSales.id}::text), ${posSales.createdAt})`, openedAt),
       ),
     );
@@ -401,8 +415,13 @@ export async function getCurrentShiftSummary(tenantId: string, executor: Pick<Da
     grandTotalCents += s.totalCents;
   }
 
+  const movementRows=await executor.select().from(financialEntries).where(and(eq(financialEntries.tenantId,tenantId),gte(financialEntries.createdAt,openedAt)));
+  const cashAdjustmentCents=movementRows.filter(r=>r.kind==="CASH_ADJUSTMENT").reduce((a,r)=>a+r.amountCents,0);
+  const onlineRefundCents=-movementRows.filter(r=>r.kind==="REFUND").reduce((a,r)=>a+r.amountCents,0);
+  const depositCollectedCents=movementRows.filter(r=>r.kind==="CAPTURE"&&r.referenceType==="appointment_deposit").reduce((a,r)=>a+r.amountCents,0);
   return {
     openedAt: openedAt.toISOString(),
+    cashAdjustmentCents, onlineRefundCents, depositCollectedCents,
     salesCount: sales.length,
     cashTotalCents,
     cardTotalCents,
@@ -424,7 +443,7 @@ export async function closeCashRegister(params: {
     .where(and(eq(tenants.id, params.tenantId), eq(tenants.status, "ACTIVE"))).limit(1).for("update");
   if (!tenant) throw new PosError("Barbería no disponible");
   const summary = await getCurrentShiftSummary(params.tenantId, tx);
-  const discrepancyCents = params.countedCashCents - summary.cashTotalCents;
+  const discrepancyCents = params.countedCashCents - summary.cashTotalCents - summary.cashAdjustmentCents;
 
   const [primaryBranch] = await tx
     .select({ id: branches.id })
@@ -442,6 +461,9 @@ export async function closeCashRegister(params: {
       closedAt: new Date(),
       salesCount: summary.salesCount,
       cashTotalCents: summary.cashTotalCents,
+      cashAdjustmentCents: summary.cashAdjustmentCents,
+      onlineRefundCents: summary.onlineRefundCents,
+      depositCollectedCents: summary.depositCollectedCents,
       cardTotalCents: summary.cardTotalCents,
       paymentLinkTotalCents: summary.paymentLinkTotalCents,
       tipsTotalCents: summary.tipsTotalCents,
@@ -477,6 +499,7 @@ export async function listRecentPosSales(tenantId: string) {
       paymentMethod: posSales.paymentMethod,
       paymentStatus: posSales.paymentStatus,
       paymentLinkUrl: posSales.paymentLinkUrl,
+      depositAppliedCents: posSales.depositAppliedCents,
       serviceSubtotalCents: posSales.serviceSubtotalCents,
       productsSubtotalCents: posSales.productsSubtotalCents,
       tipCents: posSales.tipCents,

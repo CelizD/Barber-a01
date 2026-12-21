@@ -11,6 +11,7 @@ interface SaleRow {
   paymentMethod: string;
   paymentStatus: string;
   paymentLinkUrl: string | null;
+  depositAppliedCents: number;
   serviceSubtotalCents: number;
   productsSubtotalCents: number;
   tipCents: number;
@@ -28,6 +29,8 @@ interface ChargeableAppointment {
   serviceName: string;
   barberName: string;
   priceCents: number;
+  depositCents: number;
+  depositStatus: string;
   status: string;
 }
 
@@ -84,11 +87,12 @@ export function PosPanel({
 
   // Cash close state
   const [countedCash, setCountedCash] = useState<string>(
-    String(Math.round(initialSummary.cashTotalCents / 100)),
+    ((initialSummary.cashTotalCents + initialSummary.cashAdjustmentCents) / 100).toFixed(2),
   );
   const [closeNotes, setCloseNotes] = useState("");
   const [closing, setClosing] = useState(false);
 
+  const selectedAppointment = chargeableAppointments.find((a) => a.id === appointmentId);
   function handleAppointmentChange(id: string) {
     setAppointmentId(id);
     const appt = chargeableAppointments.find((a) => a.id === id);
@@ -161,7 +165,9 @@ export function PosPanel({
       }
 
       setSummary(data.summary);
-      setCountedCash(String(Math.round(data.summary.cashTotalCents / 100)));
+      setCountedCash(
+        ((data.summary.cashTotalCents + data.summary.cashAdjustmentCents) / 100).toFixed(2),
+      );
       if (data.sale.paymentLinkUrl) {
         setLastLink(data.sale.paymentLinkUrl);
       }
@@ -180,7 +186,11 @@ export function PosPanel({
       setVoucherPreview(null);
       setVoucherError(null);
       setNotes("");
-      setFeedback(data.sale.paymentStatus === "PENDING_LINK" ? "Enlace generado. Venta pendiente de confirmación del pago." : "Cobro registrado, comisión calculada e inventario actualizado.");
+      setFeedback(
+        data.sale.paymentStatus === "PENDING_LINK"
+          ? "Enlace generado. Venta pendiente de confirmación del pago."
+          : "Cobro registrado, comisión calculada e inventario actualizado.",
+      );
       onDataChanged();
     } finally {
       setBusy(false);
@@ -207,7 +217,9 @@ export function PosPanel({
       setCountedCash("0");
       setCloseNotes("");
       const diff = formatCurrency(data.close.discrepancyCents, currency, locale);
-      setFeedback(`Cierre de caja registrado (${data.close.salesCount} ventas · diferencia: ${diff}).`);
+      setFeedback(
+        `Cierre de caja registrado (${data.close.salesCount} ventas · diferencia: ${diff}).`,
+      );
     } finally {
       setClosing(false);
     }
@@ -253,14 +265,17 @@ export function PosPanel({
         <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a] space-y-1">
           <p>{feedback}</p>
           {lastLink && (
-            <p className="font-mono text-[11px] break-all">Enlace sandbox generado: {lastLink}</p>
+            <p className="font-mono text-[11px] break-all">Enlace generado: {lastLink}</p>
           )}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Checkout Form */}
-        <form onSubmit={handleCheckout} className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4">
+        <form
+          onSubmit={handleCheckout}
+          className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4"
+        >
           <h2 className="font-serif text-2xl font-semibold flex items-center gap-2">
             <Receipt className="h-5 w-5 text-[#c9a45c]" />
             Cobrar cita o venta rápida
@@ -277,7 +292,8 @@ export function PosPanel({
                 <option value="">— Venta directa sin cita —</option>
                 {chargeableAppointments.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.clientName} · {a.serviceName} ({formatCurrency(a.priceCents, currency, locale)})
+                    {a.clientName} · {a.serviceName} (
+                    {formatCurrency(a.priceCents, currency, locale)})
                   </option>
                 ))}
               </select>
@@ -301,13 +317,36 @@ export function PosPanel({
             )}
           </div>
 
+          {selectedAppointment && selectedAppointment.depositCents > 0 && (
+            <div className="rounded border border-white/10 p-3 text-sm">
+              {selectedAppointment.depositStatus === "PAID" ? (
+                <>
+                  Anticipo registrado:{" "}
+                  {formatCurrency(selectedAppointment.depositCents, currency, locale)} · saldo del
+                  servicio estimado:{" "}
+                  {formatCurrency(
+                    selectedAppointment.priceCents - selectedAppointment.depositCents,
+                    currency,
+                    locale,
+                  )}
+                  . Se verifica con el proveedor antes de cobrar.
+                </>
+              ) : (
+                <>
+                  Anticipo con estado {selectedAppointment.depositStatus}. Concilia antes de cobrar.
+                </>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Subtotal servicio ({currency})</label>
+              <label className="block text-xs text-[#a19d94] mb-1">
+                Subtotal servicio ({currency})
+              </label>
               <input
                 type="number"
                 min={0}
-                step="1"
+                step="0.01"
                 value={serviceAmount}
                 readOnly={Boolean(appointmentId)}
                 onChange={(e) => setServiceAmount(e.target.value)}
@@ -315,11 +354,13 @@ export function PosPanel({
               />
             </div>
             <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Propina digital ({currency})</label>
+              <label className="block text-xs text-[#a19d94] mb-1">
+                Propina digital ({currency})
+              </label>
               <input
                 type="number"
                 min={0}
-                step="1"
+                step="0.01"
                 value={tipAmount}
                 onChange={(e) => setTipAmount(e.target.value)}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
@@ -340,7 +381,8 @@ export function PosPanel({
                 <option value="">— Sin producto adicional —</option>
                 {products.map((p) => (
                   <option key={p.id} value={p.id} disabled={p.stockQuantity <= 0}>
-                    {p.name} ({formatCurrency(p.priceCents, currency, locale)} · Stock: {p.stockQuantity})
+                    {p.name} ({formatCurrency(p.priceCents, currency, locale)} · Stock:{" "}
+                    {p.stockQuantity})
                   </option>
                 ))}
               </select>
@@ -426,13 +468,20 @@ export function PosPanel({
             className="input-dark w-full rounded-md px-3 py-2 text-sm"
           />
 
-          <button type="submit" disabled={busy} className="btn-gold w-full py-2.5 rounded-md text-sm">
+          <button
+            type="submit"
+            disabled={busy}
+            className="btn-gold w-full py-2.5 rounded-md text-sm"
+          >
             {busy ? "Registrando venta..." : "Confirmar cobro"}
           </button>
         </form>
 
         {/* Cash Register Close */}
-        <form onSubmit={handleCashClose} className="lg:col-span-5 surface-card rounded-xl p-6 space-y-4 h-fit">
+        <form
+          onSubmit={handleCashClose}
+          className="lg:col-span-5 surface-card rounded-xl p-6 space-y-4 h-fit"
+        >
           <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
             <Vault className="h-5 w-5 text-[#c9a45c]" />
             Cierre de Caja
@@ -440,9 +489,26 @@ export function PosPanel({
           <p className="text-xs text-[#a19d94]">
             Efectivo esperado en cajón:{" "}
             <strong className="text-[#f4f1ea]">
-              {formatCurrency(summary.cashTotalCents, currency, locale)}
+              {formatCurrency(
+                summary.cashTotalCents + summary.cashAdjustmentCents,
+                currency,
+                locale,
+              )}
             </strong>
           </p>
+          <div className="text-xs space-y-1 text-[#a19d94]">
+            <p>
+              Ajustes de efectivo: {formatCurrency(summary.cashAdjustmentCents, currency, locale)}
+            </p>
+            <p>
+              Anticipos verificados registrados:{" "}
+              {formatCurrency(summary.depositCollectedCents, currency, locale)}
+            </p>
+            <p>
+              Reembolsos electrónicos registrados:{" "}
+              {formatCurrency(summary.onlineRefundCents, currency, locale)}
+            </p>
+          </div>
           <div>
             <label className="block text-xs text-[#a19d94] mb-1">
               Efectivo físico contado ({currency})
@@ -452,6 +518,7 @@ export function PosPanel({
               min={0}
               required
               value={countedCash}
+              step="0.01"
               onChange={(e) => setCountedCash(e.target.value)}
               className="input-dark w-full rounded-md px-3 py-2 text-sm"
             />
@@ -505,7 +572,15 @@ export function PosPanel({
                     <span className="px-2 py-0.5 rounded bg-white/[0.05] border border-white/10">
                       {s.paymentMethod}
                     </span>
-                    {s.paymentStatus === "PENDING_LINK" && <div className="mt-1 text-amber-300">Pago pendiente</div>}
+                    {s.paymentStatus === "PENDING_LINK" && (
+                      <div className="mt-1 text-amber-300">Pago pendiente</div>
+                    )}
+                    {s.paymentStatus === "CANCELLED" && (
+                      <div className="mt-1 text-[#a19d94]">Cancelada</div>
+                    )}
+                    {s.paymentStatus === "REFUNDED" && (
+                      <div className="mt-1 text-[#a19d94]">Reembolsada</div>
+                    )}
                   </td>
                   <td className="py-3 px-4">
                     {formatCurrency(
@@ -522,6 +597,11 @@ export function PosPanel({
                   </td>
                   <td className="py-3 px-4 font-semibold text-[#c9a45c]">
                     {formatCurrency(s.totalCents, currency, locale)}
+                    {s.depositAppliedCents > 0 && (
+                      <div className="text-xs text-[#a19d94]">
+                        Anticipo aplicado: {formatCurrency(s.depositAppliedCents, currency, locale)}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

@@ -55,6 +55,8 @@ export async function createCheckoutLink(input: CheckoutLinkInput): Promise<Chec
     params.set("line_items[0][price_data][product_data][name]", input.description);
     params.set("metadata[referenceType]", input.referenceType);
     params.set("metadata[referenceId]", input.referenceId);
+    params.set("payment_intent_data[metadata][referenceType]", input.referenceType);
+    params.set("payment_intent_data[metadata][referenceId]", input.referenceId);
 
     const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
       method: "POST",
@@ -63,6 +65,8 @@ export async function createCheckoutLink(input: CheckoutLinkInput): Promise<Chec
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: params.toString(),
+      signal: AbortSignal.timeout(6000),
+      redirect: "error",
     });
 
     const data = (await res.json()) as { id?: string; url?: string; error?: { message?: string } };
@@ -85,6 +89,8 @@ export async function createCheckoutLink(input: CheckoutLinkInput): Promise<Chec
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
+    signal: AbortSignal.timeout(6000),
+    redirect: "error",
     body: JSON.stringify({
       items: [
         {
@@ -120,7 +126,7 @@ export function verifyStripeWebhookSignature(
   webhookSecret: string,
 ): boolean {
   if (!signatureHeader || signatureHeader.length > 8192 || !webhookSecret) return false;
-  const parts = signatureHeader.split(",").map(part => part.trim().split("="));
+  const parts = signatureHeader.split(",").map((part) => part.trim().split("="));
   const timestamps = parts.filter(([key]) => key === "t");
   if (timestamps.length !== 1 || timestamps[0].length !== 2) return false;
   const timestamp = timestamps[0][1];
@@ -128,9 +134,14 @@ export function verifyStripeWebhookSignature(
   const seconds = Number(timestamp);
   if (!Number.isSafeInteger(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
 
-  const computed = createHmac("sha256", webhookSecret).update(`${timestamp}.${rawBody}`, "utf8").digest();
-  return parts.some(([key, signature, ...extra]) =>
-    key === "v1" && extra.length === 0 && /^[a-fA-F0-9]{64}$/.test(signature ?? "") &&
-    timingSafeEqual(computed, Buffer.from(signature, "hex")),
+  const computed = createHmac("sha256", webhookSecret)
+    .update(`${timestamp}.${rawBody}`, "utf8")
+    .digest();
+  return parts.some(
+    ([key, signature, ...extra]) =>
+      key === "v1" &&
+      extra.length === 0 &&
+      /^[a-fA-F0-9]{64}$/.test(signature ?? "") &&
+      timingSafeEqual(computed, Buffer.from(signature, "hex")),
   );
 }

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and,eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { appointments, barbers, clients, services } from "@/db/schema";
+import { appointments, barbers, clients, services, tenants } from "@/db/schema";
 import {
   BookingConflictError,
   BookingValidationError,
@@ -19,7 +19,7 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ slug: string; token: string }> },
 ) {
-  const { token } = await context.params;
+  const { token,slug } = await context.params;
   const rows = await db
     .select({
       id: appointments.id,
@@ -36,10 +36,11 @@ export async function GET(
       clientName: clients.fullName,
     })
     .from(appointments)
+    .innerJoin(tenants,eq(appointments.tenantId,tenants.id))
     .innerJoin(barbers, eq(appointments.barberId, barbers.id))
     .innerJoin(services, eq(appointments.serviceId, services.id))
     .innerJoin(clients, eq(appointments.clientId, clients.id))
-    .where(eq(appointments.manageToken, token))
+    .where(and(eq(appointments.manageToken,token),eq(tenants.slug,slug)))
     .limit(1);
 
   if (rows.length === 0) {
@@ -53,7 +54,7 @@ export async function PATCH(
   context: { params: Promise<{ slug: string; token: string }> },
 ) {
   try {
-    const { token } = await context.params;
+    const { token,slug } = await context.params;
     const body = await request.json();
     const parsed = patchSchema.safeParse(body);
     if (!parsed.success) {
@@ -61,12 +62,13 @@ export async function PATCH(
     }
 
     if (parsed.data.action === "cancel") {
-      const updated = await cancelBookingByToken(token);
+      const updated = await cancelBookingByToken(token,slug);
       return NextResponse.json({ booking: updated });
     }
 
     const updated = await rescheduleBookingByToken({
       manageToken: token,
+      tenantSlug:slug,
       newStartsAtIso: parsed.data.newStartsAtIso,
     });
     return NextResponse.json({ booking: updated });

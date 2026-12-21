@@ -22,7 +22,8 @@ const createSaleSchema = z.object({
         quantity: z.number().int().min(1).max(100),
       }),
     )
-    .max(100).optional(),
+    .max(100)
+    .optional(),
   tipCents: z.number().int().min(0).max(2147483647).default(0),
   paymentMethod: z.enum(["CASH", "CARD", "PAYMENT_LINK"]),
   voucherCode: z.string().max(32).optional().nullable(),
@@ -47,6 +48,11 @@ export async function GET() {
 export async function POST(request: Request) {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
   if ("error" in auth) return auth.error;
+  if (auth.session.impersonatedByAdminId)
+    return NextResponse.json(
+      { error: "Operación financiera no permitida en suplantación" },
+      { status: 403 },
+    );
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
