@@ -18,6 +18,9 @@ export function getStaffGateConfig(): { user: string; pass: string } | null {
 }
 
 export function isStaffGateEnabled(): boolean {
+  if (process.env.STAFF_GATE_ENABLED?.trim().toLowerCase() !== "true") {
+    return false;
+  }
   return getStaffGateConfig() !== null;
 }
 
