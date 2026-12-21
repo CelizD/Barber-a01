@@ -9,11 +9,11 @@ type Ticket = {
 };
 type Message = { id: string; senderRole: string; body: string; createdAt: string; isInternalNote?: boolean };
 
-async function readJson(response: Response) {
+async function readJson<T extends object>(response: Response): Promise<T & { error?: string }> {
   const raw = await response.text();
   if (!raw) throw new Error(`El servidor respondió sin contenido (HTTP ${response.status}).`);
-  let data: { error?: string };
-  try { data = JSON.parse(raw) as { error?: string }; } catch { throw new Error(`Respuesta inválida del servidor (HTTP ${response.status}).`); }
+  let data: T & { error?: string };
+  try { data = JSON.parse(raw) as T & { error?: string }; } catch { throw new Error(`Respuesta inválida del servidor (HTTP ${response.status}).`); }
   if (!response.ok) throw new Error(data.error || `Error HTTP ${response.status}`);
   return data;
 }
@@ -36,12 +36,12 @@ export function SupportCenterPanel() {
   const [feedback, setFeedback] = useState("");
 
   async function loadTickets() {
-    const data = await readJson(await fetch("/api/support/tickets", { cache: "no-store" }));
+    const data = await readJson<{ tickets: Ticket[] }>(await fetch("/api/support/tickets", { cache: "no-store" }));
     setTickets(data.tickets ?? []);
     if (!selected && data.tickets?.[0]) setSelected(data.tickets[0].id);
   }
   async function loadMessages(id: string) {
-    const data = await readJson(await fetch(`/api/support/tickets/${id}/messages`, { cache: "no-store" }));
+    const data = await readJson<{ messages: Message[] }>(await fetch(`/api/support/tickets/${id}/messages`, { cache: "no-store" }));
     setMessages(data.messages ?? []);
   }
   useEffect(() => { void loadTickets().catch(e => setFeedback(e.message)); }, []);
@@ -57,7 +57,7 @@ export function SupportCenterPanel() {
         language: navigator.language,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       };
-      const data = await readJson(await fetch("/api/support/tickets", {
+      const data = await readJson<{ ticket: { id: string } }>(await fetch("/api/support/tickets", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subject, message, category, priority, affectedModule: moduleName,
           errorCode, stepsToReproduce: steps, expectedBehavior: expected, actualBehavior: actual, diagnostics }),
@@ -71,7 +71,7 @@ export function SupportCenterPanel() {
     e.preventDefault(); if (!selected || !reply.trim()) return;
     setBusy(true); setFeedback("");
     try {
-      await readJson(await fetch("/api/support/tickets", { method: "PATCH",
+      await readJson<{ ok: boolean }>(await fetch("/api/support/tickets", { method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "reply", ticketId: selected, body: reply }) }));
       setReply(""); await loadMessages(selected); await loadTickets();
