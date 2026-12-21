@@ -1,0 +1,121 @@
+import { NextResponse } from "next/server";
+import { eq, or } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { clients, users } from "@/db/schema";
+import { hashPassword } from "@/lib/auth/password";
+import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
+import { attachSessionCookie, recordUserSession } from "@/lib/auth/session";
+import { recordAuditLog } from "@/lib/audit";
+import { createClientNotification } from "@/modules/client-portal/service";
+
+const signupSchema = z.object({
+  fullName: z.string().min(2).max(140),
+  email: z.string().email(),
+  phone: z.string().min(8).max(32).optional().or(z.literal("")),
+  password: z.string().min(6).max(120),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = signupSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Completa tu nombre, correo válido y una contraseña de al menos 6 caracteres." },
+        { status: 400 },
+      );
+    }
+
+    const email = parsed.data.email.trim().toLowerCase();
+    const fullName = parsed.data.fullName.trim();
+    const phone = parsed.data.phone?.trim() || "";
+
+    const [existing] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    if (existing) {
+      return NextResponse.json(
+        { error: "Ya existe una cuenta registrada con ese correo. Inicia sesión en la otra pestaña." },
+        { status: 409 },
+      );
+    }
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        tenantId: null,
+        email,
+        passwordHash: hashPassword(parsed.data.password),
+        fullName,
+        role: "CLIENT",
+        isActive: true,
+      })
+      .returning();
+
+    // Automatically link any existing barbershop client records matching this email or phone
+    const matchCondition = phone
+      ? or(eq(clients.email, email), eq(clients.phone, phone))
+      : eq(clients.email, email);
+    await db
+      .update(clients)
+      .set({ userId: created.id })
+      .where(matchCondition);
+
+    await createClientNotification({
+      userId: created.id,
+      title: "¡Bienvenido a Vorantheus Clientes!",
+      body: "Sigue a tus barberías favoritas en el Marketplace para recibir ofertas, promociones y acceder a tus folios QR y reseñas.",
+      category: "SYSTEM",
+      actionUrl: "/marketplace",
+    }).catch(() => {});
+
+    const token = await signSessionToken({
+      sub: created.id,
+      email: created.email,
+      fullName: created.fullName,
+      role: "CLIENT",
+      tenantId: null,
+      twoFactorVerified: true,
+    });
+
+    const decoded = await verifySessionToken(token);
+    if (decoded?.jti) {
+      await recordUserSession({
+        jti: decoded.jti,
+        userId: created.id,
+        request,
+        exp: decoded.exp,
+      });
+    }
+
+    await recordAuditLog({
+      actorUserId: created.id,
+      action: "CLIENT_ACCOUNT_REGISTERED",
+      entityType: "user",
+      entityId: created.id,
+      metadata: { email: created.email },
+    });
+
+    const res = NextResponse.json(
+      {
+        status: "AUTHENTICATED",
+        user: {
+          id: created.id,
+          email: created.email,
+          fullName: created.fullName,
+          role: "CLIENT",
+        },
+      },
+      { status: 201 },
+    );
+    attachSessionCookie(res, token);
+    return res;
+  } catch (err) {
+    console.error("[public/client-signup] error:", err);
+    return NextResponse.json({ error: "No fue posible crear tu cuenta de cliente." }, { status: 500 });
+  }
+}

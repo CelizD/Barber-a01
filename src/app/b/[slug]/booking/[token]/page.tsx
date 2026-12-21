@@ -2,6 +2,11 @@ import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services } from "@/db/schema";
+import {
+  buildPublicBookingUrl,
+  formatAppointmentFolio,
+  generateBookingQrDataUrl,
+} from "@/lib/booking/folio";
 import { ManageBookingClient } from "@/components/booking/ManageBookingClient";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +23,7 @@ export default async function ManageBookingPage(props: {
       status: appointments.status,
       barberId: appointments.barberId,
       serviceId: appointments.serviceId,
+      reviewToken: appointments.reviewToken,
       barberName: barbers.displayName,
       serviceName: services.name,
       clientName: clients.fullName,
@@ -31,11 +37,16 @@ export default async function ManageBookingPage(props: {
 
   if (rows.length === 0) notFound();
 
+  const folio = formatAppointmentFolio(token);
+  const qrDataUrl = await generateBookingQrDataUrl(buildPublicBookingUrl(slug, token));
+
   return (
     <main className="min-h-screen px-6 py-16">
       <ManageBookingClient
         slug={slug}
         token={token}
+        folio={folio}
+        qrDataUrl={qrDataUrl}
         initialBooking={{
           ...rows[0],
           startsAt: rows[0].startsAt.toISOString(),

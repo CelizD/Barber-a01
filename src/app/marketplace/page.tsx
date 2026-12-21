@@ -3,6 +3,11 @@ import { and, eq } from "drizzle-orm";
 import { Scissors } from "lucide-react";
 import { db } from "@/db";
 import { barbers, reviews, services, tenants } from "@/db/schema";
+import { getSession } from "@/lib/auth/session";
+import {
+  listAllTenantLocations,
+  listFollowedTenantIds,
+} from "@/modules/client-portal/service";
 import {
   getConfiguredBookingHost,
   getConfiguredMarketingHost,
@@ -15,16 +20,25 @@ export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Marketplace de Barberías — Vorantheus Barber",
   description:
-    "Explora las barberías disponibles en Vorantheus, consulta calificaciones verificadas y reserva tu cita 24/7 sin crear cuenta.",
+    "Explora las barberías disponibles en Vorantheus, activa tu ubicación para encontrar la más cercana y reserva tu cita 24/7.",
 };
 
 export default async function MarketplacePage() {
-  const [activeTenants, activeBarbers, activeServices, publishedReviews] = await Promise.all([
-    db.select().from(tenants).where(eq(tenants.status, "ACTIVE")),
-    db.select().from(barbers).where(eq(barbers.isActive, true)),
-    db.select().from(services).where(eq(services.isActive, true)),
-    db.select().from(reviews).where(and(eq(reviews.moderationStatus, "PUBLISHED"))),
-  ]);
+  const [activeTenants, activeBarbers, activeServices, publishedReviews, locationsMap, session] =
+    await Promise.all([
+      db.select().from(tenants).where(eq(tenants.status, "ACTIVE")),
+      db.select().from(barbers).where(eq(barbers.isActive, true)),
+      db.select().from(services).where(eq(services.isActive, true)),
+      db.select().from(reviews).where(and(eq(reviews.moderationStatus, "PUBLISHED"))),
+      listAllTenantLocations(),
+      getSession(),
+    ]);
+
+  const isClientSignedIn = session?.role === "CLIENT";
+  const followedIds =
+    isClientSignedIn && session
+      ? new Set(await listFollowedTenantIds(session.sub).catch(() => []))
+      : new Set<string>();
 
   const bookingHost = getConfiguredBookingHost();
   const marketingHost = getConfiguredMarketingHost();
@@ -34,6 +48,7 @@ export default async function MarketplacePage() {
     const shopBarbers = activeBarbers.filter((b) => b.tenantId === tenant.id);
     const shopServices = activeServices.filter((s) => s.tenantId === tenant.id);
     const shopReviews = publishedReviews.filter((r) => r.tenantId === tenant.id);
+    const loc = locationsMap.get(tenant.id);
 
     const avgRating =
       shopReviews.length > 0
@@ -64,6 +79,10 @@ export default async function MarketplacePage() {
       minPriceCents,
       bookingUrl,
       walkinUrl,
+      latitude: loc?.latitude ?? null,
+      longitude: loc?.longitude ?? null,
+      googleMapsUrl: loc?.googleMapsUrl ?? null,
+      isFollowing: followedIds.has(tenant.id),
     };
   });
 
@@ -76,6 +95,11 @@ export default async function MarketplacePage() {
 
   const homeUrl = marketingHost ? `https://${marketingHost}` : "/";
   const saasLoginUrl = saasHost ? `https://${saasHost}/login` : "/login";
+  const clientPortalUrl = saasHost
+    ? `https://${saasHost}/${isClientSignedIn ? "dashboard/client" : "clientes"}`
+    : isClientSignedIn
+      ? "/dashboard/client"
+      : "/clientes";
 
   return (
     <div className="min-h-screen flex flex-col bg-black text-[#f5f5f7]">
@@ -90,16 +114,22 @@ export default async function MarketplacePage() {
             </span>
           </Link>
 
-          <nav className="flex items-center gap-3">
+          <nav className="flex items-center gap-2.5">
             <a
               href={homeUrl}
-              className="text-xs text-[#86868b] hover:text-[#f5f5f7] transition-colors hidden sm:inline"
+              className="text-xs text-[#86868b] hover:text-[#f5f5f7] transition-colors hidden md:inline"
             >
               ¿Tienes una barbería?
             </a>
             <a
+              href={clientPortalUrl}
+              className="btn-ghost px-3.5 py-1.5 rounded-full text-xs text-[#e6c88a] border-[#d4b06a]/30"
+            >
+              {isClientSignedIn ? "Mi cuenta cliente" : "Sesión de clientes"}
+            </a>
+            <a
               href={saasLoginUrl}
-              className="btn-ghost px-3.5 py-1.5 rounded-full text-xs"
+              className="btn-ghost px-3.5 py-1.5 rounded-full text-xs hidden sm:inline-flex"
             >
               Acceso negocio
             </a>
@@ -113,15 +143,15 @@ export default async function MarketplacePage() {
             Directorio Oficial · Reserva 24/7
           </p>
           <h1 className="text-3xl sm:text-5xl font-semibold tracking-[-0.035em] leading-[1.06] text-[#f5f5f7] mt-3 max-w-2xl">
-            Encuentra tu barbería y agenda en segundos.
+            Encuentra tu barbería más cercana y agenda en segundos.
           </h1>
           <p className="text-sm sm:text-base text-[#86868b] mt-3 max-w-xl">
-            Todas las barberías activas en Vorantheus con disponibilidad en tiempo real, reseñas
-            verificadas y reserva directa sin crear cuenta.
+            Activa tu ubicación para ordenar las barberías por distancia, abrir el mapa y seguir a
+            tus favoritas para recibir ofertas exclusivas.
           </p>
         </div>
 
-        <MarketplaceClient shops={shops} />
+        <MarketplaceClient shops={shops} isClientSignedIn={isClientSignedIn} />
       </main>
 
       <footer className="border-t border-white/[0.08] py-8">

@@ -177,6 +177,7 @@ const BOOKING_ALLOWED_PREFIXES = [
   "/receipt",
   "/marketplace",
   "/api/public",
+  "/api/client",
   "/api/receipts",
   "/api/push",
   "/api/health",
@@ -186,6 +187,7 @@ const BOOKING_ALLOWED_PREFIXES = [
 const MARKETPLACE_ALLOWED_PREFIXES = [
   "/marketplace",
   "/api/public",
+  "/api/client",
   "/api/health",
   ...ASSET_PREFIXES,
 ];
@@ -266,7 +268,12 @@ export function evaluateHostRoutePolicy(params: {
       }
       return { action: "allow", isStaff: false };
     }
-    if (pathname === "/login" || pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+    if (
+      pathname === "/login" ||
+      pathname === "/clientes" ||
+      pathname === "/dashboard" ||
+      pathname.startsWith("/dashboard/")
+    ) {
       return {
         action: "redirect",
         isStaff: false,
@@ -299,7 +306,12 @@ export function evaluateHostRoutePolicy(params: {
       }
       return { action: "rewrite", isStaff: false, destination: "/marketplace" };
     }
-    if (pathname === "/login" || pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+    if (
+      pathname === "/login" ||
+      pathname === "/clientes" ||
+      pathname === "/dashboard" ||
+      pathname.startsWith("/dashboard/")
+    ) {
       return {
         action: "redirect",
         isStaff: false,
@@ -335,7 +347,12 @@ export function evaluateHostRoutePolicy(params: {
         };
       }
     }
-    if (pathname === "/login" || pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+    if (
+      pathname === "/login" ||
+      pathname === "/clientes" ||
+      pathname === "/dashboard" ||
+      pathname.startsWith("/dashboard/")
+    ) {
       if (saasHost && normalizeHost(saasHost) !== normalizeHost(params.host)) {
         return {
           action: "redirect",

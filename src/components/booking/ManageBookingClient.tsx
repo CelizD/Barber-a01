@@ -7,19 +7,22 @@ import { Calendar, CheckCircle2, XCircle } from "lucide-react";
 interface Props {
   slug: string;
   token: string;
+  folio: string;
+  qrDataUrl: string;
   initialBooking: {
     id: string;
     startsAt: string;
     status: string;
     barberId: string;
     serviceId: string;
+    reviewToken?: string | null;
     barberName: string;
     serviceName: string;
     clientName: string;
   };
 }
 
-export function ManageBookingClient({ slug, token, initialBooking }: Props) {
+export function ManageBookingClient({ slug, token, folio, qrDataUrl, initialBooking }: Props) {
   const [booking, setBooking] = useState(initialBooking);
   const [newDate, setNewDate] = useState("");
   const [slots, setSlots] = useState<{ startsAt: string; label: string }[]>([]);
@@ -85,30 +88,62 @@ export function ManageBookingClient({ slug, token, initialBooking }: Props) {
   }
 
   return (
-    <div className="surface-card rounded-xl p-8 max-w-xl mx-auto">
-      <p className="text-xs uppercase tracking-[0.2em] text-[#c9a45c] font-semibold">
-        Autoservicio de cita
+    <div className="border-y border-white/[0.1] py-8 max-w-xl mx-auto">
+      <p className="text-xs uppercase tracking-[0.2em] text-[#d4b06a] font-semibold">
+        Comprobante de cita · Folio {folio}
       </p>
-      <h1 className="font-serif text-3xl font-semibold mt-1">Hola, {booking.clientName}</h1>
+      <h1 className="text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] mt-1">
+        Hola, {booking.clientName}
+      </h1>
 
-      <dl className="mt-5 grid grid-cols-2 gap-4 border-y border-white/[0.08] py-4 text-sm">
+      <div className="mt-5 py-5 border-t border-white/[0.1] flex flex-col sm:flex-row items-center gap-5">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={qrDataUrl}
+          alt={`QR cita ${folio}`}
+          className="h-36 w-36 rounded-2xl bg-white p-2 shrink-0"
+        />
+        <div className="space-y-2 text-center sm:text-left">
+          <p className="text-[11px] uppercase tracking-[0.16em] text-[#86868b]">Folio verificable</p>
+          <p className="text-2xl font-mono font-semibold text-[#e6c88a]">{folio}</p>
+          <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
+            <a
+              href={qrDataUrl}
+              download={`cita-${folio}.png`}
+              className="btn-ghost px-3 py-1 rounded-full text-xs"
+            >
+              Descargar QR
+            </a>
+            {booking.status === "COMPLETED" && booking.reviewToken && (
+              <Link
+                href={`/b/${slug}/review/${booking.reviewToken}`}
+                className="btn-gold px-4 py-1 rounded-full text-xs"
+              >
+                Calificar a {booking.barberName}
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <dl className="grid grid-cols-2 gap-4 border-y border-white/[0.08] py-4 text-sm">
         <div>
-          <dt className="text-[#a19d94]">Servicio</dt>
+          <dt className="text-[#86868b]">Servicio</dt>
           <dd className="font-medium mt-0.5">{booking.serviceName}</dd>
         </div>
         <div>
-          <dt className="text-[#a19d94]">Barbero</dt>
+          <dt className="text-[#86868b]">Barbero</dt>
           <dd className="font-medium mt-0.5">{booking.barberName}</dd>
         </div>
         <div>
-          <dt className="text-[#a19d94]">Fecha y hora</dt>
+          <dt className="text-[#86868b]">Fecha y hora</dt>
           <dd className="font-medium mt-0.5">
             {new Date(booking.startsAt).toLocaleString("es-MX")}
           </dd>
         </div>
         <div>
-          <dt className="text-[#a19d94]">Estado</dt>
-          <dd className="font-semibold text-[#c9a45c] mt-0.5">{booking.status}</dd>
+          <dt className="text-[#86868b]">Estado</dt>
+          <dd className="font-semibold text-[#d4b06a] mt-0.5">{booking.status}</dd>
         </div>
       </dl>
 

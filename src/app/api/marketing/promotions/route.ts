@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { db } from "@/db";
+import { tenants } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { createOffPeakPromotion } from "@/modules/marketing/service";
+import { notifyShopFollowers } from "@/modules/client-portal/service";
 
 const promoSchema = z.object({
   name: z.string().min(2).max(140),
@@ -30,6 +34,20 @@ export async function POST(request: Request) {
     actorUserId: auth.session.sub,
     ...parsed.data,
   });
+
+  const [shop] = await db
+    .select({ slug: tenants.slug, name: tenants.name })
+    .from(tenants)
+    .where(eq(tenants.id, auth.session.tenantId))
+    .limit(1);
+
+  await notifyShopFollowers({
+    tenantId: auth.session.tenantId,
+    title: `Nueva oferta (-${parsed.data.discountPercent}%): ${parsed.data.name}`,
+    body: `${shop?.name ?? "Tu barbería"} activó la promoción "${parsed.data.name}" (${parsed.data.startTime}–${parsed.data.endTime}). Código: ${parsed.data.code}.`,
+    category: "OFFER",
+    actionUrl: shop ? `/b/${shop.slug}` : "/marketplace",
+  }).catch(() => {});
 
   return NextResponse.json({ promotion: promo }, { status: 201 });
 }

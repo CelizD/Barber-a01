@@ -1,94 +1,132 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { and, desc, eq, or } from "drizzle-orm";
-import { Calendar, Crown, Gift, Plus, Star } from "lucide-react";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
   barbers,
   clients,
   loyaltyTransactions,
+  offPeakPromotions,
   reviews,
   services,
   tenants,
 } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
-import { formatCurrency } from "@/lib/format";
+import {
+  buildPublicBookingUrl,
+  formatAppointmentFolio,
+  generateBookingQrDataUrl,
+} from "@/lib/booking/folio";
 import { getClientActiveMembership } from "@/modules/memberships/service";
+import {
+  listClientNotifications,
+  listFollowedShops,
+} from "@/modules/client-portal/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import {
+  ClientPortalClient,
+  type ClientActiveOfferItem,
+  type ClientAppointmentCard,
+} from "@/components/dashboard/ClientPortalClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function ClientDashboardPage() {
   const session = await getSession();
-  if (!session) redirect("/login");
-  if (session.role !== "CLIENT" || !session.tenantId) redirect("/dashboard");
+  if (!session) redirect("/clientes");
+  if (session.role !== "CLIENT") redirect("/dashboard");
 
-  const [tenant] = await db
-    .select()
-    .from(tenants)
-    .where(eq(tenants.id, session.tenantId))
-    .limit(1);
-
-  if (!tenant) redirect("/login");
-
-  const [clientRecord] = await db
+  // Match all client records belonging to this user across all barbershops
+  const clientRecords = await db
     .select()
     .from(clients)
-    .where(
-      and(
-        eq(clients.tenantId, tenant.id),
-        or(eq(clients.userId, session.sub), eq(clients.email, session.email)),
-      ),
-    )
-    .limit(1);
+    .where(or(eq(clients.userId, session.sub), eq(clients.email, session.email)));
 
-  const clientAppointments = clientRecord
-    ? await db
-        .select({
-          id: appointments.id,
-          startsAt: appointments.startsAt,
-          status: appointments.status,
-          priceCents: appointments.priceCents,
-          manageToken: appointments.manageToken,
-          reviewToken: appointments.reviewToken,
-          barberName: barbers.displayName,
-          serviceName: services.name,
-        })
-        .from(appointments)
-        .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-        .innerJoin(services, eq(appointments.serviceId, services.id))
-        .where(
-          and(
-            eq(appointments.tenantId, tenant.id),
-            eq(appointments.clientId, clientRecord.id),
-          ),
-        )
-        .orderBy(desc(appointments.startsAt))
-        .limit(40)
-    : [];
+  const clientIds = clientRecords.map((c) => c.id);
 
-  const [clientReviews, loyaltyTxs, activeMembership] = clientRecord
-    ? await Promise.all([
-        db
+  const [rawAppointments, clientReviews, loyaltyTxs, followedShops, notifications] =
+    await Promise.all([
+      clientIds.length > 0
+        ? db
+            .select({
+              id: appointments.id,
+              tenantSlug: tenants.slug,
+              tenantName: tenants.name,
+              currency: tenants.currency,
+              locale: tenants.locale,
+              startsAt: appointments.startsAt,
+              status: appointments.status,
+              priceCents: appointments.priceCents,
+              manageToken: appointments.manageToken,
+              reviewToken: appointments.reviewToken,
+              barberName: barbers.displayName,
+              serviceName: services.name,
+            })
+            .from(appointments)
+            .innerJoin(tenants, eq(appointments.tenantId, tenants.id))
+            .innerJoin(barbers, eq(appointments.barberId, barbers.id))
+            .innerJoin(services, eq(appointments.serviceId, services.id))
+            .where(inArray(appointments.clientId, clientIds))
+            .orderBy(desc(appointments.startsAt))
+            .limit(40)
+        : [],
+      clientIds.length > 0
+        ? db
+            .select({ appointmentId: reviews.appointmentId, rating: reviews.rating })
+            .from(reviews)
+            .where(inArray(reviews.clientId, clientIds))
+        : [],
+      clientIds.length > 0
+        ? db
+            .select({ pointsDelta: loyaltyTransactions.pointsDelta })
+            .from(loyaltyTransactions)
+            .where(inArray(loyaltyTransactions.clientId, clientIds))
+        : [],
+      listFollowedShops(session.sub).catch(() => []),
+      listClientNotifications(session.sub).catch(() => []),
+    ]);
+
+  // Active offers from followed barbershops
+  const followedIds = followedShops.map((s) => s.tenantId);
+  const activeOffers: ClientActiveOfferItem[] =
+    followedIds.length > 0
+      ? await db
           .select({
-            appointmentId: reviews.appointmentId,
-            rating: reviews.rating,
+            id: offPeakPromotions.id,
+            tenantSlug: tenants.slug,
+            tenantName: tenants.name,
+            name: offPeakPromotions.name,
+            discountPercent: offPeakPromotions.discountPercent,
+            startHour: offPeakPromotions.startTime,
+            endHour: offPeakPromotions.endTime,
           })
-          .from(reviews)
-          .where(eq(reviews.clientId, clientRecord.id)),
-        db
-          .select({ pointsDelta: loyaltyTransactions.pointsDelta })
-          .from(loyaltyTransactions)
+          .from(offPeakPromotions)
+          .innerJoin(tenants, eq(offPeakPromotions.tenantId, tenants.id))
           .where(
             and(
-              eq(loyaltyTransactions.tenantId, tenant.id),
-              eq(loyaltyTransactions.clientId, clientRecord.id),
+              inArray(offPeakPromotions.tenantId, followedIds),
+              eq(offPeakPromotions.isActive, true),
             ),
-          ),
-        getClientActiveMembership(tenant.id, clientRecord.id),
-      ])
-    : [[], [], null];
+          )
+      : [];
+
+  // Optional active VIP membership on first linked client record
+  let activeMembership: {
+    planName: string;
+    cutsRemaining: number;
+    currentPeriodEnd: string;
+  } | null = null;
+  for (const rec of clientRecords) {
+    const m = await getClientActiveMembership(rec.tenantId, rec.id);
+    if (m) {
+      activeMembership = {
+        planName: m.planName,
+        cutsRemaining: m.creditsRemaining ?? 0,
+        currentPeriodEnd: m.currentPeriodEnd.toISOString(),
+      };
+      break;
+    }
+  }
 
   const ratingByAppointment = new Map(clientReviews.map((r) => [r.appointmentId, r.rating]));
   const pointsBalance = Math.max(
@@ -96,173 +134,50 @@ export default async function ClientDashboardPage() {
     loyaltyTxs.reduce((acc, t) => acc + t.pointsDelta, 0),
   );
 
-  const upcoming = clientAppointments.filter(
-    (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
-  );
-  const history = clientAppointments.filter(
-    (a) => a.status === "COMPLETED" || a.status === "CANCELLED" || a.status === "NO_SHOW",
+  // Generate QR codes for upcoming appointments
+  const appointmentCards: ClientAppointmentCard[] = await Promise.all(
+    rawAppointments.map(async (a) => {
+      const folio = formatAppointmentFolio(a.manageToken);
+      const isUpcoming =
+        a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS";
+      const qrDataUrl = isUpcoming
+        ? await generateBookingQrDataUrl(buildPublicBookingUrl(a.tenantSlug, a.manageToken))
+        : "";
+      return {
+        id: a.id,
+        tenantSlug: a.tenantSlug,
+        tenantName: a.tenantName,
+        currency: a.currency,
+        locale: a.locale,
+        startsAt: a.startsAt.toISOString(),
+        status: a.status,
+        priceCents: a.priceCents,
+        manageToken: a.manageToken,
+        reviewToken: a.reviewToken,
+        folio,
+        qrDataUrl,
+        barberName: a.barberName,
+        serviceName: a.serviceName,
+        rating: ratingByAppointment.get(a.id) ?? null,
+      };
+    }),
   );
 
   return (
     <DashboardShell
-      title={tenant.name}
-      roleLabel="Cliente"
+      title="Vorantheus Clientes"
+      roleLabel="Cuenta de Cliente"
       userName={session.fullName}
-      publicSlug={tenant.slug}
     >
-      <div className="space-y-8">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="font-serif text-3xl font-semibold">Mi Perfil y Citas</h1>
-            <p className="text-xs text-[#a19d94] mt-1">
-              Gestiona tus reservas, consulta tus puntos acumulados y califica a tu barbero.
-            </p>
-          </div>
-          <Link
-            href={`/b/${tenant.slug}`}
-            className="btn-gold px-5 py-2.5 rounded-md text-sm flex items-center gap-2"
-          >
-            <Plus className="h-4 w-4" />
-            Reservar nueva cita
-          </Link>
-        </div>
-
-        {/* Summary KPIs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="surface-card rounded-lg p-5">
-            <p className="text-xs text-[#a19d94]">Próximas citas</p>
-            <p className="font-serif text-3xl font-semibold mt-1">{upcoming.length}</p>
-          </div>
-          <div className="surface-card rounded-lg p-5">
-            <p className="text-xs text-[#a19d94]">Visitas completadas</p>
-            <p className="font-serif text-3xl font-semibold mt-1">
-              {clientRecord?.visitsCount ?? 0}
-              {clientRecord?.isFrequent && (
-                <span className="ml-2 text-xs font-sans px-2 py-0.5 rounded bg-[#c9a45c]/15 text-[#dfbe7a] border border-[#c9a45c]/30">
-                  Cliente Frecuente
-                </span>
-              )}
-            </p>
-          </div>
-          <div className="surface-card rounded-lg p-5">
-            <p className="text-xs text-[#a19d94] flex items-center gap-1.5">
-              <Gift className="h-3.5 w-3.5 text-[#c9a45c]" />
-              Puntos Vorantheus Club
-            </p>
-            <p className="font-serif text-3xl font-semibold text-[#c9a45c] mt-1">
-              {pointsBalance} pts
-            </p>
-          </div>
-        </div>
-
-        {activeMembership && (
-          <section className="rounded-xl border border-[#c9a45c]/35 bg-[#c9a45c]/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <p className="text-xs uppercase tracking-[0.18em] text-[#c9a45c] font-semibold flex items-center gap-1.5">
-                <Crown className="h-4 w-4" />
-                Membresía Club VIP Activa
-              </p>
-              <h2 className="font-serif text-2xl font-semibold text-[#f4f1ea] mt-1">
-                {activeMembership.planName}
-              </h2>
-              <p className="text-xs text-[#dfbe7a] mt-1">
-                {activeMembership.isUnlimited
-                  ? "Usos ilimitados incluidos este mes"
-                  : `${activeMembership.creditsRemaining ?? 0} de ${activeMembership.includedCredits ?? 0} usos restantes`}{" "}
-                · Próxima renovación:{" "}
-                {activeMembership.currentPeriodEnd.toLocaleDateString(tenant.locale)} (
-                {activeMembership.autoRenew ? "Auto-renovación activa" : "Sin renovación automática"})
-              </p>
-            </div>
-            <div className="text-right shrink-0">
-              <span className="font-serif text-2xl font-semibold text-[#c9a45c]">
-                {formatCurrency(activeMembership.priceCents, tenant.currency, tenant.locale)}
-              </span>
-              <span className="block text-[11px] text-[#a19d94]">mensual</span>
-            </div>
-          </section>
-        )}
-
-        {/* Upcoming Appointments */}
-        <section className="surface-card rounded-xl p-6 space-y-4">
-          <h2 className="font-serif text-2xl font-semibold flex items-center gap-2">
-            <Calendar className="h-5 w-5 text-[#c9a45c]" />
-            Próximas Citas
-          </h2>
-          {upcoming.length === 0 ? (
-            <p className="text-sm text-[#a19d94]">No tienes citas próximas agendadas.</p>
-          ) : (
-            <div className="space-y-3">
-              {upcoming.map((appt) => (
-                <div
-                  key={appt.id}
-                  className="rounded-lg border border-white/[0.08] bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div>
-                    <p className="font-medium text-[#f4f1ea]">
-                      {appt.serviceName} · <span className="text-[#c9a45c]">{appt.barberName}</span>
-                    </p>
-                    <p className="text-xs text-[#a19d94] mt-0.5">
-                      {appt.startsAt.toLocaleString(tenant.locale)} ·{" "}
-                      {formatCurrency(appt.priceCents, tenant.currency, tenant.locale)}
-                    </p>
-                  </div>
-                  <Link
-                    href={`/b/${tenant.slug}/booking/${appt.manageToken}`}
-                    className="btn-ghost px-3.5 py-2 rounded-md text-xs font-medium"
-                  >
-                    Reprogramar / Cancelar
-                  </Link>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* History & Reviews */}
-        <section className="surface-card rounded-xl p-6 space-y-4">
-          <h2 className="font-serif text-2xl font-semibold">Historial y Calificaciones</h2>
-          {history.length === 0 ? (
-            <p className="text-sm text-[#a19d94]">Aún no tienes citas en tu historial.</p>
-          ) : (
-            <div className="divide-y divide-white/[0.06]">
-              {history.map((appt) => {
-                const rated = ratingByAppointment.get(appt.id);
-                return (
-                  <div
-                    key={appt.id}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <p className="text-sm font-medium text-[#f4f1ea]">
-                        {appt.serviceName} con {appt.barberName}
-                      </p>
-                      <p className="text-xs text-[#a19d94] mt-0.5">
-                        {appt.startsAt.toLocaleString(tenant.locale)} · {appt.status}
-                      </p>
-                    </div>
-                    <div>
-                      {rated ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#dfbe7a]">
-                          <Star className="h-3.5 w-3.5 fill-[#c9a45c] text-[#c9a45c]" />
-                          Calificada ({rated}/5)
-                        </span>
-                      ) : appt.status === "COMPLETED" ? (
-                        <Link
-                          href={`/b/${tenant.slug}/review/${appt.reviewToken}`}
-                          className="btn-gold px-3.5 py-1.5 rounded-md text-xs"
-                        >
-                          Calificar cita
-                        </Link>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </div>
+      <ClientPortalClient
+        userName={session.fullName}
+        appointments={appointmentCards}
+        initialFollowedShops={followedShops}
+        initialNotifications={notifications}
+        activeOffers={activeOffers}
+        pointsBalance={pointsBalance}
+        activeMembership={activeMembership}
+      />
     </DashboardShell>
   );
 }
