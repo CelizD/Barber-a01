@@ -15,6 +15,9 @@ export async function GET(
   return new NextResponse(data.receipt.xmlContent, {
     status: 200,
     headers: {
+      "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow",
       "Content-Type": "application/xml; charset=utf-8",
       "Content-Disposition": `attachment; filename="CFDI-${data.receipt.folio}.xml"`,
     },

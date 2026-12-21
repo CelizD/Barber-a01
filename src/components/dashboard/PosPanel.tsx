@@ -9,6 +9,7 @@ import type { ProductWithAlert } from "@/modules/inventory/service";
 interface SaleRow {
   id: string;
   paymentMethod: string;
+  paymentStatus: string;
   paymentLinkUrl: string | null;
   serviceSubtotalCents: number;
   productsSubtotalCents: number;
@@ -92,7 +93,7 @@ export function PosPanel({
     setAppointmentId(id);
     const appt = chargeableAppointments.find((a) => a.id === id);
     if (appt) {
-      setServiceAmount(String(Math.round(appt.priceCents / 100)));
+      setServiceAmount((appt.priceCents / 100).toFixed(2));
     }
   }
 
@@ -179,7 +180,7 @@ export function PosPanel({
       setVoucherPreview(null);
       setVoucherError(null);
       setNotes("");
-      setFeedback("Cobro registrado, comisión calculada e inventario actualizado.");
+      setFeedback(data.sale.paymentStatus === "PENDING_LINK" ? "Enlace generado. Venta pendiente de confirmación del pago." : "Cobro registrado, comisión calculada e inventario actualizado.");
       onDataChanged();
     } finally {
       setBusy(false);
@@ -308,6 +309,7 @@ export function PosPanel({
                 min={0}
                 step="1"
                 value={serviceAmount}
+                readOnly={Boolean(appointmentId)}
                 onChange={(e) => setServiceAmount(e.target.value)}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
               />
@@ -503,6 +505,7 @@ export function PosPanel({
                     <span className="px-2 py-0.5 rounded bg-white/[0.05] border border-white/10">
                       {s.paymentMethod}
                     </span>
+                    {s.paymentStatus === "PENDING_LINK" && <div className="mt-1 text-amber-300">Pago pendiente</div>}
                   </td>
                   <td className="py-3 px-4">
                     {formatCurrency(

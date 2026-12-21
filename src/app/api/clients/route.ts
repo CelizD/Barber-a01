@@ -12,7 +12,7 @@ const patchClientSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -29,7 +29,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });

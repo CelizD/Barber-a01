@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import QRCode from "qrcode";
 import { db } from "@/db";
 import {
@@ -285,8 +285,8 @@ export async function issueSaleReceipt(params: {
     .where(and(eq(posSales.id, params.posSaleId), eq(posSales.tenantId, params.tenantId)))
     .limit(1);
 
-  if (!sale) {
-    throw new ReceiptError("Venta POS no encontrada para emitir comprobante");
+  if (!sale || sale.paymentStatus !== "PAID") {
+    throw new ReceiptError("Venta POS no encontrada o pendiente de pago");
   }
 
   const [tenant] = await db
@@ -300,7 +300,7 @@ export async function issueSaleReceipt(params: {
   }
 
   const [saleLines, fiscalProfileRow, clientRow] = await Promise.all([
-    db.select().from(posSaleItems).where(eq(posSaleItems.saleId, sale.id)),
+    db.select().from(posSaleItems).where(and(eq(posSaleItems.saleId, sale.id), eq(posSaleItems.tenantId, params.tenantId))),
     db
       .select()
       .from(tenantFiscalProfiles)
@@ -311,11 +311,13 @@ export async function issueSaleReceipt(params: {
       ? db
           .select()
           .from(clients)
-          .where(eq(clients.id, sale.clientId))
+          .where(and(eq(clients.id, sale.clientId), eq(clients.tenantId, params.tenantId)))
           .limit(1)
           .then((rows) => rows[0] ?? null)
       : Promise.resolve(null),
   ]);
+
+  if (sale.clientId && !clientRow) throw new ReceiptError("Cliente de la venta no válido");
 
   if (params.receiptType === "CFDI_4_0" && !fiscalProfileRow) {
     throw new ReceiptError(
@@ -342,17 +344,15 @@ export async function issueSaleReceipt(params: {
 
   // Compute folio and increment counter
   const serie = fiscalProfileRow?.serie || "VRN";
-  let folioNum = 1;
+  let folioNumberPadded = randomBytes(8).toString("hex").toUpperCase();
   if (fiscalProfileRow) {
-    folioNum = fiscalProfileRow.nextFolio;
-    await db
-      .update(tenantFiscalProfiles)
-      .set({ nextFolio: fiscalProfileRow.nextFolio + 1, updatedAt: new Date() })
-      .where(eq(tenantFiscalProfiles.id, fiscalProfileRow.id));
-  } else {
-    folioNum = Math.floor(1000 + Math.random() * 9000);
+    const [counter] = await db.update(tenantFiscalProfiles)
+      .set({ nextFolio: sql`${tenantFiscalProfiles.nextFolio} + 1`, updatedAt: new Date() })
+      .where(and(eq(tenantFiscalProfiles.id, fiscalProfileRow.id), eq(tenantFiscalProfiles.tenantId, params.tenantId)))
+      .returning({ nextFolio: tenantFiscalProfiles.nextFolio });
+    if (!counter) throw new ReceiptError("Perfil fiscal no disponible");
+    folioNumberPadded = String(counter.nextFolio - 1).padStart(4, "0");
   }
-  const folioNumberPadded = String(folioNum).padStart(4, "0");
   const folio = `${serie}-${folioNumberPadded}`;
 
   const taxableGrossCents = Math.max(0, sale.totalCents - sale.tipCents);
@@ -421,7 +421,7 @@ export async function issueSaleReceipt(params: {
     });
   }
 
-  const shareToken = `rcp_${randomBytes(14).toString("hex")}`;
+  const shareToken = `rcp_${randomBytes(24).toString("hex")}`;
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";
   const receiptUrl = `${appUrl}/receipt/${shareToken}`;
 
@@ -504,13 +504,14 @@ export async function issueSaleReceipt(params: {
 
 export async function listTenantReceipts(tenantId: string): Promise<ReceiptListItem[]> {
   const rows = await db
-    .select()
+    .select({ receipt: saleReceipts })
     .from(saleReceipts)
-    .where(eq(saleReceipts.tenantId, tenantId))
+    .innerJoin(posSales, and(eq(saleReceipts.posSaleId, posSales.id), eq(saleReceipts.tenantId, posSales.tenantId)))
+    .where(and(eq(saleReceipts.tenantId, tenantId), eq(posSales.paymentStatus, "PAID")))
     .orderBy(desc(saleReceipts.createdAt))
     .limit(80);
 
-  return rows.map((r) => ({
+  return rows.map(({ receipt: r }) => ({
     id: r.id,
     posSaleId: r.posSaleId,
     receiptType: r.receiptType,
@@ -533,6 +534,7 @@ export async function listTenantReceipts(tenantId: string): Promise<ReceiptListI
 }
 
 export async function getReceiptByShareToken(shareToken: string) {
+  if (!/^rcp_[a-f0-9]{28,48}$/.test(shareToken)) return null;
   const [receipt] = await db
     .select()
     .from(saleReceipts)
@@ -551,10 +553,10 @@ export async function getReceiptByShareToken(shareToken: string) {
     db
       .select()
       .from(posSales)
-      .where(eq(posSales.id, receipt.posSaleId))
+      .where(and(eq(posSales.id, receipt.posSaleId), eq(posSales.tenantId, receipt.tenantId), eq(posSales.paymentStatus, "PAID")))
       .limit(1)
       .then((rows) => rows[0] ?? null),
-    db.select().from(posSaleItems).where(eq(posSaleItems.saleId, receipt.posSaleId)),
+    db.select().from(posSaleItems).where(and(eq(posSaleItems.saleId, receipt.posSaleId), eq(posSaleItems.tenantId, receipt.tenantId))),
     getTenantFiscalProfile(receipt.tenantId),
   ]);
 
@@ -565,7 +567,7 @@ export async function getReceiptByShareToken(shareToken: string) {
     const [barber] = await db
       .select({ displayName: barbers.displayName })
       .from(barbers)
-      .where(eq(barbers.id, sale.barberId))
+      .where(and(eq(barbers.id, sale.barberId), eq(barbers.tenantId, receipt.tenantId)))
       .limit(1);
     barberName = barber?.displayName ?? null;
   }
@@ -611,14 +613,14 @@ export async function getReceiptByShareToken(shareToken: string) {
       locale: tenant.locale,
       currency: tenant.currency,
     },
-    fiscalProfile,
+    fiscalProfile: fiscalProfile ? { rfc: fiscalProfile.rfc, razonSocial: fiscalProfile.razonSocial, regimenFiscal: fiscalProfile.regimenFiscal, postalCode: fiscalProfile.postalCode } : null,
     sale: {
       paymentMethod: sale.paymentMethod,
       serviceSubtotalCents: sale.serviceSubtotalCents,
       productsSubtotalCents: sale.productsSubtotalCents,
       tipCents: sale.tipCents,
       totalCents: sale.totalCents,
-      notes: sale.notes,
+      notes: null, // Internal POS notes are not part of public receipts.
       barberName,
       items: saleLines.map((l) => ({
         name: l.productNameSnapshot,

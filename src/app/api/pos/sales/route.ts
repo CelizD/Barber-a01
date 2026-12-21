@@ -14,7 +14,7 @@ const createSaleSchema = z.object({
   appointmentId: z.string().uuid().optional().nullable(),
   barberId: z.string().uuid().optional().nullable(),
   clientId: z.string().uuid().optional().nullable(),
-  serviceSubtotalCents: z.number().int().min(0).optional(),
+  serviceSubtotalCents: z.number().int().min(0).max(2147483647).optional(),
   items: z
     .array(
       z.object({
@@ -22,15 +22,15 @@ const createSaleSchema = z.object({
         quantity: z.number().int().min(1).max(100),
       }),
     )
-    .optional(),
-  tipCents: z.number().int().min(0).default(0),
+    .max(100).optional(),
+  tipCents: z.number().int().min(0).max(2147483647).default(0),
   paymentMethod: z.enum(["CASH", "CARD", "PAYMENT_LINK"]),
   voucherCode: z.string().max(32).optional().nullable(),
   notes: z.string().max(400).optional(),
 });
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -45,7 +45,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });

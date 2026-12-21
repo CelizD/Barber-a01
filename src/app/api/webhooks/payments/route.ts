@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
@@ -106,14 +106,16 @@ async function processVerifiedPaymentEvent(params: {
       if (row.currency.toUpperCase() !== normalizedCurrency) {
         throw new WebhookValidationError("Moneda de venta POS no coincide", 422);
       }
-      if (params.paidAmountCents < row.sale.totalCents) {
-        throw new WebhookValidationError("Monto pagado menor al total de la venta POS", 422);
+      if (row.sale.paymentMethod !== "PAYMENT_LINK") throw new WebhookValidationError("Venta sin enlace de pago", 422);
+      if (params.paidAmountCents !== row.sale.totalCents) {
+        throw new WebhookValidationError("Monto pagado no coincide con el total de la venta POS", 422);
       }
 
-      await tx
-        .update(posSales)
-        .set({ paymentStatus: "PAID" })
-        .where(eq(posSales.id, row.sale.id));
+      await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, row.sale.tenantId)).for("update");
+      const [paid] = await tx.update(posSales).set({ paymentStatus: "PAID" })
+        .where(and(eq(posSales.id, row.sale.id), eq(posSales.tenantId, row.sale.tenantId), eq(posSales.paymentStatus, "PENDING_LINK"))).returning({ id: posSales.id });
+      await tx.update(paymentWebhookEvents).set({ processedAt: new Date() }).where(eq(paymentWebhookEvents.id, inserted[0].id));
+      if (!paid) return { duplicate: false, settled: false };
     } else if (params.referenceType === "saas_invoice") {
       const [inv] = await tx
         .select()
@@ -199,7 +201,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Evento Stripe sin id" }, { status: 400 });
     }
 
-    if (event.type === "checkout.session.completed") {
+    if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
       const obj = event.data?.object;
       if (obj?.payment_status !== "paid") {
         return NextResponse.json({

@@ -102,6 +102,7 @@ interface ReviewRow {
 interface SaleRow {
   id: string;
   paymentMethod: string;
+  paymentStatus: string;
   paymentLinkUrl: string | null;
   serviceSubtotalCents: number;
   productsSubtotalCents: number;
@@ -979,7 +980,7 @@ export function OwnerDashboardClient({
         <BillingReceiptsPanel
           currency={tenant.currency}
           locale={tenant.locale}
-          sales={initialSales}
+          sales={initialSales.filter((sale) => sale.paymentStatus === "PAID")}
           initialFiscalProfile={initialFiscalProfile}
           initialReceipts={initialReceipts}
         />

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq, or } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { clients, users } from "@/db/schema";
+import { users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
 import { attachSessionCookie, recordUserSession } from "@/lib/auth/session";
@@ -29,7 +29,6 @@ export async function POST(request: Request) {
 
     const email = parsed.data.email.trim().toLowerCase();
     const fullName = parsed.data.fullName.trim();
-    const phone = parsed.data.phone?.trim() || "";
 
     const [existing] = await db
       .select({ id: users.id })
@@ -56,15 +55,8 @@ export async function POST(request: Request) {
       })
       .returning();
 
-    // Automatically link any existing barbershop client records matching this email or phone
-    const matchCondition = phone
-      ? or(eq(clients.email, email), eq(clients.phone, phone))
-      : eq(clients.email, email);
-    await db
-      .update(clients)
-      .set({ userId: created.id })
-      .where(matchCondition);
-
+    // Contact information provided at sign-up is not proof of ownership of existing CRM history.
+    // Historical linking must use a separately verified claim flow.
     await createClientNotification({
       userId: created.id,
       title: "¡Bienvenido a Vorantheus Clientes!",
