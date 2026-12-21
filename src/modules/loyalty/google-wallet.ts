@@ -133,26 +133,50 @@ export class GoogleWalletProvider implements WalletProvider {
         uris: [{ uri: this.c.url, description: "Saldo y canje actualizados", id: "portal" }],
       },
     };
+    const resourceUrl = objectUrl + "/" + encodeURIComponent(id);
     const patch = () =>
-      this.call(objectUrl + "/" + encodeURIComponent(id), {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify(mutable),
-      });
-    let res = await patch();
-    if (res.status === 404) {
-      if (s.state === "INACTIVE") return;
-      res = await this.call(objectUrl, {
+      this.call(resourceUrl, { method: "PATCH", headers, body: JSON.stringify(mutable) });
+    const create = () =>
+      this.call(objectUrl, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...mutable, id, classId: this.c.classId, accountId: id }),
       });
+    // Google documents lowercase legacy aliases for ACTIVE and INACTIVE.
+    // Never persist response bodies, tokens, QR values or customer identifiers in the queue errors.
+    const validate = async (res: Response): Promise<string | null> => {
+      const result = await res.json().catch(() => null);
+      if (!result || typeof result !== "object") return "INVALID_JSON";
+      if (typeof result.id !== "string") return "MISSING_ID";
+      if (result.id !== id) return "ID_MISMATCH";
+      if (typeof result.state !== "string") return "MISSING_STATE";
+      if (result.state !== s.state && result.state !== s.state.toLowerCase()) return "STATE_MISMATCH";
+      if (result.classId !== this.c.classId) return "CLASS_MISMATCH";
+      if (result.loyaltyPoints?.balance?.int !== mutable.loyaltyPoints.balance.int) return "BALANCE_MISMATCH";
+      if (result.barcode?.value !== mutable.barcode.value) return "BARCODE_MISMATCH";
+      return null;
+    };
+    let res = await patch();
+    if (res.status === 404) {
+      if (s.state === "INACTIVE") return;
+      res = await create();
       if (res.status === 409) res = await patch();
     }
     if (!res.ok) throw httpError(res.status);
-    const result = await res.json().catch(() => null);
-    if (result?.id !== id || result?.state !== s.state)
-      throw new GoogleSyncError("INVALID_OBJECT_RESPONSE", true);
+    const problem = await validate(res);
+    if (!problem) return;
+    console.warn("[google-wallet] object response verification", { status: res.status, code: problem });
+    // A successful write with a partial response may have committed remotely.
+    // Read the same deterministic ID before considering another insert.
+    let actual = await this.call(resourceUrl, { method: "GET", headers });
+    if (actual.status === 404) {
+      if (s.state === "INACTIVE") return;
+      actual = await create();
+      if (actual.status === 409) actual = await patch();
+    }
+    if (!actual.ok) throw httpError(actual.status);
+    const verification = await validate(actual);
+    if (verification) throw new GoogleSyncError("OBJECT_" + verification, true);
   }
 }
 export async function saveGoogleLink(c: GoogleConfig, objectId: string) {
@@ -178,7 +202,9 @@ export async function registerGoogleCard(s: SessionPayload, p: Scope, c: GoogleC
       SELECT tenant_id,client_id,${s.sub}::uuid,id,${c.issuer},${c.classId} FROM public.loyalty_wallet_cards
       WHERE id=${card}::uuid AND tenant_id=${p.tenantId}::uuid AND client_id=${p.clientId}::uuid
       ON CONFLICT(card_id,user_id,issuer_id) DO UPDATE SET
-        next_attempt_at=CASE WHEN loyalty_google_sync.status='SYNCED' AND loyalty_google_sync.last_synced_at < now()-interval '1 minute' THEN now() ELSE loyalty_google_sync.next_attempt_at END
+        status=CASE WHEN loyalty_google_sync.status='FAILED' AND loyalty_google_sync.last_error='INVALID_OBJECT_RESPONSE' THEN 'PENDING' ELSE loyalty_google_sync.status END,
+        attempts=CASE WHEN loyalty_google_sync.status='FAILED' AND loyalty_google_sync.last_error='INVALID_OBJECT_RESPONSE' THEN 0 ELSE loyalty_google_sync.attempts END,
+        next_attempt_at=CASE WHEN (loyalty_google_sync.status='FAILED' AND loyalty_google_sync.last_error='INVALID_OBJECT_RESPONSE') OR (loyalty_google_sync.status='SYNCED' AND loyalty_google_sync.last_synced_at < now()-interval '1 minute') THEN now() ELSE loyalty_google_sync.next_attempt_at END
       RETURNING id,class_id`);
     if (!r.rows[0] || r.rows[0].class_id !== c.classId)
       throw new GrowthError("Clase Wallet modificada; contacta a soporte");
