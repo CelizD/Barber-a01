@@ -2,98 +2,40 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { users } from "@/db/schema";
-import { attachSessionCookie, getSession, requireRole } from "@/lib/auth/session";
-import { signSessionToken } from "@/lib/auth/jwt";
-import { recordAuditLog } from "@/lib/audit";
+import { tenants, users } from "@/db/schema";
+import { getActiveImpersonationParent } from "@/lib/auth/session";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { HANDOFF_SECONDS, isJson, issueHandoff, proofSchema, requestMatches, supportOrigins } from "@/lib/security/support-handoff";
 
-const startSchema = z.object({
-  tenantId: z.string().uuid(),
-});
-
-export async function POST(request: Request) {
-  const auth = await requireRole(["SUPER_ADMIN"]);
-  if ("error" in auth) return auth.error;
-
-  const body = await request.json();
-  const parsed = startSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "tenantId inválido" }, { status: 400 });
-  }
-
-  const [targetOwner] = await db
-    .select()
-    .from(users)
-    .where(and(eq(users.tenantId, parsed.data.tenantId), eq(users.role, "OWNER")))
-    .limit(1);
-
-  if (!targetOwner) {
-    return NextResponse.json(
-      { error: "No se encontró un dueño activo para esta barbería" },
-      { status: 404 },
-    );
-  }
-
-  const token = await signSessionToken({
-    sub: targetOwner.id,
-    email: targetOwner.email,
-    fullName: targetOwner.fullName,
-    role: "OWNER",
-    tenantId: targetOwner.tenantId,
-    twoFactorVerified: true,
-    impersonatedByAdminId: auth.session.sub,
-    impersonatedByAdminEmail: auth.session.email,
-  });
-
-  await recordAuditLog({
-    tenantId: targetOwner.tenantId,
-    actorUserId: auth.session.sub,
-    action: "SUPPORT_IMPERSONATION_STARTED",
-    entityType: "user",
-    entityId: targetOwner.id,
-    metadata: { targetEmail: targetOwner.email },
-  });
-
-  const res = NextResponse.json({ ok: true, redirectTo: "/dashboard/owner" });
-  attachSessionCookie(res, token);
-  return res;
+const startSchema = z.object({ tenantId: z.string().uuid(), codeChallenge: proofSchema });
+function reply(body: object, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function DELETE() {
-  const session = await getSession();
-  if (!session || !session.impersonatedByAdminId) {
-    return NextResponse.json({ error: "No hay sesión de soporte activa" }, { status: 400 });
-  }
+export async function POST(request: Request) {
+  const origins = supportOrigins();
+  if (!origins) return reply({ error: "Acceso asistido no configurado" }, 503);
+  if (!requestMatches(request, origins.staff, origins.staff)) return reply({ error: "Origen no autorizado" }, 403);
+  const auth = await requireStaffPermission("tenants:impersonate");
+  if ("error" in auth) return auth.error;
+  if (!isJson(request)) return reply({ error: "Se requiere JSON" }, 415);
+  const parsed = startSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return reply({ error: "Solicitud inválida" }, 400);
+  const { jti, exp } = auth.session;
+  const parentExpiry = jti ? await getActiveImpersonationParent(auth.session.sub, jti) : null;
+  if (!jti || !exp || !parentExpiry) return reply({ error: "Vuelve a iniciar sesión Staff con 2FA." }, 403);
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = Math.min(exp, Math.floor(parentExpiry.getTime() / 1000), now + HANDOFF_SECONDS);
+  if (expiresAt <= now) return reply({ error: "Sesión Staff expirada" }, 403);
 
-  const [adminUser] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, session.impersonatedByAdminId))
-    .limit(1);
-
-  if (!adminUser || adminUser.role !== "SUPER_ADMIN") {
-    return NextResponse.json({ error: "Administrador original no válido" }, { status: 403 });
-  }
-
-  const token = await signSessionToken({
-    sub: adminUser.id,
-    email: adminUser.email,
-    fullName: adminUser.fullName,
-    role: "SUPER_ADMIN",
-    tenantId: null,
-    twoFactorVerified: true,
-  });
-
-  await recordAuditLog({
-    tenantId: session.tenantId,
-    actorUserId: adminUser.id,
-    action: "SUPPORT_IMPERSONATION_ENDED",
-    entityType: "user",
-    entityId: session.sub,
-    metadata: { restoredAdmin: adminUser.email },
-  });
-
-  const res = NextResponse.json({ ok: true, redirectTo: "/dashboard/admin" });
-  attachSessionCookie(res, token);
-  return res;
+  const [owner] = await db.select({ id: users.id }).from(users)
+    .innerJoin(tenants, eq(users.tenantId, tenants.id))
+    .where(and(eq(users.tenantId, parsed.data.tenantId), eq(users.role, "OWNER"), eq(users.isActive, true), eq(tenants.status, "ACTIVE")))
+    .orderBy(users.id).limit(1);
+  if (!owner) return reply({ error: "No se encontró un dueño activo para esta barbería" }, 404);
+  const grant = await issueHandoff({
+    sub: auth.session.sub, ownerId: owner.id, tenantId: parsed.data.tenantId,
+    parentJti: jti, parentExp: exp, codeChallenge: parsed.data.codeChallenge,
+  }, origins, expiresAt);
+  return reply({ grant, exchangeUrl: origins.saas + "/api/auth/support/handoff", expiresAt });
 }

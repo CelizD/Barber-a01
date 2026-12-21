@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isSupportMutationBlocked } from "@/lib/security/support-policy";
 import { evaluateHostRoutePolicy } from "@/lib/security/hosts";
 import {
   isStaffGateEnabled,
@@ -64,6 +65,10 @@ export async function middleware(request: NextRequest) {
       : new URL(decision.location, request.url);
     const res = NextResponse.redirect(target, 307);
     return decision.isStaff ? applyStaffSecurityHeaders(res) : res;
+  }
+
+  if (isSupportMutationBlocked(request.cookies.get("vorantheus_session")?.value, request.method, pathname)) {
+    return NextResponse.json({ error: "Los cambios están bloqueados durante el acceso asistido" }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
 
   const res = NextResponse.next();

@@ -2,7 +2,8 @@ import { redirect } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs, globalSettings, tenants } from "@/db/schema";
-import { getSession } from "@/lib/auth/session";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { STAFF_ROLE_PERMISSIONS } from "@/lib/security/staff-permissions";
 import {
   getGlobalSaasMetrics,
   listAllUsersWithTenant,
@@ -14,29 +15,35 @@ import { AdminDashboardClient } from "@/components/dashboard/AdminDashboardClien
 export const dynamic = "force-dynamic";
 
 export default async function AdminDashboardPage() {
-  const session = await getSession();
-  if (!session) redirect("/login");
-  if (session.role !== "SUPER_ADMIN" || !session.twoFactorVerified) {
-    redirect("/login");
+  const auth = await requireStaffPermission("overview:read");
+  if ("error" in auth) {
+    if (auth.error.status === 401) redirect("/login");
+    return <DashboardShell title="Acceso Staff restringido" roleLabel="Staff" userName="Operador">
+      <p role="alert">Tu cuenta no tiene un rol Staff autorizado. Contacta al administrador.</p>
+    </DashboardShell>;
   }
+  const { session, staffRole } = auth;
+  const permissions = STAFF_ROLE_PERMISSIONS[staffRole];
+  const canReadBilling = permissions.includes("billing:read");
 
   const [metrics, tenantList, userList, billing, [settings], logs] = await Promise.all([
     getGlobalSaasMetrics(),
     db.select().from(tenants).orderBy(desc(tenants.createdAt)),
-    listAllUsersWithTenant(),
-    listBillingOverview(),
+    permissions.includes("users:read") ? listAllUsersWithTenant() : Promise.resolve([]),
+    canReadBilling ? listBillingOverview() : Promise.resolve({ plans: [], subscriptions: [], invoices: [] }),
     db.select().from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
-    db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(40),
+    permissions.includes("audit:read") ? db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(40) : Promise.resolve([]),
   ]);
 
   return (
     <DashboardShell
       title="Vorantheus SaaS Control"
-      roleLabel="Super Administrador (2FA)"
+      roleLabel={`Staff · ${staffRole} (2FA)`}
       userName={session.fullName}
     >
       <AdminDashboardClient
-        metrics={metrics}
+        staffPermissions={permissions}
+        metrics={canReadBilling ? metrics : { ...metrics, mrrCents: 0, paidInvoicesTotalCents: 0, globalPosVolumeCents: 0 }}
         initialTenants={tenantList.map((t) => ({
           ...t,
           createdAt: t.createdAt.toISOString(),

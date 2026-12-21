@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Activity,
   BarChart3,
@@ -29,6 +28,7 @@ import {
   Users,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import type { StaffPermission } from "@/lib/security/staff-permissions";
 import type { GlobalSaasMetrics } from "@/modules/admin/service";
 import { AdminTwoFactorPanel } from "./AdminTwoFactorPanel";
 import { StaffVouchersPanel } from "./StaffVouchersPanel";
@@ -103,6 +103,7 @@ interface AuditRow {
 }
 
 interface Props {
+  staffPermissions: StaffPermission[];
   metrics: GlobalSaasMetrics;
   initialTenants: TenantRow[];
   initialUsers: UserRow[];
@@ -138,7 +139,30 @@ type AdminTab =
   | "settings"
   | "audit";
 
+const TAB_PERMISSION: Record<AdminTab, StaffPermission> = {
+  overview: "overview:read",
+  tenants: "tenants:read",
+  billing: "billing:read",
+  feature_flags: "billing:read",
+  vouchers: "vouchers:read",
+  affiliates: "vouchers:read",
+  reports: "overview:read",
+  support: "support:read",
+  kb: "overview:read",
+  templates: "overview:read",
+  observability: "infrastructure:read",
+  backups: "infrastructure:read",
+  infrastructure: "overview:read",
+  api_keys: "settings:write",
+  users: "users:read",
+  security_2fa: "security:own",
+  sessions: "security:sessions",
+  settings: "settings:write",
+  audit: "audit:read",
+};
+
 export function AdminDashboardClient({
+  staffPermissions,
   metrics,
   initialTenants,
   initialUsers,
@@ -148,9 +172,9 @@ export function AdminDashboardClient({
   initialGlobalSettings,
   initialAuditLogs,
 }: Props) {
-  const router = useRouter();
   const { setMobileNav } = useDashboardMobileNav();
   const [tab, setTab] = useState<AdminTab>("overview");
+  const canReadBilling = staffPermissions.includes("billing:read");
   const [inspectedTenantId, setInspectedTenantId] = useState<string | null>(null);
   const [tenants, setTenants] = useState(initialTenants);
   const [users, setUsers] = useState(initialUsers);
@@ -162,7 +186,9 @@ export function AdminDashboardClient({
     setMobileNav({
       activeId: tab,
       onSelect: (id) => {
-        setTab(id as AdminTab);
+        const target = id as AdminTab;
+        if (!staffPermissions.includes(TAB_PERMISSION[target])) return;
+        setTab(target);
         if (typeof window !== "undefined") {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -217,10 +243,10 @@ export function AdminDashboardClient({
             { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           ],
         },
-      ],
+      ].map(group => ({ ...group, items: group.items.filter(item => staffPermissions.includes(TAB_PERMISSION[item.id as AdminTab])) })).filter(group => group.items.length > 0),
     });
     return () => setMobileNav(null);
-  }, [tab, setMobileNav]);
+  }, [tab, setMobileNav, staffPermissions]);
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -258,6 +284,7 @@ export function AdminDashboardClient({
     staffLoginUrl: string;
   } | null>(null);
 
+  const [supportBusy, setSupportBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   function generateStrongQuickPassword(prefix = "Vor"): string {
@@ -381,19 +408,35 @@ export function AdminDashboardClient({
   }
 
   async function handleImpersonate(tenantId: string) {
+    if (supportBusy) return;
+    setSupportBusy(true);
     setFeedback(null);
-    const res = await fetch("/api/admin/impersonate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenantId }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setFeedback(data.error ?? "No fue posible iniciar acceso asistido");
-      return;
+    try {
+      const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+      const start = await fetch("/api/admin/impersonate", {
+        method: "POST", headers: { "Content-Type": "application/json" }, referrerPolicy: "strict-origin-when-cross-origin", cache: "no-store",
+        body: JSON.stringify({ tenantId, codeChallenge: challenge }),
+      });
+      const data = await start.json();
+      if (!start.ok) throw new Error(data.error ?? "No fue posible iniciar acceso asistido");
+      const exchange = new URL(data.exchangeUrl);
+      if (exchange.protocol !== "https:" || exchange.pathname !== "/api/auth/support/handoff" || exchange.username || exchange.password || exchange.search || exchange.hash) {
+        throw new Error("Destino de soporte inválido");
+      }
+      const result = await fetch(exchange.href, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        redirect: "error", cache: "no-store", body: JSON.stringify({ grant: data.grant, verifier }),
+      });
+      const response = await result.json();
+      if (!result.ok) throw new Error(response.error ?? "No se pudo abrir el acceso asistido");
+      window.location.assign(new URL("/dashboard/owner", exchange.origin).href);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "No se pudo iniciar acceso asistido");
+    } finally {
+      setSupportBusy(false);
     }
-    router.push(data.redirectTo ?? "/dashboard/owner");
-    router.refresh();
   }
 
   async function handleChangePlan(tenantId: string, planCode: string) {
@@ -463,7 +506,7 @@ export function AdminDashboardClient({
         <div className="py-4 lg:px-4 first:lg:pl-0">
           <p className="text-xs font-medium text-[#86868b]">MRR SaaS</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
-            {formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale)}
+            {canReadBilling ? formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale) : "—"}
           </p>
         </div>
         <div className="py-4 lg:px-4">
@@ -490,11 +533,7 @@ export function AdminDashboardClient({
         <div className="py-4 lg:px-4 last:lg:pr-0">
           <p className="text-xs font-medium text-[#86868b]">GMV POS Global</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#e6c88a] tabular-nums mt-1">
-            {formatCurrency(
-              metrics.globalPosVolumeCents,
-              settings.defaultCurrency,
-              settings.defaultLocale,
-            )}
+            {canReadBilling ? formatCurrency(metrics.globalPosVolumeCents, settings.defaultCurrency, settings.defaultLocale) : "—"}
           </p>
         </div>
       </div>
@@ -521,6 +560,7 @@ export function AdminDashboardClient({
             <button
               type="button"
               onClick={() => setTab("vouchers")}
+              disabled={!staffPermissions.includes("vouchers:write")}
               className="btn-apple-white px-4 py-2 rounded-full text-xs"
             >
               Crear tarjeta / credenciales
@@ -531,13 +571,13 @@ export function AdminDashboardClient({
             <div className="py-4 lg:px-4 first:lg:pl-0">
               <p className="text-[#86868b]">ARR Proyectado (MRR × 12)</p>
               <p className="text-2xl font-semibold text-[#d4b06a] tabular-nums mt-1">
-                {formatCurrency(metrics.mrrCents * 12, settings.defaultCurrency, settings.defaultLocale)}
+                {canReadBilling ? formatCurrency(metrics.mrrCents * 12, settings.defaultCurrency, settings.defaultLocale) : "—"}
               </p>
             </div>
             <div className="py-4 lg:px-4">
               <p className="text-[#86868b]">Pruebas activas (TRIALING)</p>
               <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
-                {subscriptions.filter((s) => s.status === "TRIALING").length}
+                {canReadBilling ? subscriptions.filter((s) => s.status === "TRIALING").length : "—"}
               </p>
             </div>
             <div className="py-4 lg:px-4">
@@ -551,7 +591,7 @@ export function AdminDashboardClient({
             <div className="py-4 lg:px-4 last:lg:pr-0">
               <p className="text-[#86868b]">Facturas emitidas</p>
               <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
-                {invoices.length}
+                {canReadBilling ? invoices.length : "—"}
               </p>
             </div>
           </div>
@@ -654,6 +694,7 @@ export function AdminDashboardClient({
                     <button
                       type="button"
                       onClick={() => handleImpersonate(t.id)}
+                      disabled={supportBusy}
                       className="btn-ghost px-2.5 py-1 rounded-full text-xs text-[#dfbe7a] flex items-center gap-1"
                     >
                       <Headphones className="h-3.5 w-3.5" />

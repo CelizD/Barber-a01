@@ -14,7 +14,7 @@ import {
   tenants,
   users,
 } from "@/db/schema";
-import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { hasStaffPermission, requireStaffPermission } from "@/lib/security/staff-rbac";
 import { revokeAllUserSessions } from "@/lib/auth/session";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -30,6 +30,8 @@ export async function GET(
   const auth = await requireStaffPermission("tenants:read");
   if ("error" in auth) return auth.error;
 
+  const canReadBilling = hasStaffPermission(auth.staffRole, "billing:read");
+  const canReadAudit = hasStaffPermission(auth.staffRole, "audit:read");
   const { id } = await context.params;
   const [tenant] = await db.select().from(tenants).where(eq(tenants.id, id)).limit(1);
   if (!tenant) {
@@ -56,7 +58,7 @@ export async function GET(
       .where(eq(appointments.tenantId, id))
       .orderBy(desc(appointments.createdAt))
       .limit(15),
-    db
+    canReadBilling ? db
       .select({
         id: saasSubscriptions.id,
         status: saasSubscriptions.status,
@@ -70,19 +72,19 @@ export async function GET(
       .from(saasSubscriptions)
       .innerJoin(saasPlans, eq(saasSubscriptions.planId, saasPlans.id))
       .where(eq(saasSubscriptions.tenantId, id))
-      .limit(1),
-    db
+      .limit(1) : Promise.resolve([]),
+    canReadBilling ? db
       .select()
       .from(saasInvoices)
       .where(eq(saasInvoices.tenantId, id))
       .orderBy(desc(saasInvoices.issuedAt))
-      .limit(10),
-    db
+      .limit(10) : Promise.resolve([]),
+    canReadAudit ? db
       .select()
       .from(auditLogs)
       .where(eq(auditLogs.tenantId, id))
       .orderBy(desc(auditLogs.createdAt))
-      .limit(20),
+      .limit(20) : Promise.resolve([]),
   ]);
 
   return NextResponse.json({
@@ -145,6 +147,7 @@ export async function POST(
   }
 
   if (parsed.data.action === "extend_trial") {
+    if (!hasStaffPermission(auth.staffRole, "billing:write")) return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
     const [sub] = await db
       .select()
       .from(saasSubscriptions)

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { userSessions } from "@/db/schema";
@@ -61,10 +61,12 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ ok: true, revokedCount: count });
   }
 
-  await revokeSessionToken({
-    jti: parsed.data.jti,
-    userId: auth.session.sub,
-  });
+  const [owned] = await db.select({ jti: userSessions.jti, expiresAt: userSessions.expiresAt })
+    .from(userSessions)
+    .where(and(eq(userSessions.jti, parsed.data.jti), eq(userSessions.userId, auth.session.sub)))
+    .limit(1);
+  if (!owned) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+  await revokeSessionToken({ jti: owned.jti, userId: auth.session.sub, exp: Math.floor(owned.expiresAt.getTime() / 1000) });
   await recordAuditLog({
     actorUserId: auth.session.sub,
     action: "STAFF_SESSION_REVOKED",
@@ -90,10 +92,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
-  await db
+  const [updated] = await db
     .update(userSessions)
     .set({ isTrusted: parsed.data.isTrusted })
-    .where(eq(userSessions.id, parsed.data.id));
+    .where(and(eq(userSessions.id, parsed.data.id), eq(userSessions.userId, auth.session.sub)))
+    .returning({ id: userSessions.id });
+  if (!updated) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
 
   await recordAuditLog({
     actorUserId: auth.session.sub,

@@ -22,7 +22,7 @@ const patchSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireStaffPermission("tenants:read");
+  const auth = await requireStaffPermission("support:read");
   if ("error" in auth) return auth.error;
 
   const rows = await db
@@ -93,7 +93,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireStaffPermission("tenants:read");
+  const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
   const body = await request.json();
@@ -140,7 +140,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireStaffPermission("tenants:read");
+  const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
   const body = await request.json();

@@ -25,7 +25,7 @@ const postSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireStaffPermission("overview:read");
+  const auth = await requireStaffPermission("infrastructure:read");
   if ("error" in auth) return auth.error;
 
   const t0 = Date.now();

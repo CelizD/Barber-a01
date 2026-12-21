@@ -1,7 +1,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, gt, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
+import { hasStaffPermission, resolveStaffRole } from "@/lib/security/staff-permissions";
 import { db } from "@/db";
 import { revokedSessions, tenants, users, userSessions, type UserRole } from "@/db/schema";
 import {
@@ -137,6 +138,33 @@ export async function isSessionIdentityCurrent(session: SessionPayload): Promise
   return current.tenantId !== null && current.tenantStatus === "ACTIVE";
 }
 
+// Support access is bounded by a live, MFA-enrolled operator and their original session.
+export async function getActiveImpersonationParent(adminId: string, jti: string): Promise<Date | null> {
+  if (!z.string().uuid().safeParse(adminId).success || !jti) return null;
+  const [parent] = await db.select({
+    expiresAt: userSessions.expiresAt, staffRole: users.staffRole,
+  }).from(userSessions).innerJoin(users, eq(userSessions.userId, users.id))
+    .where(and(
+      eq(userSessions.jti, jti), eq(userSessions.userId, adminId),
+      isNull(userSessions.revokedAt), gt(userSessions.expiresAt, new Date()),
+      eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true),
+      eq(users.totpEnabled, true), isNull(users.tenantId),
+    )).limit(1);
+  const staffRole = resolveStaffRole(parent?.staffRole);
+  if (!parent || !staffRole || !hasStaffPermission(staffRole, "tenants:impersonate") ||
+      await isSessionRevoked(jti)) return null;
+  return parent.expiresAt;
+}
+
+export async function isImpersonationCurrent(session: SessionPayload): Promise<boolean> {
+  if (!session.impersonatedByAdminId) return !session.impersonatedByAdminJti;
+  if (session.role !== "OWNER" || !session.tenantId || !session.jti ||
+      !session.exp || session.exp <= Date.now() / 1000 ||
+      !session.impersonatedByAdminJti || session.impersonatedByAdminJti === session.jti) return false;
+  const expiry = await getActiveImpersonationParent(session.impersonatedByAdminId, session.impersonatedByAdminJti);
+  return !!expiry && session.exp <= Math.floor(expiry.getTime() / 1000);
+}
+
 export async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -147,6 +175,7 @@ export async function getSession(): Promise<SessionPayload | null> {
     return null;
   }
   if (!(await isSessionIdentityCurrent(session))) return null;
+  if (!(await isImpersonationCurrent(session))) return null;
   return session;
 }
 
@@ -163,13 +192,13 @@ function shouldUseSecureCookies(): boolean {
   return (process.env.APP_URL ?? "").startsWith("https://");
 }
 
-export function attachSessionCookie(response: NextResponse, token: string): void {
+export function attachSessionCookie(response: NextResponse, token: string, maxAgeSeconds = 60 * 60 * 24 * 7): void {
   response.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: shouldUseSecureCookies(),
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: maxAgeSeconds,
   });
 }
 
