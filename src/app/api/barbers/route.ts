@@ -15,6 +15,7 @@ import {
 import { requireRole } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
 import { recordAuditLog } from "@/lib/audit";
+import { getTenantOpeningHours } from "@/modules/schedules/service";
 
 const createBarberSchema = z.object({
   displayName: z.string().min(2).max(120),
@@ -168,14 +169,15 @@ export async function POST(request: Request) {
     .from(services)
     .where(and(eq(services.tenantId, tenantId), eq(services.isActive, true)));
 
-  for (let day = 0; day <= 6; day++) {
+  const shopHours = await getTenantOpeningHours(tenantId);
+  for (const d of shopHours) {
     await db.insert(barberSchedules).values({
       tenantId,
       barberId: created.id,
-      dayOfWeek: day,
-      startTime: "09:00",
-      endTime: "20:00",
-      isWorking: day !== 0,
+      dayOfWeek: d.dayOfWeek,
+      startTime: d.openTime,
+      endTime: d.closeTime,
+      isWorking: d.isOpen,
     });
   }
 

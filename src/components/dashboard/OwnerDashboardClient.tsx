@@ -9,6 +9,7 @@ import {
   Calendar,
   Camera,
   Check,
+  Clock,
   Crown,
   Eye,
   EyeOff,
@@ -58,6 +59,7 @@ import { WaitlistPanel } from "./WaitlistPanel";
 import { GiftCardsPanel } from "./GiftCardsPanel";
 import { PortfolioPanel } from "./PortfolioPanel";
 import { BillingReceiptsPanel } from "./BillingReceiptsPanel";
+import { SchedulesPanel } from "./SchedulesPanel";
 
 interface AppointmentRow {
   id: string;
@@ -215,6 +217,7 @@ type Tab =
   | "portfolio"
   | "marketing"
   | "reports"
+  | "schedules"
   | "barbers"
   | "services"
   | "clients"
@@ -378,6 +381,7 @@ export function OwnerDashboardClient({
     { id: "portfolio", label: "Portafolio", icon: <Camera className="h-4 w-4" /> },
     { id: "marketing", label: "Marketing y Puntos", icon: <Megaphone className="h-4 w-4" /> },
     { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" /> },
+    { id: "schedules", label: "Horarios", icon: <Clock className="h-4 w-4" /> },
     { id: "barbers", label: "Equipo (Barberos y Recepción)", icon: <Scissors className="h-4 w-4" /> },
     { id: "services", label: "Servicios", icon: <Sparkles className="h-4 w-4" /> },
     { id: "clients", label: "CRM Clientes", icon: <Users className="h-4 w-4" /> },
@@ -399,7 +403,10 @@ export function OwnerDashboardClient({
             title: "Crecimiento y Clientes",
             ids: ["memberships", "giftcards", "portfolio", "marketing", "clients", "rankings"],
           },
-          { title: "Negocio y Equipo", ids: ["reports", "barbers", "services", "branches", "settings"] },
+          {
+            title: "Negocio y Equipo",
+            ids: ["schedules", "barbers", "services", "branches", "reports", "settings"],
+          },
         ];
 
     setMobileNav({
@@ -552,6 +559,9 @@ export function OwnerDashboardClient({
           </div>
         </section>
       )}
+
+      {/* TAB: SCHEDULES (BARBERSHOP OPENING HOURS + BARBER SHIFTS) */}
+      {tab === "schedules" && !isReception && <SchedulesPanel barbers={barbers} />}
 
       {/* TAB: BARBERS & RECEPTION TEAM */}
       {tab === "barbers" && !isReception && (
