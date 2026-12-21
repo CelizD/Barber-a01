@@ -22,6 +22,9 @@ BEGIN
 END $$;
 
 ALTER TABLE users
+  DROP CONSTRAINT IF EXISTS users_role_check;
+
+ALTER TABLE users
   ADD CONSTRAINT users_role_check
   CHECK (role IN ('SUPER_ADMIN', 'OWNER', 'RECEPTIONIST', 'BARBER', 'CLIENT'));
 
@@ -104,15 +107,6 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS user_sessions_user_idx ON user_sessions(user_id, revoked_at);
-
-INSERT INTO users (email, password_hash, full_name, role, staff_role, is_active)
-SELECT 'admin@vorantheus.com',
-       'DISABLED_DEMO_PASSWORD_HASH',
-       'Disabled Demo Admin',
-       'SUPER_ADMIN',
-       'SUPER_ADMIN',
-       false
-WHERE false;
 
 INSERT INTO global_settings (id)
 VALUES ('default')
