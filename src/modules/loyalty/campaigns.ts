@@ -268,17 +268,19 @@ export async function dispatchCampaigns(
   return lock.acquired ? lock.result : 0;
 }
 async function dispatchLocked(limit: number, transport: (d: Delivery) => Promise<DeliveryOutcome>) {
+  // A sandbox run must not claim, expire, or otherwise alter live deliveries.
+  const allowLive = process.env.LOYALTY_CAMPAIGNS_MODE === "live";
   // A crash after claiming is ambiguous; never automatically resend.
   await db.execute(
-    sql`UPDATE public.loyalty_campaign_deliveries SET status='UNCERTAIN',finished_at=now() WHERE status='DISPATCHING' AND claimed_at<now()-interval '15 minutes'`,
+    sql`UPDATE public.loyalty_campaign_deliveries d SET status='UNCERTAIN',finished_at=now() FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND (j.mode='sandbox' OR ${allowLive}) AND d.status='DISPATCHING' AND d.claimed_at<now()-interval '15 minutes'`,
   );
   await db.execute(
-    sql`UPDATE public.loyalty_campaign_deliveries d SET status='SKIPPED',finished_at=now(),last_error='EXPIRED' FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND d.status='PENDING' AND j.send_after<now()-interval '24 hours'`,
+    sql`UPDATE public.loyalty_campaign_deliveries d SET status='SKIPPED',finished_at=now(),last_error='EXPIRED' FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND (j.mode='sandbox' OR ${allowLive}) AND d.status='PENDING' AND j.send_after<now()-interval '24 hours'`,
   );
   let processed = 0;
   for (let i = 0; i < Math.min(Math.max(limit, 1), 20); i++) {
     const claimed = await db.execute(
-      sql`WITH next AS (SELECT d.id FROM public.loyalty_campaign_deliveries d JOIN public.loyalty_campaign_jobs j ON (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) JOIN public.tenants t ON t.id=j.tenant_id LEFT JOIN pg_timezone_names z ON z.name=t.timezone WHERE d.status='PENDING' AND d.attempts<3 AND d.next_attempt_at<=now() AND j.cancelled_at IS NULL AND j.send_after<=now() AND (j.mode='sandbox' OR ((now() AT TIME ZONE COALESCE(z.name,'UTC'))::time >= time '09:00' AND (now() AT TIME ZONE COALESCE(z.name,'UTC'))::time < time '20:00')) ORDER BY j.send_after,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE public.loyalty_campaign_deliveries d SET status='DISPATCHING',claimed_at=now(),attempts=d.attempts+1 FROM next WHERE d.id=next.id RETURNING d.id,d.attempts`,
+      sql`WITH next AS (SELECT d.id FROM public.loyalty_campaign_deliveries d JOIN public.loyalty_campaign_jobs j ON (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) JOIN public.tenants t ON t.id=j.tenant_id LEFT JOIN pg_timezone_names z ON z.name=t.timezone WHERE d.status='PENDING' AND (j.mode='sandbox' OR ${allowLive}) AND d.attempts<3 AND d.next_attempt_at<=now() AND j.cancelled_at IS NULL AND j.send_after<=now() AND (j.mode='sandbox' OR ((now() AT TIME ZONE COALESCE(z.name,'UTC'))::time >= time '09:00' AND (now() AT TIME ZONE COALESCE(z.name,'UTC'))::time < time '20:00')) ORDER BY j.send_after,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE public.loyalty_campaign_deliveries d SET status='DISPATCHING',claimed_at=now(),attempts=d.attempts+1 FROM next WHERE d.id=next.id RETURNING d.id,d.attempts`,
     );
     if (!claimed.rows.length) break;
     const id = String(claimed.rows[0].id);

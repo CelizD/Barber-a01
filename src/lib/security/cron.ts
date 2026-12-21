@@ -25,6 +25,14 @@ export function verifyCronAuthorization(request: Request): NextResponse | null {
   return null;
 }
 
+/** New loyalty workers are intentionally opt-in, even with live provider credentials. */
+export function verifyLoyaltyScheduleEnabled(): NextResponse | null {
+  if (process.env.LOYALTY_SCHEDULES_ENABLED !== "true") {
+    return NextResponse.json({ ok: true, skipped: "loyalty_schedules_disabled" });
+  }
+  return null;
+}
+
 /**
  * Runs a cron job under a PostgreSQL session advisory lock so concurrent invocations
  * never double-process notifications or renewals.

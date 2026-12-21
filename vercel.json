@@ -1,14 +1,30 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "crons": [
-    {
+  "schedules": {
+    "reminders": {
       "path": "/api/cron/reminders",
-      "schedule": "0 14 * * *"
+      "schedule": "0 14 * * *",
+      "timezone": "UTC",
+      "requestMethod": "GET"
     },
-    {
+    "memberships-renew": {
       "path": "/api/cron/memberships-renew",
-      "schedule": "0 6 * * *"
+      "schedule": "0 6 * * *",
+      "timezone": "UTC",
+      "requestMethod": "GET"
+    },
+    "google-wallet-sync": {
+      "path": "/api/cron/google-wallet",
+      "schedule": "0,30 * * * *",
+      "timezone": "UTC",
+      "requestMethod": "GET"
+    },
+    "loyalty-campaigns": {
+      "path": "/api/cron/loyalty-campaigns",
+      "schedule": "15,45 * * * *",
+      "timezone": "UTC",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
