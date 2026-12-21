@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
@@ -63,9 +63,9 @@ export default async function ReceptionDashboardPage() {
         serviceName: services.name,
       })
       .from(appointments)
-      .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-      .innerJoin(clients, eq(appointments.clientId, clients.id))
-      .innerJoin(services, eq(appointments.serviceId, services.id))
+      .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+      .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
+      .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
       .where(eq(appointments.tenantId, tenant.id))
       .orderBy(desc(appointments.startsAt))
       .limit(50),

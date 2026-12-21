@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { barbers } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import {
   getPayrollReport,
   listRecentPayouts,
@@ -29,18 +27,13 @@ export async function GET(request: Request) {
     ? (rawPeriod as PayrollPeriod)
     : "month";
 
-  let barberId: string | undefined;
-  if (auth.session.role === "BARBER") {
-    const [b] = await db
-      .select({ id: barbers.id })
-      .from(barbers)
-      .where(eq(barbers.userId, auth.session.sub))
-      .limit(1);
-    barberId = b?.id;
+  const barberId = auth.session.role === "BARBER" ? await resolveActiveBarberId(auth.session) : null;
+  if (auth.session.role === "BARBER" && !barberId) {
+    return NextResponse.json({ error: "Perfil de barbero no disponible" }, { status: 403 });
   }
 
   const [report, payouts] = await Promise.all([
-    getPayrollReport({ tenantId: auth.session.tenantId, period, barberId }),
+    getPayrollReport({ tenantId: auth.session.tenantId, period, barberId: barberId ?? undefined }),
     auth.session.role === "OWNER" ? listRecentPayouts(auth.session.tenantId) : Promise.resolve([]),
   ]);
 

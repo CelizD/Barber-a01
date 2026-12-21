@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { BookingValidationError, updateAppointmentStatus } from "@/modules/booking/service";
 
 const patchSchema = z.object({
@@ -18,8 +19,14 @@ export async function PATCH(
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
+  const barberId = auth.session.role === "BARBER" ? await resolveActiveBarberId(auth.session) : null;
+  if (auth.session.role === "BARBER" && !barberId) {
+    return NextResponse.json({ error: "Perfil de barbero no disponible" }, { status: 403 });
+  }
+
   try {
     const { id } = await context.params;
+    if (!z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Cita no encontrada" }, { status: 404 });
     const body = await request.json();
     const parsed = patchSchema.safeParse(body);
     if (!parsed.success) {
@@ -29,6 +36,7 @@ export async function PATCH(
     const updated = await updateAppointmentStatus({
       tenantId: auth.session.tenantId,
       appointmentId: id,
+      barberId: barberId ?? undefined,
       status: parsed.data.status,
       tipCents: parsed.data.tipCents,
       actorUserId: auth.session.sub,

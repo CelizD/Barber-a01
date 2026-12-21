@@ -334,54 +334,44 @@ export async function createPublicBooking(params: {
 export async function updateAppointmentStatus(params: {
   tenantId: string;
   appointmentId: string;
+  // Required by the API for BARBER; owners and receptionists may act on any appointment in their tenant.
+  barberId?: string;
   status: AppointmentStatus;
   tipCents?: number;
   actorUserId: string;
 }) {
-  const [existing] = await db
-    .select()
-    .from(appointments)
-    .where(and(eq(appointments.id, params.appointmentId), eq(appointments.tenantId, params.tenantId)))
-    .limit(1);
+  const scope = and(
+    eq(appointments.id, params.appointmentId),
+    eq(appointments.tenantId, params.tenantId),
+    params.barberId ? eq(appointments.barberId, params.barberId) : undefined,
+  );
+  const { existing, updated } = await db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(appointments).where(scope).limit(1).for("update");
+    if (!existing) throw new BookingValidationError("Cita no encontrada");
 
-  if (!existing) {
-    throw new BookingValidationError("Cita no encontrada");
-  }
+    // Guard against legacy inconsistent foreign references before mutating any record.
+    const [linkedBarber] = await tx.select({ id: barbers.id }).from(barbers)
+      .where(and(eq(barbers.id, existing.barberId), eq(barbers.tenantId, params.tenantId))).limit(1);
+    const [linkedService] = await tx.select({ id: services.id }).from(services)
+      .where(and(eq(services.id, existing.serviceId), eq(services.tenantId, params.tenantId))).limit(1);
+    const [client] = await tx.select().from(clients)
+      .where(and(eq(clients.id, existing.clientId), eq(clients.tenantId, params.tenantId))).limit(1).for("update");
+    if (!linkedBarber || !linkedService || !client) throw new BookingValidationError("Cita no encontrada");
 
-  const becameCompleted = existing.status !== "COMPLETED" && params.status === "COMPLETED";
+    const [updated] = await tx.update(appointments).set({
+      status: params.status,
+      tipCents: params.tipCents !== undefined ? params.tipCents : existing.tipCents,
+      updatedAt: new Date(),
+    }).where(scope).returning();
 
-  const [updated] = await db.transaction(async (tx) => {
-    const [appt] = await tx
-      .update(appointments)
-      .set({
-        status: params.status,
-        tipCents: params.tipCents !== undefined ? params.tipCents : existing.tipCents,
-        updatedAt: new Date(),
-      })
-      .where(eq(appointments.id, existing.id))
-      .returning();
-
-    if (becameCompleted) {
-      const [client] = await tx
-        .select()
-        .from(clients)
-        .where(eq(clients.id, existing.clientId))
-        .limit(1);
-      if (client) {
-        const nextVisits = client.visitsCount + 1;
-        await tx
-          .update(clients)
-          .set({
-            visitsCount: nextVisits,
-            isFrequent: nextVisits >= 3,
-            lastVisitAt: new Date(),
-            updatedAt: new Date(),
-          })
-          .where(eq(clients.id, client.id));
-      }
+    if (existing.status !== "COMPLETED" && params.status === "COMPLETED") {
+      const nextVisits = client.visitsCount + 1;
+      await tx.update(clients).set({
+        visitsCount: nextVisits, isFrequent: nextVisits >= 3,
+        lastVisitAt: new Date(), updatedAt: new Date(),
+      }).where(and(eq(clients.id, client.id), eq(clients.tenantId, params.tenantId)));
     }
-
-    return [appt];
+    return { existing, updated };
   });
 
   await recordAuditLog({
@@ -395,12 +385,9 @@ export async function updateAppointmentStatus(params: {
 
   if (existing.status !== "CANCELLED" && params.status === "CANCELLED") {
     await notifyWaitlistForFreedSlot({
-      tenantId: existing.tenantId,
-      barberId: existing.barberId,
-      startsAt: existing.startsAt,
+      tenantId: existing.tenantId, barberId: existing.barberId, startsAt: existing.startsAt,
     });
   }
-
   return updated;
 }
 
