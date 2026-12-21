@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
-import { MapPin, Phone, Star } from "lucide-react";
+import { Clock, MapPin, Phone, Star } from "lucide-react";
 import { db } from "@/db";
 import { barbers, services, tenants } from "@/db/schema";
 import { getBarberRankings } from "@/modules/reviews/service";
 import { listTenantPortfolio } from "@/modules/portfolio/service";
+import { formatOpeningHoursSummary, getTenantOpeningHours } from "@/modules/schedules/service";
 import { PublicBookingFlow } from "@/components/booking/PublicBookingFlow";
 import { PublicStorefrontHeader } from "@/components/booking/PublicStorefrontHeader";
 
@@ -25,7 +26,7 @@ export default async function PublicBarbershopPage(props: {
     notFound();
   }
 
-  const [activeServices, activeBarbers, rankings, portfolioItems] = await Promise.all([
+  const [activeServices, activeBarbers, rankings, portfolioItems, openingHours] = await Promise.all([
     db
       .select()
       .from(services)
@@ -36,8 +37,10 @@ export default async function PublicBarbershopPage(props: {
       .where(and(eq(barbers.tenantId, tenant.id), eq(barbers.isActive, true))),
     getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
     listTenantPortfolio({ tenantId: tenant.id, onlyActiveBarbers: true }),
+    getTenantOpeningHours(tenant.id),
   ]);
 
+  const openingHoursSummary = formatOpeningHoursSummary(openingHours);
   const rankingByBarber = new Map(rankings.map((r) => [r.barberId, r]));
 
   const barbersWithRating = activeBarbers.map((b) => {
@@ -72,6 +75,10 @@ export default async function PublicBarbershopPage(props: {
           </div>
 
           <div className="flex flex-wrap gap-2.5 text-xs text-[#86868b]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] border border-white/[0.09] px-3.5 py-1.5 text-[#f5f5f7]">
+              <Clock className="h-3.5 w-3.5 text-[#d4b06a]" />
+              {openingHoursSummary}
+            </span>
             {tenant.address && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] border border-white/[0.09] px-3.5 py-1.5">
                 <MapPin className="h-3.5 w-3.5 text-[#d4b06a]" />
