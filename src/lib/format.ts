@@ -2,7 +2,8 @@ export function formatCurrency(cents: number, currency = "MXN", locale = "es-MX"
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(cents / 100);
 }
 

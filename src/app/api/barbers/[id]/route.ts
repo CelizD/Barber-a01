@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { barbers, branches, revokedSessions, tenants, users, userSessions } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
+import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { recordAuditLog } from "@/lib/audit";
 
 const patchBarberSchema = z.object({
@@ -42,8 +43,7 @@ function getSaasLoginUrl(): string {
 }
 
 // Update only the verified operator account and revoke its registered sessions in the same transaction.
-async function updateLinkedBarberAccount(userId: string, tenantId: string, values: { passwordHash?: string; isActive?: boolean }, revoke: boolean): Promise<boolean> {
-  return db.transaction(async (tx) => {
+async function updateLinkedBarberAccount(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], userId: string, tenantId: string, values: { passwordHash?: string; isActive?: boolean }, revoke: boolean): Promise<boolean> {
     const [updated] = await tx.update(users).set({ ...values, updatedAt: new Date() })
       .where(and(eq(users.id, userId), eq(users.tenantId, tenantId), eq(users.role, "BARBER")))
       .returning({ id: users.id });
@@ -57,7 +57,6 @@ async function updateLinkedBarberAccount(userId: string, tenantId: string, value
       }))).onConflictDoNothing();
     }
     return true;
-  });
 }
 
 export async function PATCH(
@@ -79,7 +78,10 @@ export async function PATCH(
     return NextResponse.json({ error: "Datos de barbero inválidos" }, { status: 400 });
   }
 
-  const [existing] = await db
+  try {
+  const result = await db.transaction(async (tx) => {
+  await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for("update");
+  const [existing] = await tx
     .select()
     .from(barbers)
     .where(and(eq(barbers.id, id), eq(barbers.tenantId, tenantId)))
@@ -91,7 +93,7 @@ export async function PATCH(
 
   const { accountEmail, resetPassword, newPassword, ...barberFields } = parsed.data;
   if (barberFields.branchId) {
-    const [branch] = await db.select({ id: branches.id }).from(branches)
+    const [branch] = await tx.select({ id: branches.id }).from(branches)
       .where(and(eq(branches.id, barberFields.branchId), eq(branches.tenantId, tenantId))).limit(1);
     if (!branch) return NextResponse.json({ error: "Sucursal no encontrada" }, { status: 404 });
   }
@@ -100,7 +102,7 @@ export async function PATCH(
   let issuedPassword: string | null = null;
 
   if (existing.userId) {
-    const [linkedUser] = await db
+    const [linkedUser] = await tx
       .select({ id: users.id, email: users.email })
       .from(users)
       .where(and(eq(users.id, existing.userId), eq(users.tenantId, tenantId), eq(users.role, "BARBER")))
@@ -112,7 +114,7 @@ export async function PATCH(
   // Create a login account for an existing barber that didn't have one
   if (accountEmail && !existing.userId) {
     const normalized = accountEmail.trim().toLowerCase();
-    const [conflict] = await db
+    const [conflict] = await tx
       .select({ id: users.id })
       .from(users)
       .where(eq(users.email, normalized))
@@ -124,7 +126,7 @@ export async function PATCH(
       );
     }
     issuedPassword = newPassword?.trim() || generateStrongPassword();
-    const [createdUser] = await db
+    const [createdUser] = await tx
       .insert(users)
       .values({
         tenantId,
@@ -139,12 +141,12 @@ export async function PATCH(
     linkedEmail = createdUser.email;
   } else if (existing.userId && (resetPassword || newPassword)) {
     issuedPassword = newPassword?.trim() || generateStrongPassword();
-    const success = await updateLinkedBarberAccount(existing.userId, tenantId, { passwordHash: hashPassword(issuedPassword) }, true);
+    const success = await updateLinkedBarberAccount(tx, existing.userId, tenantId, { passwordHash: hashPassword(issuedPassword) }, true);
     if (!success) return NextResponse.json({ error: "La cuenta vinculada al barbero no es válida" }, { status: 409 });
   }
 
   if (linkedUserId && barberFields.isActive !== undefined) {
-    const success = await updateLinkedBarberAccount(linkedUserId, tenantId, { isActive: barberFields.isActive }, !barberFields.isActive);
+    const success = await updateLinkedBarberAccount(tx, linkedUserId, tenantId, { isActive: barberFields.isActive }, !barberFields.isActive);
     if (!success) return NextResponse.json({ error: "La cuenta vinculada al barbero no es válida" }, { status: 409 });
   }
 
@@ -155,12 +157,17 @@ export async function PATCH(
 
   const [updated] =
     Object.keys(updatePayload).length > 0
-      ? await db
+      ? await tx
           .update(barbers)
           .set(updatePayload)
           .where(and(eq(barbers.id, id), eq(barbers.tenantId, tenantId)))
           .returning()
       : [existing];
+
+  return { updated, linkedEmail, issuedPassword, linkedUserId };
+  });
+  if (result instanceof NextResponse) return result;
+  const { updated, linkedEmail, issuedPassword, linkedUserId } = result;
 
   const [tenantRow] = await db
     .select({ name: tenants.name })
@@ -203,4 +210,8 @@ export async function PATCH(
           }
         : null,
   }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    const limit = commercialLimitMessage(error);
+    return NextResponse.json({ error: limit ?? "No fue posible actualizar el barbero" }, { status: limit ? 403 : 500 });
+  }
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -66,7 +66,7 @@ export async function POST(request: Request) {
     const [[existingTenant], [existingUser], [plan], [settings]] = await Promise.all([
       db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1),
       db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1),
-      db.select().from(saasPlans).where(eq(saasPlans.code, parsed.data.planCode)).limit(1),
+      db.select().from(saasPlans).where(and(eq(saasPlans.code, parsed.data.planCode), eq(saasPlans.signupAvailable, true))).limit(1),
       db.select().from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
     ]);
 

@@ -39,6 +39,9 @@ export const saasPlans = pgTable("saas_plans", {
   currency: varchar("currency", { length: 8 }).notNull().default("MXN"),
   maxBarbers: integer("max_barbers").notNull().default(5),
   maxBranches: integer("max_branches").notNull().default(1),
+  maxReceptionists: integer("max_receptionists"),
+  photoStorageGb: integer("photo_storage_gb"),
+  signupAvailable: boolean("signup_available").notNull().default(true),
   featuresJson: jsonb("features_json").$type<string[]>().notNull().default([]),
   featureFlagsJson: jsonb("feature_flags_json")
     .$type<Record<string, boolean>>()

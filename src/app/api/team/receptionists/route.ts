@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { tenants, users } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
+import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { recordAuditLog } from "@/lib/audit";
 
 const createReceptionistSchema = z.object({
@@ -155,6 +156,8 @@ export async function POST(request: Request) {
     { status: 201 },
   );
   } catch (error) {
+    const limit = commercialLimitMessage(error);
+    if (limit) return NextResponse.json({ error: limit }, { status: 403 });
     console.error("[api/team/receptionists] POST failed:", error);
     return NextResponse.json({ error: "No se pudo crear la cuenta de recepción. Verifica las migraciones de base de datos y los datos enviados." }, { status: 500 });
   }
@@ -205,6 +208,7 @@ export async function PATCH(request: Request) {
     updateFields.passwordHash = hashPassword(issuedPassword);
   }
 
+  try {
   const [updated] = await db
     .update(users)
     .set(updateFields)
@@ -251,4 +255,8 @@ export async function PATCH(request: Request) {
         }
       : null,
   });
+  } catch (error) {
+    const limit = commercialLimitMessage(error);
+    return NextResponse.json({ error: limit ?? "No fue posible actualizar la cuenta" }, { status: limit ? 403 : 500 });
+  }
 }
