@@ -85,8 +85,8 @@ interface SubscriptionRow {
   billingCycle?: string;
   effectivePriceCents?: number;
   currency?: string;
-  managed?: boolean;
-  stripeManaged?: boolean;
+  managed?: boolean | null;
+  stripeManaged?: boolean | null;
   currentPeriodEnd?: string;
   status: string;
 }
@@ -100,9 +100,9 @@ interface InvoiceRow {
   status: string;
   periodLabel: string;
   issuedAt: string;
-  managed?: boolean;
-  stripeManaged?: boolean;
-  refundedCents?: number;
+  managed?: boolean | null;
+  stripeManaged?: boolean | null;
+  refundedCents?: number | null;
 }
 
 interface AuditRow {
@@ -115,6 +115,7 @@ interface AuditRow {
 
 interface Props {
   staffPermissions: StaffPermission[];
+  billingSchemaReady: boolean;
   metrics: GlobalSaasMetrics;
   initialTenants: TenantRow[];
   initialUsers: UserRow[];
@@ -176,6 +177,7 @@ const TAB_PERMISSION: Record<AdminTab, StaffPermission> = {
 
 export function AdminDashboardClient({
   staffPermissions,
+  billingSchemaReady,
   metrics,
   initialTenants,
   initialUsers,
@@ -188,6 +190,7 @@ export function AdminDashboardClient({
   const { setMobileNav } = useDashboardMobileNav();
   const [tab, setTab] = useState<AdminTab>("overview");
   const canReadBilling = staffPermissions.includes("billing:read");
+  const canWriteBilling = billingSchemaReady && staffPermissions.includes("billing:write");
   const [inspectedTenantId, setInspectedTenantId] = useState<string | null>(null);
   const [tenants, setTenants] = useState(initialTenants);
   const [users, setUsers] = useState(initialUsers);
@@ -585,6 +588,12 @@ export function AdminDashboardClient({
         </div>
       </div>
 
+      {canReadBilling && !billingSchemaReady && (
+        <p role="alert" className="border border-amber-500/40 rounded-lg p-3 text-amber-300 text-sm">
+          Facturación SaaS en mantenimiento. Se muestran datos históricos; la gestión de ciclos, cambios de plan y facturas está bloqueada hasta verificar las migraciones.
+        </p>
+      )}
+
       {feedback && (
         <div className="border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-3 text-xs text-[#e6c88a]">
           {feedback}
@@ -954,7 +963,7 @@ export function AdminDashboardClient({
                       <td className="py-3 px-3">
                         <select
                           value={sub.planCode}
-                          disabled={!staffPermissions.includes("billing:write") || sub.stripeManaged || (sub.managed && sub.status==="PAST_DUE")}
+                          disabled={!canWriteBilling || sub.stripeManaged === true || (sub.managed === true && sub.status==="PAST_DUE")}
                           onChange={(e) => handleChangePlan(sub.tenantId, e.target.value)}
                           className="input-dark rounded px-2 py-1 text-xs"
                         >
@@ -966,7 +975,7 @@ export function AdminDashboardClient({
                         </select>
                       </td>
                       <td className="py-3 px-3">
-                        {sub.managed ? <span className="text-emerald-300">{sub.stripeManaged?"Stripe Billing TEST":"Ciclo administrado"}</span> : staffPermissions.includes("billing:write") && <div className="flex gap-2 flex-wrap">
+                        {!billingSchemaReady ? <span>Solo lectura</span> : sub.managed ? <span className="text-emerald-300">{sub.stripeManaged?"Stripe Billing TEST":"Ciclo administrado"}</span> : canWriteBilling && <div className="flex gap-2 flex-wrap">
                           <button type="button" onClick={() => handleIssueInvoice(sub.tenantId)} className="btn-ghost px-2.5 py-1 rounded text-xs">Emitir factura</button>
                           <button type="button" onClick={() => handleEnroll(sub.tenantId)} className="btn-ghost px-2.5 py-1 rounded text-xs">Activar ciclo</button>
                         </div>}
@@ -980,7 +989,7 @@ export function AdminDashboardClient({
 
           <section className="surface-card rounded-xl p-6">
             <h3 className="font-serif text-xl font-semibold mb-4">Facturación SaaS Reciente</h3>
-            {process.env.NODE_ENV==="development" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded text-xs" onClick={()=>{const eventId=window.prompt("ID de evento Stripe TEST (evt_...)");if(eventId)void stripeStaffAction({action:"replay",eventId,confirm:true});}}>Reconciliar evento Stripe TEST</button>}
+            {process.env.NODE_ENV==="development" && canWriteBilling && <button type="button" className="btn-ghost px-2 py-1 rounded text-xs" onClick={()=>{const eventId=window.prompt("ID de evento Stripe TEST (evt_...)");if(eventId)void stripeStaffAction({action:"replay",eventId,confirm:true});}}>Reconciliar evento Stripe TEST</button>}
             <div className="divide-y divide-white/[0.06] text-xs">
               {invoices.map((inv) => (
                 <div key={inv.id} className="py-3 flex items-center justify-between gap-4">
@@ -997,9 +1006,9 @@ export function AdminDashboardClient({
                       {inv.status}{inv.stripeManaged?" · Stripe TEST":""}
                     </span>
                     {!!inv.refundedCents && <span>Reembolsado {formatCurrency(inv.refundedCents,inv.currency,settings.defaultLocale)}</span>}
-                    {process.env.NODE_ENV==="development" && inv.stripeManaged && inv.status==="PAID" && !inv.refundedCents && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>{if(window.confirm("¿Solicitar reembolso íntegro de prueba? No altera automáticamente el acceso."))void stripeStaffAction({action:"refund",invoiceId:inv.id,amountCents:inv.amountCents,confirm:true});}}>Reembolso TEST</button>}
-                    {inv.status==="OPEN" && !inv.stripeManaged && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>handleReconcile(inv)}>Conciliar pago</button>}
-                    {process.env.NODE_ENV==="development" && inv.managed && inv.status==="OPEN" && staffPermissions.includes("billing:write") && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>billingAction({action:"test_checkout",invoiceId:inv.id})}>Stripe TEST</button>}
+                    {process.env.NODE_ENV==="development" && inv.stripeManaged && inv.status==="PAID" && !inv.refundedCents && canWriteBilling && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>{if(window.confirm("¿Solicitar reembolso íntegro de prueba? No altera automáticamente el acceso."))void stripeStaffAction({action:"refund",invoiceId:inv.id,amountCents:inv.amountCents,confirm:true});}}>Reembolso TEST</button>}
+                    {inv.status==="OPEN" && !inv.stripeManaged && canWriteBilling && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>handleReconcile(inv)}>Conciliar pago</button>}
+                    {process.env.NODE_ENV==="development" && inv.managed && inv.status==="OPEN" && canWriteBilling && <button type="button" className="btn-ghost px-2 py-1 rounded" onClick={()=>billingAction({action:"test_checkout",invoiceId:inv.id})}>Stripe TEST</button>}
                   </div>
                 </div>
               ))}

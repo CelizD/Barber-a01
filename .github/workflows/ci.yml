@@ -73,6 +73,21 @@ jobs:
           /usr/lib/postgresql/16/bin/pg_restore --version
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
 
+      - name: Verify Staff billing with incomplete and complete migration schemas
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_staff45'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@localhost:5432/barber_release_test_staff45"
+          for file in src/db/migrations/00{01..45}_*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$file" >/dev/null
+          done
+          STAFF_BILLING_EXPECT_INCOMPLETE=true pnpm exec vitest run tests/staff-billing-schema.integration.test.ts
+          for file in src/db/migrations/00{46..48}_*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$file" >/dev/null
+          done
+          STAFF_BILLING_EXPECT_INCOMPLETE=true pnpm exec vitest run tests/staff-billing-schema.integration.test.ts
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f src/db/migrations/0049_*.sql >/dev/null
+          pnpm exec vitest run tests/staff-billing-schema.integration.test.ts
+
       - name: Verify encrypted PostgreSQL backup and isolated recovery
         env:
           BACKUP_INTEGRATION_TEST: "true"

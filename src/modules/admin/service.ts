@@ -132,7 +132,42 @@ export async function updateUserByAdmin(params: {
   return updated;
 }
 
+// Check optional schema before referencing it: PostgreSQL resolves relations
+// even inside CASE branches. Unknown ownership must never become "unmanaged".
+export async function isStaffBillingSchemaReady(): Promise<boolean> {
+  const result = await db.execute(sql`
+    SELECT
+      to_regclass('public.cron_job_runs') IS NOT NULL
+      AND to_regclass('public.saas_billing_accounts') IS NOT NULL
+      AND to_regclass('public.saas_billing_cycles') IS NOT NULL
+      AND to_regclass('public.saas_billing_receipts') IS NOT NULL
+      AND to_regclass('public.saas_stripe_contracts') IS NOT NULL
+      AND to_regclass('public.saas_stripe_events') IS NOT NULL
+      AND to_regclass('public.saas_stripe_invoices') IS NOT NULL
+      AND to_regclass('public.saas_stripe_refunds') IS NOT NULL
+      AND to_regclass('public.saas_billing_notices') IS NOT NULL
+      AND to_regclass('public.saas_fiscal_receivers') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.saas_billing_accounts')
+        AND tgname='exclusive_local_authority' AND tgenabled IN ('O','A'))
+      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.saas_stripe_contracts')
+        AND tgname='exclusive_stripe_authority' AND tgenabled IN ('O','A'))
+      AS ready
+  `);
+  return result.rows[0]?.ready === true;
+}
+
+export class StaffBillingSchemaUnavailableError extends Error {
+  constructor() {
+    super("Facturación SaaS en mantenimiento. Verifica las migraciones y recarga el panel.");
+  }
+}
+
+async function requireStaffBillingSchema() {
+  if (!(await isStaffBillingSchemaReady())) throw new StaffBillingSchemaUnavailableError();
+}
+
 export async function listBillingOverview() {
+  const schemaReady = await isStaffBillingSchemaReady();
   const [plans, subs, invoices] = await Promise.all([
     db.select().from(saasPlans),
     db
@@ -152,8 +187,16 @@ export async function listBillingOverview() {
           THEN CASE ${saasSubscriptions.billingCycle} WHEN 'ANNUAL' THEN ${saasPlans.priceCents}*10 WHEN 'SEMIANNUAL' THEN round(${saasPlans.priceCents}*5.5)::int ELSE ${saasPlans.priceCents} END
           ELSE ${saasSubscriptions.effectivePriceCents} END`,
         currency: saasPlans.currency,
-        managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${saasSubscriptions.id}) OR EXISTS(SELECT 1 FROM public.saas_stripe_contracts c WHERE c.subscription_id=${saasSubscriptions.id})`,
-        stripeManaged: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_stripe_contracts b WHERE b.subscription_id=${saasSubscriptions.id})`,
+        managed: schemaReady
+          ? sql<
+              boolean | null
+            >`EXISTS(SELECT 1 FROM public.saas_billing_accounts a WHERE a.subscription_id=${saasSubscriptions.id}) OR EXISTS(SELECT 1 FROM public.saas_stripe_contracts c WHERE c.subscription_id=${saasSubscriptions.id})`
+          : sql<boolean | null>`NULL::boolean`,
+        stripeManaged: schemaReady
+          ? sql<
+              boolean | null
+            >`EXISTS(SELECT 1 FROM public.saas_stripe_contracts b WHERE b.subscription_id=${saasSubscriptions.id})`
+          : sql<boolean | null>`NULL::boolean`,
         currentPeriodEnd: saasSubscriptions.currentPeriodEnd,
       })
       .from(saasSubscriptions)
@@ -170,9 +213,21 @@ export async function listBillingOverview() {
         periodLabel: saasInvoices.periodLabel,
         issuedAt: saasInvoices.issuedAt,
         paidAt: saasInvoices.paidAt,
-        managed: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_billing_cycles b WHERE b.invoice_id=${saasInvoices.id})`,
-        stripeManaged: sql<boolean>`EXISTS(SELECT 1 FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id})`,
-        refundedCents: sql<number>`coalesce((SELECT refunded_cents FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id}),0)`,
+        managed: schemaReady
+          ? sql<
+              boolean | null
+            >`EXISTS(SELECT 1 FROM public.saas_billing_cycles b WHERE b.invoice_id=${saasInvoices.id})`
+          : sql<boolean | null>`NULL::boolean`,
+        stripeManaged: schemaReady
+          ? sql<
+              boolean | null
+            >`EXISTS(SELECT 1 FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id})`
+          : sql<boolean | null>`NULL::boolean`,
+        refundedCents: schemaReady
+          ? sql<
+              number | null
+            >`coalesce((SELECT refunded_cents FROM public.saas_stripe_invoices b WHERE b.invoice_id=${saasInvoices.id}),0)`
+          : sql<number | null>`NULL::integer`,
       })
       .from(saasInvoices)
       .innerJoin(tenants, eq(saasInvoices.tenantId, tenants.id))
@@ -181,6 +236,7 @@ export async function listBillingOverview() {
   ]);
 
   return {
+    schemaReady,
     plans,
     subscriptions: subs.map((s) => ({
       ...s,
@@ -200,6 +256,7 @@ export async function updateTenantSubscription(params: {
   status?: SubscriptionStatus;
   actorAdminId: string;
 }) {
+  await requireStaffBillingSchema();
   const [plan] = await db
     .select()
     .from(saasPlans)
@@ -227,8 +284,11 @@ export async function updateTenantSubscription(params: {
       .limit(1);
     const changingPlan = existing && existing.planId !== plan.id;
     if (existing) {
-      const stripe=await tx.execute(sql`SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=${existing.id}`);
-      if(stripe.rows.length) throw new Error("La suscripción se administra mediante Stripe Billing");
+      const stripe = await tx.execute(
+        sql`SELECT 1 FROM public.saas_stripe_contracts WHERE subscription_id=${existing.id}`,
+      );
+      if (stripe.rows.length)
+        throw new Error("La suscripción se administra mediante Stripe Billing");
       const managed = await tx.execute(
         sql`SELECT 1 FROM public.saas_billing_accounts WHERE subscription_id=${existing.id}`,
       );
@@ -299,6 +359,7 @@ export async function issueTenantInvoice(params: {
   actorAdminId: string;
   markPaid?: boolean;
 }) {
+  await requireStaffBillingSchema();
   return db.transaction(async (tx) => {
     await tx
       .select({ id: tenants.id })

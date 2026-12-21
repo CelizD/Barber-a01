@@ -1,3 +1,4 @@
+import { isStaffBillingSchemaReady } from "@/modules/admin/service";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
@@ -24,6 +25,8 @@ export async function POST(request: Request) {
   const p = schema.safeParse(await request.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   try {
+    if (!(await isStaffBillingSchemaReady()))
+      return NextResponse.json({ error: "Facturación SaaS en mantenimiento." }, { status: 503 });
     return NextResponse.json(
       p.data.action === "replay"
         ? await replayStripeEvent(p.data.eventId)

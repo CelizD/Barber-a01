@@ -1,3 +1,4 @@
+import { isStaffBillingSchemaReady } from "@/modules/admin/service";
 import { getCommercialUsage } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { desc, eq, sql } from "drizzle-orm";
@@ -152,6 +153,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (parsed.data.action === "extend_trial") {
     if (!hasStaffPermission(auth.staffRole, "billing:write"))
       return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
+    if (!(await isStaffBillingSchemaReady())) return NextResponse.json({ error: "Facturación SaaS en mantenimiento." }, { status: 503 });
     const days = parsed.data.days;
     return db.transaction(async (tx) => {
       await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, id)).for("update");

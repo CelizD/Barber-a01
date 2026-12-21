@@ -36,7 +36,7 @@ export default async function AdminDashboardPage() {
     permissions.includes("users:read") ? listAllUsersWithTenant() : Promise.resolve([]),
     canReadBilling
       ? listBillingOverview()
-      : Promise.resolve({ plans: [], subscriptions: [], invoices: [] }),
+      : Promise.resolve({ schemaReady: false, plans: [], subscriptions: [], invoices: [] }),
     db.select().from(globalSettings).where(eq(globalSettings.id, "default")).limit(1),
     permissions.includes("audit:read")
       ? db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(40)
@@ -85,6 +85,7 @@ export default async function AdminDashboardPage() {
       )}
       <AdminDashboardClient
         staffPermissions={permissions}
+        billingSchemaReady={billing.schemaReady}
         metrics={
           canReadBilling
             ? metrics
