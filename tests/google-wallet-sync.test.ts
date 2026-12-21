@@ -33,13 +33,21 @@ const config: GoogleConfig = {
   url: "https://example.invalid/dashboard/client",
 };
 const state: WalletState = { state: "ACTIVE", shopName: "Test", balance: 20, cardId: randomUUID() };
+function objectResponse(id: string, extra: Record<string, unknown> = {}) {
+  return Response.json({
+    id, state: "ACTIVE", classId: config.classId,
+    loyaltyPoints: { balance: { int: state.balance } },
+    barcode: { value: "BARBERTHEUS-CARD:" + state.cardId },
+    ...extra,
+  });
+}
 it("uses OAuth, patches, creates only on 404, handles conflict and signs reference-only save links", async () => {
   const id = config.issuer + ".bt_test";
   const mock = vi.fn<typeof fetch>();
   mock.mockResolvedValueOnce(Response.json({ access_token: "fake", expires_in: 3600 }));
   mock.mockResolvedValueOnce(new Response(null, { status: 404 }));
   mock.mockResolvedValueOnce(new Response(null, { status: 409 }));
-  mock.mockResolvedValueOnce(Response.json({ id, state: "ACTIVE" }));
+  mock.mockResolvedValueOnce(objectResponse(id));
   const provider = new GoogleWalletProvider(config, mock);
   await provider.sync(id, state);
   expect(mock.mock.calls.map((c) => c[1]?.method)).toEqual(["POST", "PATCH", "POST", "PATCH"]);
@@ -68,6 +76,48 @@ it("uses OAuth, patches, creates only on 404, handles conflict and signs referen
     code: "HTTP_429",
     retryable: true,
   });
+});
+it("accepts the documented legacy state alias without recreating the pass", async () => {
+  const id = config.issuer + ".bt_test";
+  const mock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ access_token: "fake", expires_in: 3600 }))
+    .mockResolvedValueOnce(objectResponse(id, { state: "active" }));
+  await new GoogleWalletProvider(config, mock).sync(id, state);
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+it("verifies partial successful writes with GET before marking the pass synced", async () => {
+  const id = config.issuer + ".bt_test";
+  const mock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ access_token: "fake", expires_in: 3600 }))
+    .mockResolvedValueOnce(Response.json({ id }))
+    .mockResolvedValueOnce(objectResponse(id));
+  await new GoogleWalletProvider(config, mock).sync(id, state);
+  expect(mock.mock.calls.map(c => c[1]?.method)).toEqual(["POST", "PATCH", "GET"]);
+});
+it.each<[Record<string, unknown>, string]>([
+  [{ id: "other" }, "OBJECT_ID_MISMATCH"],
+  [{ state: "INACTIVE" }, "OBJECT_STATE_MISMATCH"],
+  [{ loyaltyPoints: { balance: { int: 0 } } }, "OBJECT_BALANCE_MISMATCH"],
+])("rejects a mismatched remote object (%s)", async (extra, code) => {
+  const id = config.issuer + ".bt_test";
+  const mock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ access_token: "fake", expires_in: 3600 }))
+    .mockResolvedValueOnce(objectResponse(id, extra))
+    .mockResolvedValueOnce(objectResponse(id, extra));
+  await expect(new GoogleWalletProvider(config, mock).sync(id, state)).rejects.toMatchObject({ code, retryable: true });
+  expect(mock.mock.calls.map(c => c[1]?.method)).toEqual(["POST", "PATCH", "GET"]);
+});
+it("recreates a missing active object using the same ID and handles a concurrent insert", async () => {
+  const id = config.issuer + ".bt_test";
+  const mock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ access_token: "fake", expires_in: 3600 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(objectResponse(id));
+  await new GoogleWalletProvider(config, mock).sync(id, state);
+  expect(mock.mock.calls.map(c => c[1]?.method)).toEqual(["POST", "PATCH", "GET", "POST", "PATCH"]);
+  expect(JSON.parse(String(mock.mock.calls[3][1]?.body)).id).toBe(id);
 });
 it("isolates membership, deduplicates jobs, preserves concurrent revisions, retries and revokes deleted cards", async () => {
   const tag = randomUUID();
