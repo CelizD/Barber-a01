@@ -66,7 +66,7 @@ export function DashboardShell({
   async function handleExitSupport() {
     const res = await fetch("/api/admin/impersonate", { method: "DELETE" });
     if (res.ok) {
-      router.push("/dashboard/admin");
+      router.push("/login");
       router.refresh();
     }
   }

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
@@ -11,7 +12,7 @@ import { recordAuditLog } from "@/lib/audit";
 
 const patchUserSchema = z.object({
   userId: z.string().uuid(),
-  role: z.enum(["SUPER_ADMIN", "OWNER", "BARBER", "CLIENT"]).optional(),
+  role: z.enum(["OWNER", "RECEPTIONIST", "BARBER", "CLIENT"]).optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -109,6 +110,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Datos de usuario inválidos" }, { status: 400 });
   }
 
+  const [target] = await db.select({ role: users.role }).from(users).where(eq(users.id, parsed.data.userId)).limit(1);
+  if (!target) return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
+  if ((target.role === "SUPER_ADMIN" && parsed.data.role !== undefined) ||
+      (parsed.data.userId === auth.session.sub && parsed.data.isActive === false)) {
+    return NextResponse.json({ error: "Acción no permitida para cuenta Staff" }, { status: 403 });
+  }
   try {
     const updated = await updateUserByAdmin({
       userId: parsed.data.userId,
@@ -116,7 +123,7 @@ export async function PATCH(request: Request) {
       isActive: parsed.data.isActive,
       actorAdminId: auth.session.sub,
     });
-    return NextResponse.json({ user: updated });
+    return NextResponse.json({ user: { id: updated.id, role: updated.role, staffRole: updated.staffRole, isActive: updated.isActive, email: updated.email, fullName: updated.fullName, tenantId: updated.tenantId } });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Error actualizando usuario";
     return NextResponse.json({ error: message }, { status: 404 });

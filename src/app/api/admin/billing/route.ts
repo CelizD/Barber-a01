@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireRole } from "@/lib/auth/session";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import {
   issueTenantInvoice,
   listBillingOverview,
@@ -20,7 +20,7 @@ const invoiceSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("billing:read");
   if ("error" in auth) return auth.error;
 
   const billing = await listBillingOverview();
@@ -28,7 +28,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
 
   const body = await request.json();
@@ -50,7 +50,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
 
   const body = await request.json();

@@ -13,15 +13,17 @@ import {
   tenants,
 } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { permissionForStaffReport } from "@/lib/security/staff-permissions";
 import { buildCsvDocument } from "@/lib/csv";
 
 export async function GET(request: Request) {
-  const auth = await requireStaffPermission("overview:read");
-  if ("error" in auth) return auth.error;
-
   const { searchParams } = new URL(request.url);
   const dataset = searchParams.get("dataset") ?? "tenants";
   const format = searchParams.get("format") ?? "csv";
+  const permission = permissionForStaffReport(dataset);
+  if (!permission) return NextResponse.json({ error: "Dataset no soportado" }, { status: 400 });
+  const auth = await requireStaffPermission(permission);
+  if ("error" in auth) return auth.error;
 
   let headers: string[] = [];
   let rows: unknown[][] = [];

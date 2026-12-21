@@ -21,7 +21,7 @@ const postSchema = z.discriminatedUnion("mode", [
 ]);
 
 export async function GET() {
-  const auth = await requireStaffPermission("overview:read");
+  const auth = await requireStaffPermission("infrastructure:read");
   if ("error" in auth) return auth.error;
 
   const [backups, releases] = await Promise.all([

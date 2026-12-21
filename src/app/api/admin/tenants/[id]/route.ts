@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { tenants } from "@/db/schema";
-import { requireRole } from "@/lib/auth/session";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import { recordAuditLog } from "@/lib/audit";
 
 const statusSchema = z.object({
@@ -14,7 +14,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("tenants:write");
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;

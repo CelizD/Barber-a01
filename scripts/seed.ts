@@ -105,6 +105,7 @@ async function seed() {
       passwordHash: hashPassword("Admin123!"),
       fullName: "Dirección Vorantheus",
       role: "SUPER_ADMIN",
+      staffRole: "SUPER_ADMIN",
       isActive: true,
       totpEnabled: true,
       totpSecret: "JBSWY3DPEHPK3PXP",

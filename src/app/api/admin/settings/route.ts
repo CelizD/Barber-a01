@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { globalSettings } from "@/db/schema";
-import { requireRole } from "@/lib/auth/session";
+import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import { recordAuditLog } from "@/lib/audit";
 
 const globalSchema = z.object({
@@ -13,7 +13,7 @@ const globalSchema = z.object({
 });
 
 export async function PATCH(request: Request) {
-  const auth = await requireRole(["SUPER_ADMIN"]);
+  const auth = await requireStaffPermission("settings:write");
   if ("error" in auth) return auth.error;
 
   const body = await request.json();

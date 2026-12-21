@@ -29,6 +29,7 @@ import {
   Users,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import type { StaffPermission } from "@/lib/security/staff-permissions";
 import type { GlobalSaasMetrics } from "@/modules/admin/service";
 import { AdminTwoFactorPanel } from "./AdminTwoFactorPanel";
 import { StaffVouchersPanel } from "./StaffVouchersPanel";
@@ -103,6 +104,7 @@ interface AuditRow {
 }
 
 interface Props {
+  staffPermissions: StaffPermission[];
   metrics: GlobalSaasMetrics;
   initialTenants: TenantRow[];
   initialUsers: UserRow[];
@@ -138,7 +140,30 @@ type AdminTab =
   | "settings"
   | "audit";
 
+const TAB_PERMISSION: Record<AdminTab, StaffPermission> = {
+  overview: "overview:read",
+  tenants: "tenants:read",
+  billing: "billing:read",
+  feature_flags: "billing:read",
+  vouchers: "vouchers:read",
+  affiliates: "vouchers:read",
+  reports: "overview:read",
+  support: "support:read",
+  kb: "overview:read",
+  templates: "overview:read",
+  observability: "infrastructure:read",
+  backups: "infrastructure:read",
+  infrastructure: "overview:read",
+  api_keys: "settings:write",
+  users: "users:read",
+  security_2fa: "security:own",
+  sessions: "security:sessions",
+  settings: "settings:write",
+  audit: "audit:read",
+};
+
 export function AdminDashboardClient({
+  staffPermissions,
   metrics,
   initialTenants,
   initialUsers,
@@ -151,6 +176,7 @@ export function AdminDashboardClient({
   const router = useRouter();
   const { setMobileNav } = useDashboardMobileNav();
   const [tab, setTab] = useState<AdminTab>("overview");
+  const canReadBilling = staffPermissions.includes("billing:read");
   const [inspectedTenantId, setInspectedTenantId] = useState<string | null>(null);
   const [tenants, setTenants] = useState(initialTenants);
   const [users, setUsers] = useState(initialUsers);
@@ -162,7 +188,9 @@ export function AdminDashboardClient({
     setMobileNav({
       activeId: tab,
       onSelect: (id) => {
-        setTab(id as AdminTab);
+        const target = id as AdminTab;
+        if (!staffPermissions.includes(TAB_PERMISSION[target])) return;
+        setTab(target);
         if (typeof window !== "undefined") {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -217,10 +245,10 @@ export function AdminDashboardClient({
             { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           ],
         },
-      ],
+      ].map(group => ({ ...group, items: group.items.filter(item => staffPermissions.includes(TAB_PERMISSION[item.id as AdminTab])) })).filter(group => group.items.length > 0),
     });
     return () => setMobileNav(null);
-  }, [tab, setMobileNav]);
+  }, [tab, setMobileNav, staffPermissions]);
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -463,7 +491,7 @@ export function AdminDashboardClient({
         <div className="py-4 lg:px-4 first:lg:pl-0">
           <p className="text-xs font-medium text-[#86868b]">MRR SaaS</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
-            {formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale)}
+            {canReadBilling ? formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale) : "—"}
           </p>
         </div>
         <div className="py-4 lg:px-4">
@@ -490,11 +518,7 @@ export function AdminDashboardClient({
         <div className="py-4 lg:px-4 last:lg:pr-0">
           <p className="text-xs font-medium text-[#86868b]">GMV POS Global</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#e6c88a] tabular-nums mt-1">
-            {formatCurrency(
-              metrics.globalPosVolumeCents,
-              settings.defaultCurrency,
-              settings.defaultLocale,
-            )}
+            {canReadBilling ? formatCurrency(metrics.globalPosVolumeCents, settings.defaultCurrency, settings.defaultLocale) : "—"}
           </p>
         </div>
       </div>
@@ -521,6 +545,7 @@ export function AdminDashboardClient({
             <button
               type="button"
               onClick={() => setTab("vouchers")}
+              disabled={!staffPermissions.includes("vouchers:write")}
               className="btn-apple-white px-4 py-2 rounded-full text-xs"
             >
               Crear tarjeta / credenciales
@@ -531,13 +556,13 @@ export function AdminDashboardClient({
             <div className="py-4 lg:px-4 first:lg:pl-0">
               <p className="text-[#86868b]">ARR Proyectado (MRR × 12)</p>
               <p className="text-2xl font-semibold text-[#d4b06a] tabular-nums mt-1">
-                {formatCurrency(metrics.mrrCents * 12, settings.defaultCurrency, settings.defaultLocale)}
+                {canReadBilling ? formatCurrency(metrics.mrrCents * 12, settings.defaultCurrency, settings.defaultLocale) : "—"}
               </p>
             </div>
             <div className="py-4 lg:px-4">
               <p className="text-[#86868b]">Pruebas activas (TRIALING)</p>
               <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
-                {subscriptions.filter((s) => s.status === "TRIALING").length}
+                {canReadBilling ? subscriptions.filter((s) => s.status === "TRIALING").length : "—"}
               </p>
             </div>
             <div className="py-4 lg:px-4">
@@ -551,7 +576,7 @@ export function AdminDashboardClient({
             <div className="py-4 lg:px-4 last:lg:pr-0">
               <p className="text-[#86868b]">Facturas emitidas</p>
               <p className="text-2xl font-semibold text-[#f5f5f7] tabular-nums mt-1">
-                {invoices.length}
+                {canReadBilling ? invoices.length : "—"}
               </p>
             </div>
           </div>

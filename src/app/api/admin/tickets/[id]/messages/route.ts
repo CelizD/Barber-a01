@@ -15,7 +15,7 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireStaffPermission("tenants:read");
+  const auth = await requireStaffPermission("support:read");
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;
@@ -46,7 +46,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireStaffPermission("tenants:read");
+  const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;

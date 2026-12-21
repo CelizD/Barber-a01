@@ -13,6 +13,7 @@ export interface SessionPayload {
   twoFactorVerified: boolean;
   impersonatedByAdminId?: string | null;
   impersonatedByAdminEmail?: string | null;
+  impersonatedByAdminJti?: string | null;
 }
 
 export interface TwoFactorChallengePayload {
@@ -36,7 +37,7 @@ function getSecretKey(): Uint8Array {
   return new TextEncoder().encode(getJwtSecretString());
 }
 
-export async function signSessionToken(payload: SessionPayload): Promise<string> {
+export async function signSessionToken(payload: SessionPayload, expiresAt?: number): Promise<string> {
   const jti = payload.jti ?? randomUUID();
   return new SignJWT({
     email: payload.email,
@@ -46,12 +47,13 @@ export async function signSessionToken(payload: SessionPayload): Promise<string>
     twoFactorVerified: payload.twoFactorVerified,
     impersonatedByAdminId: payload.impersonatedByAdminId ?? null,
     impersonatedByAdminEmail: payload.impersonatedByAdminEmail ?? null,
+    impersonatedByAdminJti: payload.impersonatedByAdminJti ?? null,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setJti(jti)
     .setSubject(payload.sub)
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime(expiresAt ?? "7d")
     .sign(getSecretKey());
 }
 
@@ -70,6 +72,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       role: payload.role as UserRole,
       tenantId: typeof payload.tenantId === "string" ? payload.tenantId : null,
       twoFactorVerified: Boolean(payload.twoFactorVerified),
+      impersonatedByAdminJti: typeof payload.impersonatedByAdminJti === "string" ? payload.impersonatedByAdminJti : null,
       impersonatedByAdminId:
         typeof payload.impersonatedByAdminId === "string" ? payload.impersonatedByAdminId : null,
       impersonatedByAdminEmail:
