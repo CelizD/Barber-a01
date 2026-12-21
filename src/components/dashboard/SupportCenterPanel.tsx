@@ -51,7 +51,7 @@ export function SupportCenterPanel() {
     e.preventDefault(); setBusy(true); setFeedback("");
     try {
       const diagnostics = {
-        pageUrl: window.location.href,
+        pageUrl: window.location.origin + window.location.pathname,
         browserInfo: navigator.userAgent,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         language: navigator.language,
@@ -103,7 +103,7 @@ export function SupportCenterPanel() {
         <textarea rows={2} value={steps} onChange={e=>setSteps(e.target.value)} placeholder="Pasos para reproducir el error" className="input-dark w-full rounded-lg px-3 py-2 text-sm" />
         <textarea rows={2} value={expected} onChange={e=>setExpected(e.target.value)} placeholder="¿Qué debería ocurrir?" className="input-dark w-full rounded-lg px-3 py-2 text-sm" />
         <textarea rows={2} value={actual} onChange={e=>setActual(e.target.value)} placeholder="¿Qué ocurrió realmente?" className="input-dark w-full rounded-lg px-3 py-2 text-sm" />
-        <p className="text-[11px] text-[#a19d94]">Adjunta automáticamente URL, navegador, idioma, zona horaria y tamaño de pantalla. No se envían contraseñas ni cookies.</p>
+        <p className="text-[11px] text-[#a19d94]">Adjunta automáticamente la ruta de la página (sin parámetros), navegador, idioma, zona horaria y tamaño de pantalla. No incluyas contraseñas, tokens ni datos personales en el ticket.</p>
         <button disabled={busy} className="btn-gold rounded-full px-5 py-2.5 text-sm disabled:opacity-50">{busy ? "Enviando..." : "Enviar ticket"}</button>
       </form>
       <section className="space-y-3">
