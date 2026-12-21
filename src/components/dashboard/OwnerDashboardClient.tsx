@@ -132,6 +132,7 @@ interface Props {
     name: string;
     currency: string;
     locale: string;
+    timezone: string;
     publicRankingsEnabled: boolean;
     depositRequired: boolean;
     depositPercent: number;
@@ -502,7 +503,7 @@ export function OwnerDashboardClient({
                 {appointments.map((appt) => (
                   <tr key={appt.id} className="hover:bg-white/[0.02]">
                     <td className="py-3.5 px-4 whitespace-nowrap text-xs">
-                      {new Intl.DateTimeFormat(tenant.locale, { dateStyle: "medium", timeStyle: "short", timeZone: "America/Tijuana" }).format(new Date(appt.startsAt))}
+                      {new Intl.DateTimeFormat(tenant.locale, { dateStyle: "medium", timeStyle: "short", timeZone: tenant.timezone || "UTC" }).format(new Date(appt.startsAt))}
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="font-medium text-[#f4f1ea] flex items-center gap-2">
