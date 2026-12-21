@@ -113,7 +113,30 @@ async function findContract(c: PoolClient, consentId: string): Promise<Contract 
   );
   return locked;
 }
-function verifySubscription(sub: any, b: Contract) {
+type ProviderSubscription = {
+  id: string;
+  customer: string;
+  status: string;
+  trial_end: number | null;
+  metadata?: { billing_consent_id?: string };
+  collection_method?: string;
+  items?: {
+    has_more: boolean;
+    data?: Array<{
+      quantity?: number;
+      price?: {
+        id: string;
+        unit_amount?: number;
+        currency?: string;
+        recurring?: { interval?: string; interval_count?: number };
+      };
+    }>;
+  };
+  pause_collection?: unknown;
+  discount?: unknown;
+  cancel_at_period_end?: boolean;
+};
+function verifySubscription(sub: ProviderSubscription, b: Contract) {
   const item = sub.items?.data?.[0];
   if (
     sub.metadata?.billing_consent_id !== b.consent_id ||
@@ -261,7 +284,7 @@ export async function createBillingPortal(tenantId: string) {
   );
   return { url: safeStripeUrl(portal.url, "billing.stripe.com") };
 }
-type EventInput = { id: string; type: string; created: number; object: any };
+type EventInput = { id: string; type: string; created: number; object: { id?: unknown } };
 async function notice(c: PoolClient, b: Contract, type: string, source: string) {
   await c.query(
     "INSERT INTO public.saas_billing_notices(subscription_id,notice_type,source_key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
@@ -281,7 +304,7 @@ async function recordEvent(c: PoolClient, b: Contract, e: EventInput) {
 async function synchronizeStatus(
   c: PoolClient,
   b: Contract,
-  sub: any,
+  sub: ProviderSubscription,
   e: EventInput,
   retry: number | null = null,
 ) {
@@ -333,19 +356,23 @@ export async function handleStripeBillingEvent(e: EventInput) {
     return tx(async (c) => {
       const b = await findContract(c, consent);
       if (!b) return { ignored: true };
-      if (b.checkout_id !== checkout.id || !["READY", "LINKED"].includes(b.state))
-        throw new Error("CHECKOUT_NOT_LINKED");
+      const knownCheckout = b.checkout_id === checkout.id && ["READY", "LINKED"].includes(b.state);
+      // A signed completed event can recover a creation acknowledgement lost after Stripe
+      // accepted the request. Never create another Checkout.
+      const ambiguousCreation = b.state === "CREATING" && b.checkout_id === null;
+      if (!knownCheckout && !ambiguousCreation) throw new Error("CHECKOUT_NOT_LINKED");
       const sub = await stripe("subscriptions/" + providerId(checkout.subscription, "sub_"));
       verifySubscription(sub, b);
       if (sub.customer !== checkout.customer) throw new Error("CUSTOMER_MISMATCH");
       if (!(await recordEvent(c, b, e))) return { duplicate: true };
       await c.query(
-        "UPDATE public.saas_stripe_contracts SET state='LINKED',stripe_subscription_id=$2,stripe_customer_id=$3,checkout_url=NULL WHERE subscription_id=$1",
-        [b.subscription_id, sub.id, providerId(sub.customer, "cus_")],
+        "UPDATE public.saas_stripe_contracts SET state='LINKED',stripe_subscription_id=$2,stripe_customer_id=$3,checkout_id=$4,checkout_url=NULL WHERE subscription_id=$1",
+        [b.subscription_id, sub.id, providerId(sub.customer, "cus_"), checkout.id],
       );
       await synchronizeStatus(c, b, sub, e);
       await audit(c, b.tenant_id, b.subscription_id, null, "SAAS_STRIPE_TEST_LINKED", {
         eventId: e.id,
+        recovered: ambiguousCreation,
       });
       return { linked: true };
     });

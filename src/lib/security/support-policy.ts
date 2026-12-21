@@ -1,4 +1,4 @@
-import { decodeJwt } from "jose";
+import { decodeJwt } from "jose/jwt/decode";
 
 // Decode only to DENY mutations; authentication and authorization still verify signatures server-side.
 export function isSupportMutationBlocked(token: string | undefined, method: string, path: string): boolean {

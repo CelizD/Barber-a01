@@ -41,7 +41,10 @@ export function eligibleTrial(end: Date, now: Date) {
 export function validPeriod(start: number, end: number) {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= 0 || end <= start)
     throw new Error("INVALID_PROVIDER_PERIOD");
-  return { start: new Date(start * 1000), end: new Date(end * 1000) };
+  const dates = { start: new Date(start * 1000), end: new Date(end * 1000) };
+  if (!Number.isFinite(dates.start.getTime()) || !Number.isFinite(dates.end.getTime()))
+    throw new Error("INVALID_PROVIDER_PERIOD");
+  return dates;
 }
 export function invoiceMatches(input: {
   amount: number;

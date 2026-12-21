@@ -12,7 +12,8 @@ const enabled = process.env.CI === "true" && process.env.BACKUP_INTEGRATION_TEST
 describe.skipIf(!enabled)("F02.08 real PostgreSQL dump and isolated restore", () => {
   it("creates and verifies a real dump, restores it into a fresh database, preserves data", async () => {
     const url = new URL(process.env.DATABASE_URL!);
-    if (!["localhost","127.0.0.1"].includes(url.hostname) || url.pathname !== "/vorantheus_barber") throw Error("CI fixture database required");
+    const releaseFixture = process.env.RELEASE_DB_CONFIRM === "DISPOSABLE_EMPTY_DB" && /^\/barber_release_test_[a-z0-9_]+$/.test(url.pathname) && !url.search && !url.hash;
+    if (!["localhost","127.0.0.1","[::1]"].includes(url.hostname) || (url.pathname !== "/vorantheus_barber" && !releaseFixture)) throw Error("CI fixture database required");
     const suffix = randomBytes(6).toString("hex");
     const source = "barber_backup_fixture_" + suffix;
     const target = "barber_restore_" + suffix;
