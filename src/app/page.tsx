@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { asc } from "drizzle-orm";
+import { db } from "@/db";
+import { saasPlans } from "@/db/schema";
+import { formatCurrency } from "@/lib/format";
+export const dynamic = "force-dynamic";
 import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
 import {
   ArrowRight,
@@ -10,7 +15,8 @@ import {
   Building2,
 } from "lucide-react";
 
-export default function HomePage() {
+export default async function HomePage() {
+  const plans = await db.select().from(saasPlans).orderBy(asc(saasPlans.priceCents));
   return (
     <div className="min-h-screen flex flex-col">
       <header className="apple-nav sticky top-0 z-30">
@@ -204,6 +210,23 @@ export default function HomePage() {
                 </p>
               </article>
             </div>
+          </div>
+        </section>
+        <section id="planes" className="max-w-6xl mx-auto px-6 py-16">
+          <h2 className="text-3xl sm:text-5xl font-semibold tracking-tight">Planes para tu barbería</h2>
+          <p className="mt-3 text-[#a19d94]">Precios mensuales. Consulta las opciones semestrales y anuales al registrarte.</p>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {plans.map(plan => (
+              <article key={plan.id} className="surface-card rounded-xl p-6 flex flex-col">
+                <h3 className="text-xl font-semibold">{plan.name}</h3>
+                <p className="my-4 text-3xl font-semibold text-[#d4b06a]">{formatCurrency(plan.priceCents, plan.currency)} <span className="text-sm text-[#a19d94]">{plan.currency} / mes</span></p>
+                <p className="text-sm">Hasta {plan.maxBarbers} barberos · {plan.maxBranches} {plan.maxBranches === 1 ? "sucursal" : "sucursales"}</p>
+                <ul className="my-5 space-y-2 text-sm text-[#a19d94]">
+                  {plan.featuresJson.map(feature => <li key={feature}>✓ {feature}</li>)}
+                </ul>
+                <Link href={`/registro?plan=${encodeURIComponent(plan.code)}`} className="mt-auto btn-apple-white text-center rounded-full px-4 py-3 text-sm">Elegir {plan.name}</Link>
+              </article>
+            ))}
           </div>
         </section>
       </main>

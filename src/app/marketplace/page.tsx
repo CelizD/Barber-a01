@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -10,6 +12,8 @@ import {
 } from "@/modules/client-portal/service";
 import {
   getConfiguredBookingHost,
+  getConfiguredMarketplaceHost,
+  normalizeHost,
   getConfiguredMarketingHost,
   getConfiguredSaasHost,
 } from "@/lib/security/hosts";
@@ -40,7 +44,16 @@ export default async function MarketplacePage() {
       ? new Set(await listFollowedTenantIds(session.sub).catch(() => []))
       : new Set<string>();
 
-  const bookingHost = getConfiguredBookingHost();
+  const marketplaceHost = getConfiguredMarketplaceHost();
+  const requestHeaders = await headers();
+  const host = normalizeHost(requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host"));
+  const saas = getConfiguredSaasHost();
+  // Public traffic has a canonical marketplace host; authenticated client navigation
+  // remains on the SaaS host so the host-only session cookie is never lost.
+  if (!isClientSignedIn && marketplaceHost && saas && host === saas && host !== marketplaceHost) {
+    redirect(`https://${marketplaceHost}`);
+  }
+  const bookingHost = isClientSignedIn && host === saas ? null : getConfiguredBookingHost();
   const marketingHost = getConfiguredMarketingHost();
   const saasHost = getConfiguredSaasHost();
 

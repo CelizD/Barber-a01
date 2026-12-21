@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import { db } from "@/db";
 import {
   inventoryMovements,
@@ -25,6 +25,20 @@ export interface ProductWithAlert {
   lowStockThreshold: number;
   isLowStock: boolean;
   isActive: boolean;
+}
+
+/** Public sellable catalog: never include internal costs, SKU or exact stock. */
+export async function listPublicInventory(tenantId: string) {
+  return db.select({
+    id: inventoryProducts.id,
+    name: inventoryProducts.name,
+    category: inventoryProducts.category,
+    priceCents: inventoryProducts.priceCents,
+  }).from(inventoryProducts).where(and(
+    eq(inventoryProducts.tenantId, tenantId),
+    eq(inventoryProducts.isActive, true),
+    gt(inventoryProducts.stockQuantity, 0),
+  )).orderBy(asc(inventoryProducts.name)).limit(100);
 }
 
 export async function listInventory(tenantId: string): Promise<{

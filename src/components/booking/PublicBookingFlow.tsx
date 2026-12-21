@@ -46,10 +46,13 @@ interface Props {
   services: PublicService[];
   barbers: PublicBarber[];
   portfolioItems?: PortfolioItemView[];
+  initialContact?: { name: string; phone: string; email: string };
+  initialDate?: string;
+  minimumDate?: string;
 }
 
-function getDefaultDateYmd(): string {
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+function getDefaultDateYmd(initialDate?: string): string {
+  const tomorrow = initialDate ? new Date(initialDate + "T00:00:00Z") : new Date(Date.now() + 24 * 60 * 60 * 1000);
   // If Sunday (0), advance to Monday
   if (tomorrow.getUTCDay() === 0) {
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
@@ -57,17 +60,17 @@ function getDefaultDateYmd(): string {
   return tomorrow.toISOString().slice(0, 10);
 }
 
-export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = [] }: Props) {
+export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = [], initialContact, initialDate, minimumDate }: Props) {
   const [selectedServiceId, setSelectedServiceId] = useState<string>(services[0]?.id ?? "");
   const [selectedBarberId, setSelectedBarberId] = useState<string>(barbers[0]?.id ?? "");
-  const [selectedDate, setSelectedDate] = useState<string>(getDefaultDateYmd());
+  const [selectedDate, setSelectedDate] = useState<string>(getDefaultDateYmd(initialDate));
   const [slots, setSlots] = useState<Slot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<Slot | null>(null);
 
-  const [clientName, setClientName] = useState("");
-  const [clientPhone, setClientPhone] = useState("");
-  const [clientEmail, setClientEmail] = useState("");
+  const [clientName, setClientName] = useState(initialContact?.name ?? "");
+  const [clientPhone, setClientPhone] = useState(initialContact?.phone ?? "");
+  const [clientEmail, setClientEmail] = useState(initialContact?.email ?? "");
   const [notes, setNotes] = useState("");
   const [voucherCode, setVoucherCode] = useState("");
   const [voucherPreview, setVoucherPreview] = useState<{
@@ -420,7 +423,7 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
                 id="booking-date"
                 type="date"
                 value={selectedDate}
-                min={new Date().toISOString().slice(0, 10)}
+                min={minimumDate ?? new Date().toISOString().slice(0, 10)}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="input-dark rounded-md px-3 py-1.5 text-sm"
               />

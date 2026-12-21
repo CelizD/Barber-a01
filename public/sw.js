@@ -1,7 +1,5 @@
-const CACHE_NAME = "barbertheus-brand-v2";
+const CACHE_NAME = "barbertheus-brand-v3";
 const STATIC_ASSETS = [
-  "/",
-  "/login",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-maskable-192.png",
@@ -35,7 +33,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  // Never cache navigation, RSC, JavaScript, API or authenticated HTML.
+  if (!url.pathname.startsWith("/icons/") && url.pathname !== "/favicon.ico") return;
 
   // Network-first with cache fallback for offline resilience
   event.respondWith(
@@ -50,7 +49,7 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match("/"))),
+      .catch(async () => (await caches.match(request)) ?? Response.error()),
   );
 });
 

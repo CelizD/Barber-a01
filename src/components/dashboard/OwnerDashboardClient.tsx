@@ -1,5 +1,7 @@
 "use client";
 
+import { TenantAuditPanel } from "./TenantAuditPanel";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -241,7 +243,8 @@ type Tab =
   | "rankings"
   | "branches"
   | "settings"
-  | "support";
+  | "support"
+  | "audit";
 
 export function OwnerDashboardClient({
   tenant: initialTenant,
@@ -409,6 +412,7 @@ export function OwnerDashboardClient({
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
     { id: "branches", label: "Sucursales", icon: <Building2 className="h-4 w-4" /> },
     { id: "settings", label: "Configuración", icon: <Settings className="h-4 w-4" /> },
+    ...(!isReception ? [{ id: "audit" as const, label: "Registro de actividad", icon: <FileText className="h-4 w-4" /> }] : []),
     ...(!isReception ? [{ id: "support" as const, label: "Soporte Vorantheus", icon: <Headphones className="h-4 w-4" /> }] : []),
   ];
 
@@ -427,7 +431,7 @@ export function OwnerDashboardClient({
           },
           {
             title: "Negocio y Equipo",
-            ids: ["schedules", "barbers", "services", "branches", "reports", "settings", "support"],
+            ids: ["schedules", "barbers", "services", "branches", "reports", "settings", "audit", "support"],
           },
         ];
 
@@ -827,6 +831,8 @@ export function OwnerDashboardClient({
           </section>
         </div>
       )}
+
+      {tab === "audit" && !isReception && <TenantAuditPanel />}
 
       {/* TAB: VORANTHEUS SUPPORT */}
       {tab === "support" && !isReception && <SupportCenterPanel />}

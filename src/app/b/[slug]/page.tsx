@@ -1,8 +1,11 @@
 import { notFound } from "next/navigation";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { Clock, MapPin, Phone, Star } from "lucide-react";
 import { db } from "@/db";
-import { appointments, barbers, clients, reviews, services, tenants } from "@/db/schema";
+import { appointments, barbers, clients, reviews, services, tenants, users } from "@/db/schema";
+import { listPublicInventory } from "@/modules/inventory/service";
+import { formatCurrency } from "@/lib/format";
+import { listApprovedClientRecords } from "@/modules/client-portal/identity";
 import { getSession } from "@/lib/auth/session";
 import { formatAppointmentFolio } from "@/lib/booking/folio";
 import { listFollowedTenantIds } from "@/modules/client-portal/service";
@@ -31,7 +34,7 @@ export default async function PublicBarbershopPage(props: {
     notFound();
   }
 
-  const [activeServices, activeBarbers, rankings, portfolioItems, openingHours, session] =
+  const [activeServices, activeBarbers, rankings, portfolioItems, openingHours, session, publicProducts] =
     await Promise.all([
       db
         .select()
@@ -45,10 +48,12 @@ export default async function PublicBarbershopPage(props: {
       listTenantPortfolio({ tenantId: tenant.id, onlyActiveBarbers: true }),
       getTenantOpeningHours(tenant.id),
       getSession(),
+      listPublicInventory(tenant.id),
     ]);
 
   const isClientSignedIn = session?.role === "CLIENT";
   let isFollowing = false;
+  let clientContact: { name: string; phone: string; email: string } | undefined;
   let myCompletedBookings: {
     folio: string;
     barberName: string;
@@ -57,20 +62,24 @@ export default async function PublicBarbershopPage(props: {
   }[] = [];
 
   if (isClientSignedIn && session) {
-    const [followedIds, clientRow] = await Promise.all([
+    const [followedIds, approved, [profile]] = await Promise.all([
       listFollowedTenantIds(session.sub).catch(() => [] as string[]),
-      db
-        .select({ id: clients.id })
-        .from(clients)
-        .where(
-          and(
-            eq(clients.tenantId, tenant.id),
-            or(eq(clients.userId, session.sub), eq(clients.email, session.email)),
-          ),
-        )
-        .limit(1)
-        .then((r) => r[0] ?? null),
+      listApprovedClientRecords(session).catch(() => []),
+      db.select({ name: users.fullName, email: users.email, phone: users.phone })
+        .from(users).where(eq(users.id, session.sub)).limit(1),
     ]);
+    const approvedIds = approved.map(row => row.id);
+    const approvedPhone = approvedIds.length > 0
+      ? await db.select({ phone: clients.phone }).from(clients)
+          .where(and(inArray(clients.id, approvedIds), eq(clients.userId, session.sub)))
+          .orderBy(desc(clients.updatedAt)).limit(1)
+      : [];
+    clientContact = {
+      name: profile?.name ?? session.fullName,
+      email: profile?.email ?? session.email,
+      phone: profile?.phone || approvedPhone[0]?.phone || "",
+    };
+    const clientRow = approved.find(row => row.tenantId === tenant.id);
     isFollowing = followedIds.includes(tenant.id);
 
     if (clientRow) {
@@ -98,7 +107,7 @@ export default async function PublicBarbershopPage(props: {
         db
           .select({ appointmentId: reviews.appointmentId })
           .from(reviews)
-          .where(eq(reviews.clientId, clientRow.id)),
+          .where(and(eq(reviews.tenantId, tenant.id), eq(reviews.clientId, clientRow.id))),
       ]);
       const reviewedIds = new Set(existingReviews.map((r) => r.appointmentId));
       myCompletedBookings = completedAppts
@@ -184,8 +193,27 @@ export default async function PublicBarbershopPage(props: {
           services={activeServices}
           barbers={barbersWithRating}
           portfolioItems={portfolioItems}
+          initialContact={clientContact}
+          initialDate={new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}
+          minimumDate={new Date().toISOString().slice(0, 10)}
         />
 
+        {publicProducts.length > 0 && (
+          <section className="mt-12 border-t border-white/[0.08] pt-8" aria-labelledby="public-products">
+            <h2 id="public-products" className="text-2xl font-semibold text-[#f5f5f7]">Productos de la barbería</h2>
+            <p className="mt-2 text-sm text-[#a19d94]">Consulta los productos disponibles y cómpralos al visitar la barbería.</p>
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {publicProducts.map(product => (
+                <article key={product.id} className="surface-card rounded-xl p-4">
+                  <p className="text-xs text-[#a19d94]">{product.category}</p>
+                  <h3 className="mt-1 font-medium text-[#f5f5f7]">{product.name}</h3>
+                  <p className="mt-3 font-semibold text-[#d4b06a]">{formatCurrency(product.priceCents, tenant.currency, tenant.locale)}</p>
+                  <p className="text-xs text-[#a19d94]">Disponible en tienda</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
         <BarbershopReviewModule
           slug={tenant.slug}
           shopName={tenant.name}
