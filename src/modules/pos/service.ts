@@ -261,12 +261,13 @@ export async function createPosSale(params: {
     const checkoutLink =
       params.paymentMethod === "PAYMENT_LINK" && totalCents > 0
         ? await createCheckoutLink({
+            tenantId: params.tenantId,
             amountCents: totalCents,
             currency: tenant.currency,
             description: params.notes?.trim() || "Cobro Vorantheus Barber",
             referenceType: "pos_sale",
             referenceId: saleId,
-          })
+          },tx)
         : null;
     const paymentLinkUrl = checkoutLink?.url ?? null;
 
@@ -300,7 +301,7 @@ export async function createPosSale(params: {
     if (checkoutLink) {
       await tx.insert(posPaymentLinks).values({
         saleId: sale.id, tenantId: params.tenantId, provider: checkoutLink.provider,
-        externalId: checkoutLink.externalId, amountCents: totalCents, currency: tenant.currency.toUpperCase(),
+        providerAccountId:checkoutLink.providerAccountId, externalId: checkoutLink.externalId, amountCents: totalCents, currency: tenant.currency.toUpperCase(),
         cancellationEligible: checkoutLink.provider === "stripe" && !params.appointmentId,
       });
     }

@@ -1,4 +1,5 @@
-import { randomBytes } from "node:crypto";
+import { sealTotpSecret } from "@/lib/auth/totp-storage";
+import { randomBytes, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
@@ -44,11 +45,13 @@ export async function POST(request: Request) {
   const plainPassword =
     parsed.data.password?.trim() || `Staff#${randomBytes(6).toString("base64url")}9!`;
   const totpSecret = generateTotpSecret();
+  const userId = randomUUID();
 
   try {
     const [created] = await db
       .insert(users)
       .values({
+        id: userId,
         tenantId: null,
         email: parsed.data.email.trim().toLowerCase(),
         passwordHash: hashPassword(plainPassword),
@@ -57,7 +60,7 @@ export async function POST(request: Request) {
         staffRole: parsed.data.staffRole,
         isActive: true,
         totpEnabled: true,
-        totpSecret,
+        totpSecret: sealTotpSecret(totpSecret, userId),
       })
       .returning();
 

@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
-import { listStaffFinancialAlerts, resolveStaffFinancialAlert } from "@/modules/payments/service";
+import {
+  listStaffFinancialAlerts,
+  resolveStaffFinancialAlert,
+  recheckStaffRefundExecution,
+} from "@/modules/payments/service";
 import { PaymentReconciliationError } from "@/lib/integrations/payment-reconciliation";
 const json = (data: unknown, status = 200) =>
   NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -19,6 +23,31 @@ export async function POST(request: Request) {
     auth.session.impersonatedByAdminId
   )
     return json({ error: "Origen o sesión no permitidos" }, 403);
+  const body = await request.json().catch(() => null);
+  if (body?.action === "recheck_execution") {
+    const p = z
+      .object({
+        tenantId: z.string().uuid(),
+        executionId: z.string().uuid(),
+        password: z.string().min(1).max(128),
+        code: z.string().regex(/^\d{6}$/),
+      })
+      .safeParse(body);
+    if (!p.success) return json({ error: "Solicitud inválida" }, 400);
+    try {
+      return json(
+        await recheckStaffRefundExecution({
+          ...p.data,
+          actorUserId: auth.session.sub,
+          sessionJti: auth.session.jti,
+        }),
+      );
+    } catch (e) {
+      return e instanceof PaymentReconciliationError
+        ? json({ error: e.message }, e.status)
+        : json({ error: "No se confirmó la reconsulta" }, 503);
+    }
+  }
   const p = z
     .object({
       caseId: z.string().uuid(),
@@ -28,7 +57,7 @@ export async function POST(request: Request) {
       password: z.string().min(1).max(128),
       code: z.string().regex(/^\d{6}$/),
     })
-    .safeParse(await request.json().catch(() => null));
+    .safeParse(body);
   if (!p.success) return json({ error: "Solicitud inválida" }, 400);
   try {
     return json(

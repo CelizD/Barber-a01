@@ -1,5 +1,6 @@
 import {
   pgTable,
+  primaryKey,
   uuid,
   varchar,
   text,
@@ -1025,6 +1026,7 @@ export const paymentWebhookEvents = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     provider: varchar("provider", { length: 32 }).notNull(),
     eventId: varchar("event_id", { length: 180 }).notNull(),
+    providerAccountId: uuid("provider_account_id"),
     eventType: varchar("event_type", { length: 120 }).notNull(),
     referenceType: varchar("reference_type", { length: 64 }),
     referenceId: varchar("reference_id", { length: 120 }),
@@ -1417,6 +1419,7 @@ export const clientHistoryClaims = pgTable("client_history_claims", {
 
 // A provider-generated checkout identifier is required for safe POS cancellation and settlement.
 export const posPaymentLinks = pgTable("pos_payment_links", {
+  providerAccountId: uuid("provider_account_id"),
   saleId: uuid("sale_id").primaryKey().references(() => posSales.id, { onDelete: "cascade" }),
   tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   provider: varchar("provider", { length: 20 }).$type<"sandbox" | "stripe" | "mercadopago">().notNull(),
@@ -1434,6 +1437,7 @@ export const posPaymentLinks = pgTable("pos_payment_links", {
 ]);
 
 export const appointmentPaymentLinks=pgTable("appointment_payment_links",{
+ providerAccountId:uuid("provider_account_id"),
  appointmentId:uuid("appointment_id").primaryKey().references(()=>appointments.id,{onDelete:"cascade"}),
  tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
  provider:varchar("provider",{length:20}).$type<"stripe"|"mercadopago">().notNull(),
@@ -1452,6 +1456,7 @@ export const paymentReviewCases=pgTable("payment_review_cases",{
 },t=>[uniqueIndex("payment_review_cases_tenant_reference_kind_key").on(t.tenantId,t.referenceType,t.referenceId,t.kind),index("payment_review_cases_tenant_status_idx").on(t.tenantId,t.status,t.updatedAt)]);
 
 export const financialEntries = pgTable("financial_entries", {
+ providerAccountId:uuid("provider_account_id"),
  id: uuid("id").defaultRandom().primaryKey(),
  tenantId: uuid("tenant_id").notNull(),
  referenceType: varchar("reference_type",{length:24}).$type<"pos_sale"|"appointment_deposit"|"cash_adjustment">().notNull(),
@@ -1469,6 +1474,7 @@ export const financialEntries = pgTable("financial_entries", {
 export const financialMfaState = pgTable("financial_mfa_state", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   pendingSessionJti: varchar("pending_session_jti", { length: 180 }),
+  pendingRotationSecret: text("pending_rotation_secret"),
   pendingExpiresAt: timestamp("pending_expires_at", { withTimezone: true }),
   failedCount: integer("failed_count").notNull().default(0),
   windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1476,6 +1482,7 @@ export const financialMfaState = pgTable("financial_mfa_state", {
   lastUsedStep: integer("last_used_step"),
 });
 export const refundExecutionAttempts = pgTable("refund_execution_attempts", {
+  providerAccountId: uuid("provider_account_id"),
   id: uuid("id").defaultRandom().primaryKey(),
   caseId: uuid("case_id").notNull(),
   tenantId: uuid("tenant_id").notNull(),
@@ -1495,3 +1502,58 @@ export const refundExecutionAttempts = pgTable("refund_execution_attempts", {
   uniqueIndex("refund_execution_attempts_case_id_baseline_cents_key").on(t.caseId, t.baselineCents),
   index("refund_execution_tenant_time_idx").on(t.tenantId, t.createdAt),
 ]);
+
+export const financialRecoveryCodes = pgTable("financial_recovery_codes", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  codeHash: varchar("code_hash", { length: 64 }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [primaryKey({ columns: [t.userId, t.codeHash] })]);
+
+export const tenantPaymentAccounts = pgTable("tenant_payment_accounts", {
+ id: uuid("id").defaultRandom().primaryKey(),
+ tenantId: uuid("tenant_id").notNull().references(()=>tenants.id, {onDelete:"restrict"}),
+ provider: varchar("provider",{length:20}).$type<"stripe"|"mercadopago">().notNull(),
+ remoteAccountId: varchar("remote_account_id",{length:180}).notNull(),
+ applicationId: varchar("application_id",{length:180}).notNull(),
+ liveMode: boolean("live_mode").notNull(),
+ accessCiphertext: text("access_ciphertext"),
+ refreshState: varchar("refresh_state",{length:16}).$type<"IDLE"|"IN_FLIGHT"|"RECONNECT">().notNull().default("IDLE"),
+ credentialGeneration: integer("credential_generation").notNull().default(0),
+ refreshStartedAt: timestamp("refresh_started_at",{withTimezone:true}),
+ healthStatus: varchar("health_status",{length:24}).$type<"UNKNOWN"|"HEALTHY"|"CHECK_FAILED"|"RECONNECT_REQUIRED"|"EXPIRING">().notNull().default("UNKNOWN"),
+ healthCheckedAt: timestamp("health_checked_at",{withTimezone:true}),
+ expiresAt: timestamp("expires_at",{withTimezone:true}),
+ selected: boolean("selected").notNull().default(false),
+ ready: boolean("ready").notNull().default(false),
+ verifiedAt: timestamp("verified_at",{withTimezone:true}).notNull().defaultNow(),
+ createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[uniqueIndex("tenant_payment_accounts_tenant_id_provider_key").on(t.tenantId,t.provider),uniqueIndex("tenant_payment_accounts_provider_remote_account_id_key").on(t.provider,t.remoteAccountId)]);
+export const paymentOauthStates = pgTable("payment_oauth_states", {
+ tenantId: uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
+ provider: varchar("provider",{length:20}).$type<"stripe"|"mercadopago">().notNull(),
+ actorUserId: uuid("actor_user_id").notNull(),
+ sessionJti: varchar("session_jti",{length:180}).notNull(),
+ stateHash: varchar("state_hash",{length:64}).notNull().unique(),
+ verifierCiphertext: text("verifier_ciphertext"),
+ liveMode: boolean("live_mode").notNull(),
+ expiresAt: timestamp("expires_at",{withTimezone:true}).notNull(),
+ consumedAt: timestamp("consumed_at",{withTimezone:true}),
+},t=>[primaryKey({columns:[t.tenantId,t.provider]})]);
+
+export const paymentWebhookJobs = pgTable("payment_webhook_jobs", {
+ id: uuid("id").defaultRandom().primaryKey(),
+ provider: varchar("provider",{length:20}).$type<"stripe"|"mercadopago">().notNull(),
+ providerAccountId: uuid("provider_account_id"),
+ tenantId: uuid("tenant_id"),
+ deliveryKey: varchar("delivery_key",{length:64}).notNull().unique(),
+ eventJson: jsonb("event_json").notNull(),
+ status: varchar("status",{length:12}).$type<"PENDING"|"RUNNING"|"DONE"|"DEAD">().notNull().default("PENDING"),
+ attempts: integer("attempts").notNull().default(0),
+ nextAttemptAt: timestamp("next_attempt_at",{withTimezone:true}).notNull().defaultNow(),
+ leaseId: uuid("lease_id"),
+ leaseUntil: timestamp("lease_until",{withTimezone:true}),
+ lastHttpStatus: integer("last_http_status"),
+ createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+ updatedAt: timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+});

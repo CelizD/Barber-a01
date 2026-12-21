@@ -1,3 +1,4 @@
+import { openTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
 
   if (user.role === "SUPER_ADMIN" && user.totpEnabled && user.totpSecret) {
     const code = parsed.data.currentTotpCode?.trim() ?? "";
-    const okTotp = verifyTotpCode(user.totpSecret, user.email, code);
+    const okTotp = verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, code);
     const okRecovery = !okTotp && code.length >= 8 ? await consumeRecoveryCode(user.id, code) : false;
     if (!okTotp && !okRecovery) {
       return NextResponse.json(

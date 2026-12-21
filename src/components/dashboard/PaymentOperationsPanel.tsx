@@ -1,6 +1,9 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
+import { ConnectedPaymentAccounts } from "./ConnectedPaymentAccounts";
+import { FinancialReconciliationReport } from "./FinancialReconciliationReport";
+import { FinancialMfaMaintenance } from "./FinancialMfaMaintenance";
 import { formatCurrency } from "@/lib/format";
 type RefType = "pos_sale" | "appointment_deposit";
 type Row = {
@@ -31,6 +34,7 @@ type FinancialEntry = {
   referenceType: string;
   referenceId: string;
   method: string;
+  providerAccountId?: string | null;
   amountCents: number;
   currency: string;
   createdAt: string;
@@ -53,6 +57,7 @@ type Data = {
   appointments: Row[];
   cases: Case[];
   financialEntries: FinancialEntry[];
+  paymentAccounts?: { id: string; provider: string; remoteAccountId: string }[];
 };
 type Target = { referenceType: RefType; referenceId: string; status: string };
 const names: Record<string, string> = {
@@ -92,6 +97,7 @@ export function PaymentOperationsPanel({
     [message, setMessage] = useState(""),
     [link, setLink] = useState(""),
     [loaded, setLoaded] = useState(false);
+  const [accountFilter, setAccountFilter] = useState("all");
   const [refundAmount, setRefundAmount] = useState("");
   const [financialPassword, setFinancialPassword] = useState("");
   const [financialCode, setFinancialCode] = useState("");
@@ -562,6 +568,9 @@ export function PaymentOperationsPanel({
           </p>
         </div>
       )}
+      <ConnectedPaymentAccounts />
+      <FinancialReconciliationReport />
+      {data.mfaEnabled && <FinancialMfaMaintenance />}
       <form onSubmit={adjust} className="border border-white/10 rounded-lg p-4 space-y-2">
         <h4 className="font-medium">Movimiento de efectivo</h4>
         <p className="text-xs text-[#a19d94]">
@@ -598,23 +607,51 @@ export function PaymentOperationsPanel({
           Últimos 200 movimientos verificados o registrados desde la activación; no sustituye un
           libro fiscal.
         </p>
+        <label className="text-xs block mt-2">
+          Cuenta de cobro
+          <select
+            className="input-dark rounded p-2 w-full"
+            value={accountFilter}
+            onChange={(e) => setAccountFilter(e.target.value)}
+          >
+            <option value="all">Todos los movimientos</option>
+            <option value="legacy">Sin cuenta vinculada (históricos y efectivo)</option>
+            {(data.paymentAccounts ?? []).map((a) => (
+              <option value={a.id} key={a.id}>
+                {a.provider} · {a.remoteAccountId}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="max-h-80 overflow-y-auto divide-y divide-white/10">
-          {(data.financialEntries ?? []).map((r) => (
-            <div key={r.id} className="flex justify-between gap-3 py-2 text-sm">
-              <div>
-                <p>
-                  {r.kind === "CAPTURE" ? "Cobro" : r.kind === "REFUND" ? "Reembolso" : "Ajuste"} ·{" "}
-                  {r.method} · {r.referenceId.slice(0, 8)}
-                </p>
-                <p className="text-xs text-[#a19d94]">
-                  {new Date(r.createdAt).toLocaleString(locale)} {r.reason ?? ""}
-                </p>
+          {(data.financialEntries ?? [])
+            .filter(
+              (r) =>
+                accountFilter === "all" ||
+                (accountFilter === "legacy"
+                  ? !r.providerAccountId
+                  : r.providerAccountId === accountFilter),
+            )
+            .map((r) => (
+              <div key={r.id} className="flex justify-between gap-3 py-2 text-sm">
+                <div>
+                  <p>
+                    {r.kind === "CAPTURE" ? "Cobro" : r.kind === "REFUND" ? "Reembolso" : "Ajuste"}{" "}
+                    · {r.method} · {r.referenceId.slice(0, 8)}
+                    {r.providerAccountId &&
+                      " · " +
+                        ((data.paymentAccounts ?? []).find((a) => a.id === r.providerAccountId)
+                          ?.remoteAccountId ?? r.providerAccountId.slice(0, 8))}
+                  </p>
+                  <p className="text-xs text-[#a19d94]">
+                    {new Date(r.createdAt).toLocaleString(locale)} {r.reason ?? ""}
+                  </p>
+                </div>
+                <span className={r.amountCents < 0 ? "text-red-300" : "text-[#dfbe7a]"}>
+                  {formatCurrency(r.amountCents, r.currency, locale)}
+                </span>
               </div>
-              <span className={r.amountCents < 0 ? "text-red-300" : "text-[#dfbe7a]"}>
-                {formatCurrency(r.amountCents, r.currency, locale)}
-              </span>
-            </div>
-          ))}
+            ))}
         </div>
       </div>
       <div>

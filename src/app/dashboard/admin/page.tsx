@@ -1,3 +1,4 @@
+import { FinancialReconciliationReport } from "@/components/dashboard/FinancialReconciliationReport";
 import { redirect } from "next/navigation";
 import { desc, eq, inArray, count } from "drizzle-orm";
 import { db } from "@/db";
@@ -77,7 +78,10 @@ export default async function AdminDashboardPage() {
         </section>
       )}
       {canReadBilling && (
-        <StaffFinancialAlertsPanel canResolve={permissions.includes("billing:write")} />
+        <>
+          <StaffFinancialAlertsPanel canResolve={permissions.includes("billing:write")} />
+          <FinancialReconciliationReport staff />
+        </>
       )}
       <AdminDashboardClient
         staffPermissions={permissions}

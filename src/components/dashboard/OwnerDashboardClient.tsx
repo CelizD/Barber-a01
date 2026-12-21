@@ -264,6 +264,7 @@ export function OwnerDashboardClient({
 }: Props) {
   const isReception = roleMode === "RECEPTIONIST";
   const [tab, setTab] = useState<Tab>("agenda");
+  useEffect(()=>{if(!isReception&&allowPaymentOperations&&new URL(window.location.href).searchParams.has("paymentConnection"))setTab("pos");},[isReception,allowPaymentOperations]);
   const { setMobileNav } = useDashboardMobileNav();
   const [tenant, setTenant] = useState(initialTenant);
   const [appointments, setAppointments] = useState(initialAppointments);

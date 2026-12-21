@@ -17,6 +17,7 @@ const paymentSchema = z.object({
   id: providerId,
   status: z.string(),
   live_mode: z.boolean(),
+  collector_id: providerId.optional(),
   external_reference: z.string().nullable().optional(),
   transaction_amount: z.number().finite().nonnegative(),
   transaction_amount_refunded: z.number().finite().nonnegative(),
@@ -88,6 +89,7 @@ export async function getVerifiedMercadoPagoPayment(
   paymentId: string,
   accessToken: string,
   includeRefunds = false,
+  expected?: { liveMode: boolean; collectorId: string },
 ) {
   if (!/^\d{1,24}$/.test(paymentId)) throw new MercadoPagoError("Identificador inválido", 400);
   const parsed = paymentSchema.safeParse(
@@ -97,7 +99,8 @@ export async function getVerifiedMercadoPagoPayment(
     throw new MercadoPagoError("Respuesta de pago inválida", 503);
   const payment = parsed.data;
   if (
-    !payment.live_mode ||
+    payment.live_mode !== (expected?.liveMode ?? true) ||
+    (expected && payment.collector_id !== expected.collectorId) ||
     (!includeRefunds &&
       (payment.status !== "approved" || payment.transaction_amount_refunded !== 0)) ||
     !["approved", "refunded"].includes(payment.status)
