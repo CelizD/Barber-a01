@@ -31,7 +31,7 @@ export async function getGlobalSaasMetrics(): Promise<GlobalSaasMetrics> {
       db.select({ status: tenants.status }).from(tenants),
       db.select({ id: users.id }).from(users),
       db.select({ id: appointments.id }).from(appointments),
-      db.select({ totalCents: posSales.totalCents }).from(posSales),
+      db.select({ totalCents: posSales.totalCents }).from(posSales).where(eq(posSales.paymentStatus,"PAID")),
       db.select().from(saasSubscriptions),
       db.select().from(saasPlans),
       db.select().from(saasInvoices),

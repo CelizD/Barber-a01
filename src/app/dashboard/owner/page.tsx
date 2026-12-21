@@ -65,6 +65,8 @@ export default async function OwnerDashboardPage() {
         startsAt: appointments.startsAt,
         status: appointments.status,
         priceCents: appointments.priceCents,
+        depositCents: appointments.depositCents,
+        depositStatus: appointments.depositStatus,
         tipCents: appointments.tipCents,
         reviewToken: appointments.reviewToken,
         barberName: barbers.displayName,
@@ -117,6 +119,7 @@ export default async function OwnerDashboardPage() {
     >
       {!session.impersonatedByAdminId && <ClientHistoryReviewPanel />}
       <OwnerDashboardClient
+        allowPaymentOperations={!session.impersonatedByAdminId}
         tenant={tenant}
         initialAppointments={apptRows.map((a) => ({
           ...a,

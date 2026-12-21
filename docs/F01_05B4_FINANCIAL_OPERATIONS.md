@@ -1,0 +1,17 @@
+# F01.05B4 — Anticipos, saldo y registro financiero
+
+## Despliegue (NO ejecutar automáticamente)
+Aplicar en orden las migraciones pendientes: 0018, 0019, 0020 y 0021 (según `_migrations`). Hacer respaldo, ejecutar preflight de RLS con el rol de aplicación y probar entorno aislado antes de promover a producción. La migración 0021 agrega el diario `financial_entries`, los campos de anticipo aplicado y las estadísticas de cierre. No inventa movimientos históricos ni modifica saldos anteriores. Las filas de diario conservan UUIDs de referencias/actores incluso si se elimina un tenant o usuario; no contienen datos de tarjeta ni secretos. El servidor es la única vía de acceso; RLS activo y sin grants a roles públicos. El trigger impide UPDATE/DELETE (el administrador de la BD todavía puede cambiar el esquema).
+
+## Flujos
+- POS mantiene el subtotal registrado de la cita, calcula la comisión sobre el servicio y resta únicamente el anticipo íntegro previamente vinculable, comprobado de nuevo con el proveedor dentro del bloqueo por tenant. Enlace del saldo, tarjeta o efectivo. No permite duplicar una venta vinculada ni sumar otro cupón al saldo. Anticipos pendientes, devueltos, disputados o sin evidencia exigen revisión. No admite abonos arbitrarios adicionales ni mezcla de varios medios en una sola venta: la estructura es anticipo + liquidación.
+- Refund review acepta monto en centavos o saldo reembolsable. Es una **solicitud**, no una orden de devolución. El dueño ejecuta el reembolso autorizado en Stripe/Mercado Pago, después se registra automáticamente por webhook o se consulta manualmente. Se verifica el pago y cada devolución aprobada en el proveedor, sin confiar en el cuerpo del webhook. Los parciales dejan el POS pagado; uno total cambia su estado a REFUNDED. No hay devolución automática de inventario ni una segunda orden de pago. Excesos o reembolso de anticipo ya aplicado requieren revisión.
+- Stripe: configurar checkout.session.completed, checkout.session.async_payment_succeeded, charge.refunded, refund.created y refund.updated; misma firma y cuenta. Mercado Pago: eventos payment, firma del ID, consulta de pago y orden/preferencia. Los eventos sin referencia verificable no mutan saldos; los reintentos son seguros. No usar credenciales reales para pruebas.
+- Historial: muestra los últimos 200 registros del tenant (importe positivo/negativo). La fecha es de registro/verificación local, no la fecha de liquidación del banco. Cobros en efectivo/tarjeta son declarados por caja; cobros online requieren evidencia. Conciliación histórica es manual y no se reconstruye un ledger fiscal retroactivo.
+- Ajustes físicos de caja: solo dueño activo, sin impersonación, origen validado, importe firmado, razón, idempotencia por UUID. Registrar únicamente efectivo real; nunca editar el diario. El cierre conserva efectivo de ventas, ajuste, anticipos verificados y devoluciones online por separado. Los online no cambian efectivo esperado. Los cierres previos no se recalculan.
+- Staff con billing:read ve expedientes abiertos agregados por barbería. No se le permite devolver dinero por esta vista.
+- CFDI con anticipo aplicado queda bloqueado para no emitir un documento fiscal incorrecto; ticket de saldo disponible. Integración fiscal de anticipos, complementos de pago y notas de crédito es trabajo posterior.
+
+## Referencias técnicas
+- https://docs.stripe.com/api/events/types
+- https://www.mercadopago.com.mx/developers/es/reference/online-payments/checkout-pro-preferences/create-refund/post

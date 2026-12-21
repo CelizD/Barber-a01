@@ -650,7 +650,7 @@ export function GiftCardsPanel({ currency, locale, services, initialOverview }: 
                 </div>
                 <div className="text-right">
                   <span className="font-medium text-emerald-300">
-                    {r.creditsUsed > 0
+                    {r.reversedAt ? "Canje revertido" : r.creditsUsed > 0
                       ? `-${r.creditsUsed} uso (${formatCurrency(r.amountCents, currency, locale)})`
                       : `-${formatCurrency(r.amountCents, currency, locale)}`}
                   </span>

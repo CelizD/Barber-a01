@@ -8,6 +8,7 @@ import {
   inventoryMovements,
   inventoryProducts,
   posSaleItems,
+  posPaymentLinks,
   posSales,
   paymentWebhookEvents,
   tenants,
@@ -83,6 +84,17 @@ describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", ()
     });
     createdProductIds.push(product.id);
 
+    // Simulate a real Stripe Checkout link without calling any external service.
+    const checkoutId = "cs_test_" + randomUUID().replaceAll("-", "");
+    const checkoutUrl = "https://checkout.stripe.com/c/pay/" + checkoutId;
+    vi.stubEnv("PAYMENTS_MODE", "live");
+    vi.stubEnv("PAYMENTS_PROVIDER", "stripe");
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fixture_only");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://api.stripe.com/v1/checkout/sessions");
+      expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer sk_test_fixture_only");
+      return Response.json({ id: checkoutId, url: checkoutUrl });
+    }));
     const sale = await createPosSale({
       tenantId: tenant.id,
       cashierUserId: owner.id,
@@ -92,10 +104,12 @@ describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", ()
       tipCents: 10000,
       paymentMethod: "PAYMENT_LINK",
       notes: "Prueba Fase 2",
-    });
+    }).finally(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
     createdSaleIds.push(sale.id);
 
-    expect(sale.paymentLinkUrl).toContain("/pay/sandbox/lnk_");
+    expect(sale.paymentLinkUrl).toBe(checkoutUrl);
+    const [binding] = await db.select().from(posPaymentLinks).where(eq(posPaymentLinks.saleId, sale.id));
+    expect(binding).toMatchObject({ provider: "stripe", externalId: checkoutId, tenantId: tenant.id });
     expect(sale.paymentStatus).toBe("PENDING_LINK");
     expect(sale.serviceSubtotalCents).toBe(50000);
     expect(sale.productsSubtotalCents).toBe(60000);
@@ -125,7 +139,7 @@ describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", ()
     const eventId = randomUUID();
     webhookIds.push(eventId);
     const raw = JSON.stringify({ id: eventId, type: "checkout.session.completed", data: { object: {
-      payment_status: "paid", amount_total: sale.totalCents, currency: tenant.currency,
+      id: checkoutId, payment_status: "paid", amount_total: sale.totalCents, currency: tenant.currency,
       metadata: { referenceType: "pos_sale", referenceId: sale.id },
     } } });
     const secret = "test-only-webhook-secret";
@@ -133,6 +147,11 @@ describe("Phase 2: POS, Automatic Stock Deduction, Commissions & Cash Close", ()
     const signature = createHmac("sha256", secret).update(timestamp + "." + raw).digest("hex");
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret);
     try {
+      const wrongRaw = raw.replace(checkoutId, "cs_test_unrelated");
+      const wrongSig = createHmac("sha256", secret).update(timestamp + "." + wrongRaw).digest("hex");
+      expect((await webhookPost(new Request("https://example.test/api/webhooks/payments", {
+        method: "POST", body: wrongRaw, headers: { "stripe-signature": "t=" + timestamp + ",v1=" + wrongSig },
+      }))).status).toBe(422);
       const result = await webhookPost(new Request("https://example.test/api/webhooks/payments", {
         method: "POST", body: raw, headers: { "stripe-signature": "t=" + timestamp + ",v1=" + signature },
       }));

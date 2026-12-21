@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, gte, lte, or } from "drizzle-orm";
+import { and, eq, gte, lte, or, notExists } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
+  appointmentPaymentLinks,
   barbers,
   barberServices,
   branches,
@@ -349,6 +350,10 @@ export async function updateAppointmentStatus(params: {
     const [existing] = await tx.select().from(appointments).where(scope).limit(1).for("update");
     if (!existing) throw new BookingValidationError("Cita no encontrada");
 
+    const [link]=await tx.select({id:appointmentPaymentLinks.appointmentId}).from(appointmentPaymentLinks).where(eq(appointmentPaymentLinks.appointmentId,existing.id)).limit(1);
+    if(existing.status!==params.status && ["CANCELLED","COMPLETED","NO_SHOW"].includes(existing.status)) throw new BookingValidationError("La cita tiene estado final");
+    if(link&&existing.depositStatus==="PENDING"&&params.status!==existing.status) throw new BookingValidationError("Anticipo pendiente; utiliza conciliación");
+    if(link&&existing.depositStatus==="PAID"&&params.status==="CANCELLED") throw new BookingValidationError("Concilia el reembolso del anticipo antes de cancelar");
     // Guard against legacy inconsistent foreign references before mutating any record.
     const [linkedBarber] = await tx.select({ id: barbers.id }).from(barbers)
       .where(and(eq(barbers.id, existing.barberId), eq(barbers.tenantId, params.tenantId))).limit(1);
@@ -393,6 +398,7 @@ export async function updateAppointmentStatus(params: {
 
 export async function rescheduleBookingByToken(params: {
   manageToken: string;
+  tenantSlug?: string;
   newStartsAtIso: string;
 }) {
   const [existing] = await db
@@ -418,9 +424,10 @@ export async function rescheduleBookingByToken(params: {
   const [tenant] = await db
     .select({ timezone: tenants.timezone })
     .from(tenants)
-    .where(eq(tenants.id, existing.tenantId))
+    .where(and(eq(tenants.id, existing.tenantId),params.tenantSlug?eq(tenants.slug,params.tenantSlug):undefined))
     .limit(1);
 
+  if(!tenant)throw new BookingValidationError("Enlace inválido");
   const scheduleCheck = await validateSlotAgainstBarberSchedule({
     tenantId: existing.tenantId,
     barberId: existing.barberId,
@@ -440,8 +447,9 @@ export async function rescheduleBookingByToken(params: {
         endsAt: newEnd,
         updatedAt: new Date(),
       })
-      .where(eq(appointments.id, existing.id))
+      .where(and(eq(appointments.id,existing.id),eq(appointments.tenantId,existing.tenantId),eq(appointments.status,existing.status)))
       .returning();
+    if(!updated)throw new BookingValidationError("La cita cambió; reintenta");
     return updated;
   } catch (err) {
     if (isExclusionViolation(err)) {
@@ -461,6 +469,7 @@ export async function expirePendingDeposits(maxAgeMinutes = 30): Promise<number>
         eq(appointments.status, "PENDING"),
         eq(appointments.depositStatus, "PENDING"),
         lte(appointments.createdAt, cutoff),
+        notExists(db.select({id:appointmentPaymentLinks.appointmentId}).from(appointmentPaymentLinks).where(eq(appointmentPaymentLinks.appointmentId,appointments.id))),
       ),
     )
     .returning({
@@ -481,36 +490,18 @@ export async function expirePendingDeposits(maxAgeMinutes = 30): Promise<number>
   return expiredRows.length;
 }
 
-export async function cancelBookingByToken(manageToken: string) {
-  const [existing] = await db
-    .select()
-    .from(appointments)
-    .where(eq(appointments.manageToken, manageToken))
-    .limit(1);
-
-  if (!existing) {
-    throw new BookingValidationError("Enlace de cita inválido");
-  }
-  if (existing.status === "COMPLETED") {
-    throw new BookingValidationError("No se puede cancelar una cita completada");
-  }
-
-  const [updated] = await db
-    .update(appointments)
-    .set({
-      status: "CANCELLED",
-      updatedAt: new Date(),
-    })
-    .where(eq(appointments.id, existing.id))
-    .returning();
-
-  if (existing.status !== "CANCELLED") {
-    await notifyWaitlistForFreedSlot({
-      tenantId: existing.tenantId,
-      barberId: existing.barberId,
-      startsAt: existing.startsAt,
-    });
-  }
-
-  return updated;
+export async function cancelBookingByToken(manageToken:string,tenantSlug?:string){
+ const {existing,updated}=await db.transaction(async tx=>{
+  const [existing]=await tx.select().from(appointments).where(eq(appointments.manageToken,manageToken)).for("update");
+  if(!existing)throw new BookingValidationError("Enlace inválido");
+  if(tenantSlug){const [tenant]=await tx.select({id:tenants.id}).from(tenants).where(and(eq(tenants.id,existing.tenantId),eq(tenants.slug,tenantSlug))).limit(1);if(!tenant)throw new BookingValidationError("Enlace inválido");}
+  if(["COMPLETED","IN_PROGRESS","NO_SHOW"].includes(existing.status))throw new BookingValidationError("Esta cita no admite cancelación");
+  if(existing.status==="CANCELLED")return {existing,updated:existing};
+  const [link]=await tx.select({id:appointmentPaymentLinks.appointmentId}).from(appointmentPaymentLinks).where(eq(appointmentPaymentLinks.appointmentId,existing.id)).limit(1);
+  if(link&&["PENDING","PAID"].includes(existing.depositStatus))throw new BookingValidationError("Anticipo vinculado: contacta a la barbería para conciliación");
+  const [updated]=await tx.update(appointments).set({status:"CANCELLED",updatedAt:new Date()}).where(and(eq(appointments.id,existing.id),eq(appointments.tenantId,existing.tenantId))).returning();
+  return {existing,updated};
+ });
+ if(existing.status!=="CANCELLED")await notifyWaitlistForFreedSlot({tenantId:existing.tenantId,barberId:existing.barberId,startsAt:existing.startsAt});
+ return updated;
 }

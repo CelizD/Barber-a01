@@ -47,6 +47,7 @@ import type {
 import type { PortfolioItemView } from "@/modules/portfolio/service";
 import type { FiscalProfileView, ReceiptListItem } from "@/modules/receipts/service";
 import { PosPanel } from "./PosPanel";
+import { PaymentOperationsPanel } from "./PaymentOperationsPanel";
 import { PayrollPanel } from "./PayrollPanel";
 import { InventoryPanel } from "./InventoryPanel";
 import { MarketingPanel } from "./MarketingPanel";
@@ -69,6 +70,8 @@ interface AppointmentRow {
   startsAt: string;
   status: string;
   priceCents: number;
+  depositCents: number;
+  depositStatus: string;
   tipCents: number;
   reviewToken: string;
   barberName: string;
@@ -104,6 +107,7 @@ interface SaleRow {
   paymentMethod: string;
   paymentStatus: string;
   paymentLinkUrl: string | null;
+  depositAppliedCents: number;
   serviceSubtotalCents: number;
   productsSubtotalCents: number;
   tipCents: number;
@@ -207,6 +211,7 @@ interface Props {
   initialFiscalProfile: FiscalProfileView | null;
   initialReceipts: ReceiptListItem[];
   roleMode?: "OWNER" | "RECEPTIONIST";
+  allowPaymentOperations?:boolean;
 }
 
 type Tab =
@@ -255,6 +260,7 @@ export function OwnerDashboardClient({
   initialFiscalProfile,
   initialReceipts,
   roleMode = "OWNER",
+  allowPaymentOperations=false,
 }: Props) {
   const isReception = roleMode === "RECEPTIONIST";
   const [tab, setTab] = useState<Tab>("agenda");
@@ -892,6 +898,7 @@ export function OwnerDashboardClient({
         />
       )}
 
+      {tab==="pos"&&!isReception&&allowPaymentOperations&&<PaymentOperationsPanel currency={tenant.currency} locale={tenant.locale} onDataChanged={refreshInventoryAndAppointments}/>}
       {/* TAB: PAYROLL / COMISIONES */}
       {tab === "payroll" && (
         <PayrollPanel

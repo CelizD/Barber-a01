@@ -128,21 +128,21 @@ export async function adjustProductStock(params: {
           eq(inventoryProducts.tenantId, params.tenantId),
         ),
       )
-      .limit(1);
+      .limit(1).for("update");
 
     if (!product) {
       throw new InventoryError("Producto no encontrado");
     }
 
     const nextStock = product.stockQuantity + params.quantityDelta;
-    if (nextStock < 0) {
+    if (!Number.isSafeInteger(nextStock) || nextStock < 0 || nextStock > 2147483647) {
       throw new InventoryError("El stock resultante no puede ser negativo");
     }
 
     const [saved] = await tx
       .update(inventoryProducts)
       .set({ stockQuantity: nextStock, updatedAt: new Date() })
-      .where(eq(inventoryProducts.id, product.id))
+      .where(and(eq(inventoryProducts.id,product.id),eq(inventoryProducts.tenantId,params.tenantId)))
       .returning();
 
     await tx.insert(inventoryMovements).values({
