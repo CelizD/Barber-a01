@@ -24,7 +24,13 @@ export async function middleware(request: NextRequest) {
     pathname === "/api/staff/gate" ||
     pathname === "/api/health";
 
-  if (decision.isStaff && isStaffGateEnabled() && !isGatePath) {
+  const gateEnabled = isStaffGateEnabled();
+  if (decision.isStaff && !gateEnabled && pathname === "/staff-gate") {
+    const res = NextResponse.redirect(new URL("/login", request.url), 307);
+    return applyStaffSecurityHeaders(res);
+  }
+
+  if (decision.isStaff && gateEnabled && !isGatePath) {
     const gateToken = request.cookies.get(STAFF_GATE_COOKIE)?.value;
     const unlocked = await verifyStaffGateToken(gateToken);
     if (!unlocked) {
