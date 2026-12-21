@@ -14,9 +14,11 @@ import {
   loyaltyTransactions,
   tenants,
   users,
+  posSales,
 } from "@/db/schema";
 import { listApprovedClientRecords } from "@/modules/client-portal/identity";
 import type { SessionPayload } from "@/lib/auth/jwt";
+import { validateCoupon, GrowthError } from "./growth";
 import { loyaltyTier } from "./types";
 export class LoyaltyPosError extends Error {}
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -140,18 +142,16 @@ export async function issuePosReward(
       );
     const token = "BT-" + randomBytes(24).toString("hex");
     const expiresAt = new Date(Date.now() + 5 * 60_000);
-    await tx
-      .insert(loyaltyPosTokens)
-      .values({
-        tenantId,
-        clientId,
-        rewardId,
-        userId: session.sub,
-        tokenHash: hash(token),
-        pointsRequired: reward.pointsRequired,
-        discountPercent: reward.discountPercent,
-        expiresAt,
-      });
+    await tx.insert(loyaltyPosTokens).values({
+      tenantId,
+      clientId,
+      rewardId,
+      userId: session.sub,
+      tokenHash: hash(token),
+      pointsRequired: reward.pointsRequired,
+      discountPercent: reward.discountPercent,
+      expiresAt,
+    });
     return { token, expiresAt: expiresAt.toISOString() };
   });
 }
@@ -222,17 +222,47 @@ export async function quotePosReward(
         ["CANCELLED", "NO_SHOW"].includes(a.status)
       )
         throw new LoyaltyPosError("Cita no elegible");
+      if (p.clientId && p.clientId !== a.clientId)
+        throw new LoyaltyPosError("Cliente no coincide con la cita");
+      const [existing] = await tx
+        .select({ id: posSales.id })
+        .from(posSales)
+        .where(and(eq(posSales.tenantId, p.tenantId), eq(posSales.appointmentId, a.id)))
+        .limit(1);
+      if (existing) throw new LoyaltyPosError("La cita ya tiene una venta registrada");
       p = { ...p, clientId: a.clientId };
     }
     if (!p.clientId) throw new LoyaltyPosError("Selecciona el cliente de la venta");
-    const { reward, discountCents } = await validated(tx, { ...p, clientId: p.clientId });
-    return { discountCents, rewardName: reward.name, pointsRequired: reward.pointsRequired };
+    if (p.token.startsWith("BC-")) {
+      try {
+        return await validateCoupon(tx, { ...p, clientId: p.clientId });
+      } catch (e) {
+        if (e instanceof GrowthError) throw new LoyaltyPosError(e.message);
+        throw e;
+      }
+    }
+    const { token, reward, discountCents } = await validated(tx, { ...p, clientId: p.clientId });
+    return {
+      discountCents,
+      rewardName: reward.name,
+      pointsRequired: reward.pointsRequired,
+      kind: "REWARD" as const,
+      expiresAt: token.expiresAt.toISOString(),
+    };
   });
 }
 export async function redeemPosReward(
   tx: Tx,
   p: QuoteInput & { saleId: string; cashierUserId: string },
 ) {
+  if (p.token.startsWith("BC-")) {
+    try {
+      return (await validateCoupon(tx, p, p.saleId, p.cashierUserId)).discountCents;
+    } catch (e) {
+      if (e instanceof GrowthError) throw new LoyaltyPosError(e.message);
+      throw e;
+    }
+  }
   const { token, reward, discountCents } = await validated(tx, p);
   const [movement] = await tx
     .insert(loyaltyTransactions)
@@ -251,20 +281,20 @@ export async function redeemPosReward(
     .update(loyaltyPosTokens)
     .set({ usedSaleId: p.saleId })
     .where(eq(loyaltyPosTokens.id, token.id));
-  await tx
-    .insert(auditLogs)
-    .values({
-      tenantId: p.tenantId,
-      actorUserId: p.cashierUserId,
-      action: "LOYALTY_POS_REDEEMED",
-      entityType: "loyalty_transaction",
-      entityId: movement.id,
-      metadataJson: {
-        saleId: p.saleId,
-        rewardId: reward.id,
-        discountCents,
-        points: reward.pointsRequired,
-      },
-    });
+  await tx.execute(sql`INSERT INTO public.loyalty_pos_redemptions(tenant_id,sale_id,client_id,actor_user_id,kind,source_id,benefit_name,points_spent,discount_cents)
+    VALUES(${p.tenantId}::uuid,${p.saleId}::uuid,${p.clientId}::uuid,${p.cashierUserId}::uuid,'REWARD',${token.id}::uuid,${reward.name},${reward.pointsRequired},${discountCents})`);
+  await tx.insert(auditLogs).values({
+    tenantId: p.tenantId,
+    actorUserId: p.cashierUserId,
+    action: "LOYALTY_POS_REDEEMED",
+    entityType: "loyalty_transaction",
+    entityId: movement.id,
+    metadataJson: {
+      saleId: p.saleId,
+      rewardId: reward.id,
+      discountCents,
+      points: reward.pointsRequired,
+    },
+  });
   return discountCents;
 }

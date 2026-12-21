@@ -323,6 +323,7 @@ export async function launchMarketingCampaign(params: {
   messageBody: string;
   inactiveDays?: number;
 }) {
+  if (process.env.NOTIFICATIONS_MODE === "live") throw new MarketingError("Usa campañas de fidelización con consentimiento por canal para envíos reales");
   const tenantClients = await db
     .select()
     .from(clients)

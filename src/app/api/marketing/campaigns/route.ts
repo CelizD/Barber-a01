@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { tenants } from "@/db/schema";
+import { loyaltyFeatureEnabled } from "@/modules/loyalty/analytics";
 import { requireRole } from "@/lib/auth/session";
 import { launchMarketingCampaign } from "@/modules/marketing/service";
 import { notifyShopFollowers } from "@/modules/client-portal/service";
@@ -22,7 +23,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
-  const body = await request.json();
+  if (
+    request.headers.get("origin") !== new URL(request.url).origin ||
+    auth.session.impersonatedByAdminId ||
+    !(await loyaltyFeatureEnabled(auth.session.tenantId, "loyalty_campaigns"))
+  )
+    return NextResponse.json(
+      { error: "Campañas no disponibles o permisos insuficientes" },
+      { status: 403 },
+    );
+  const body = await request.json().catch(() => null);
   const parsed = campaignSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos de campaña inválidos" }, { status: 400 });

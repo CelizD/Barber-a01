@@ -18,6 +18,9 @@ const CATALOG_FLAGS = [
   { key: "pos_inventory", label: "Caja POS e Inventario" },
   { key: "advanced_reports", label: "Reportes avanzados" },
   { key: "marketing_crm", label: "CRM, Puntos y Campañas" },
+  { key: "loyalty_analytics", label: "Analítica de fidelización" },
+  { key: "loyalty_campaigns", label: "Campañas programadas y Web Push" },
+  { key: "loyalty_wallet", label: "Emisión de tarjetas Apple / Google Wallet" },
   { key: "cfdi_receipts", label: "Recibos y CFDI 4.0" },
   { key: "enterprise_api", label: "API Empresarial" },
 ];
@@ -33,24 +36,40 @@ export function StaffFeatureFlagsPanel() {
       .catch(() => {});
   }, []);
 
+  const [busy, setBusy] = useState(false);
   async function toggleFlag(plan: PlanFlagsRow, key: string) {
-    const nextFlags = {
-      ...plan.featureFlags,
-      [key]: !plan.featureFlags[key],
-    };
-    setPlans((prev) =>
-      prev.map((p) => (p.id === plan.id ? { ...p, featureFlags: nextFlags } : p)),
-    );
-    const res = await fetch("/api/admin/feature-flags", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ planId: plan.id, featureFlags: nextFlags }),
-    });
-    if (res.ok) {
-      setMessage(`Feature Flag "${key}" actualizado para el plan ${plan.name}.`);
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/feature-flags", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: plan.id, key, enabled: !plan.featureFlags[key] }),
+      });
+      if (!res.ok) throw Error((await res.json()).error || "No se pudo guardar");
+      const { plan: updated } = await res.json();
+      setPlans((prev) =>
+        prev.map((p) =>
+          p.id === plan.id
+            ? {
+                ...p,
+                featureFlags: {
+                  loyalty_analytics: true,
+                  loyalty_campaigns: true,
+                  loyalty_wallet: true,
+                  ...updated.featureFlagsJson,
+                },
+              }
+            : p,
+        ),
+      );
+      setMessage("Funcionalidad actualizada: " + plan.name);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "No se pudo guardar");
+    } finally {
+      setBusy(false);
     }
   }
-
   return (
     <div className="space-y-6">
       <div className="pb-4 border-b border-white/[0.1]">
@@ -90,6 +109,7 @@ export function StaffFeatureFlagsPanel() {
                     <td key={p.id} className="py-3.5 px-4 text-center">
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={() => toggleFlag(p, flag.key)}
                         className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors ${
                           enabled

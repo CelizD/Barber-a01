@@ -551,6 +551,7 @@ export const loyaltyTransactions = pgTable(
     rewardId: uuid("reward_id").references(() => loyaltyRewards.id, { onDelete: "set null" }),
     type: varchar("type", { length: 16 }).$type<LoyaltyTxType>().notNull(),
     expiryCreditId: uuid("expiry_credit_id"),
+    refundEntryId: uuid("refund_entry_id"),
     sourceSaleId: uuid("source_sale_id"),
     requestId: uuid("request_id"),
     pointsDelta: integer("points_delta").notNull(),
@@ -583,6 +584,9 @@ export const loyaltyEnrollments = pgTable(
       .references(() => tenants.id, { onDelete: "cascade" }),
     clientId: uuid("client_id").notNull(),
     enrolledAt: timestamp("enrolled_at", { withTimezone: true }).notNull().defaultNow(),
+    campaignOptIn: boolean("campaign_opt_in").notNull().default(false),
+    birthMonth: smallint("birth_month"),
+    birthDay: smallint("birth_day"),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.clientId] })],
 );

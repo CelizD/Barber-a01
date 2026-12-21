@@ -125,6 +125,7 @@ export async function createPosSale(params: {
       }
 
       if (["CANCELLED", "NO_SHOW"].includes(appt.status)) throw new PosError("La cita no admite cobro");
+      if (params.loyaltyToken && appt.depositCents > 0) throw new PosError("El canje no admite citas con anticipo");
       try { depositAppliedCents=await verifiedDepositCredit(tx,appt,tenant.currency.toUpperCase()); } catch(e) { throw new PosError(e instanceof Error?e.message:"Anticipo no verificable"); }
       const [previousSale] = await tx.select({ id: posSales.id }).from(posSales)
         .where(and(eq(posSales.appointmentId, appt.id), eq(posSales.tenantId, params.tenantId))).limit(1);

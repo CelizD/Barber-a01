@@ -1,5 +1,13 @@
 const CACHE_NAME = "barbertheus-brand-v2";
-const STATIC_ASSETS = ["/", "/login", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-192.png", "/icons/icon-maskable-512.png", "/favicon.ico"];
+const STATIC_ASSETS = [
+  "/",
+  "/login",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/icon-maskable-192.png",
+  "/icons/icon-maskable-512.png",
+  "/favicon.ico",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -33,7 +41,10 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok && (url.pathname.startsWith("/icons/") || url.pathname === "/favicon.ico")) {
+        if (
+          response.ok &&
+          (url.pathname.startsWith("/icons/") || url.pathname === "/favicon.ico")
+        ) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
@@ -73,14 +84,17 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  let targetUrl = self.location.origin + "/";
+  try {
+    const candidate = new URL(event.notification.data?.url || "/", self.location.origin);
+    if (candidate.origin === self.location.origin) targetUrl = candidate.href;
+  } catch {}
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
-        if ("focus" in client && client.url.includes(self.location.origin)) {
-          client.navigate(targetUrl);
-          return client.focus();
+        if ("focus" in client && new URL(client.url).origin === self.location.origin) {
+          return client.navigate(targetUrl).then((c) => c?.focus());
         }
       }
       if (self.clients.openWindow) {

@@ -15,6 +15,7 @@ export type StaffPermission =
   | "users:write"
   | "security:own"
   | "security:sessions"
+  | "loyalty:read"
   | "audit:read"
   | "settings:write"
   | "maintenance:write"
@@ -37,6 +38,7 @@ const ALL_PERMISSIONS: StaffPermission[] = [
   "users:write",
   "security:own",
   "security:sessions",
+  "loyalty:read",
   "audit:read",
   "settings:write",
   "maintenance:write",
@@ -61,6 +63,7 @@ export const STAFF_ROLE_PERMISSIONS: Record<StaffRole, StaffPermission[]> = {
     "users:read",
     "security:own",
     "security:sessions",
+    "loyalty:read",
     "audit:read",
     "settings:write",
     "support:read",
@@ -100,6 +103,7 @@ export const STAFF_ROLE_PERMISSIONS: Record<StaffRole, StaffPermission[]> = {
     "billing:read",
     "vouchers:read",
     "users:read",
+    "loyalty:read",
     "audit:read",
     "infrastructure:read",
     "security:own",
@@ -108,13 +112,16 @@ export const STAFF_ROLE_PERMISSIONS: Record<StaffRole, StaffPermission[]> = {
 };
 
 export function hasStaffPermission(role: StaffRole, permission: StaffPermission): boolean {
-  return Object.prototype.hasOwnProperty.call(STAFF_ROLE_PERMISSIONS, role) &&
-    STAFF_ROLE_PERMISSIONS[role].includes(permission);
+  return (
+    Object.prototype.hasOwnProperty.call(STAFF_ROLE_PERMISSIONS, role) &&
+    STAFF_ROLE_PERMISSIONS[role].includes(permission)
+  );
 }
 
 export function resolveStaffRole(value: unknown): StaffRole | null {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(STAFF_ROLE_PERMISSIONS, value)
-    ? value as StaffRole
+  return typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(STAFF_ROLE_PERMISSIONS, value)
+    ? (value as StaffRole)
     : null;
 }
 

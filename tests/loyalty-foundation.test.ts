@@ -88,25 +88,21 @@ it("enrolls verified clients, isolates tenants, awards once, reverses confirmed 
       spendStepCents: 10000,
     });
     await expect(enrollClient(session, a.id, c.id)).rejects.toThrow("Perfil no disponible");
-    await db
-      .insert(clientEmailVerifications)
-      .values({
-        userId: user.id,
-        email: user.email,
-        nonce: randomUUID(),
-        sentAt: new Date(),
-        expiresAt: new Date(Date.now() + 60000),
-        verifiedAt: new Date(),
-      });
-    await db
-      .insert(clientHistoryClaims)
-      .values({
-        userId: user.id,
-        tenantId: a.id,
-        clientId: c.id,
-        email: user.email,
-        status: "APPROVED",
-      });
+    await db.insert(clientEmailVerifications).values({
+      userId: user.id,
+      email: user.email,
+      nonce: randomUUID(),
+      sentAt: new Date(),
+      expiresAt: new Date(Date.now() + 60000),
+      verifiedAt: new Date(),
+    });
+    await db.insert(clientHistoryClaims).values({
+      userId: user.id,
+      tenantId: a.id,
+      clientId: c.id,
+      email: user.email,
+      status: "APPROVED",
+    });
     await expect(enrollClient(session, b.id, d.id)).rejects.toThrow("Perfil no disponible");
     await expect(
       awardLoyaltyPoints({ ...base, clientId: d.id, points: 10, reason: "test" }),
@@ -147,13 +143,15 @@ it("enrolls verified clients, isolates tenants, awards once, reverses confirmed 
       referenceId: sale.id,
       kind: "REFUND" as const,
       method: "stripe" as const,
-      amountCents: -100,
+      amountCents: -10500,
       currency: "MXN",
       resourceId: randomUUID(),
     };
     // Synthetic ledger events exercise the same trigger as a confirmed provider refund.
     await db.transaction((tx) => appendEntry(tx, refund));
+    expect(await balance()).toBe(-5);
     await db.transaction((tx) => appendEntry(tx, refund));
+    expect(await balance()).toBe(-5);
     await db.transaction((tx) => appendEntry(tx, { ...refund, resourceId: randomUUID() }));
     expect(await balance()).toBe(-10);
     const bonus = { ...base, points: 20, reason: "fixture", requestId: randomUUID() };

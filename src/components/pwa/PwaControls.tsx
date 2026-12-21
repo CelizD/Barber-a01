@@ -86,7 +86,9 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
           setDeferredPrompt(null);
         }
       } catch {
-        setStatusToast("El navegador no pudo iniciar la instalación. Usa el menú de tu navegador para instalar la app.");
+        setStatusToast(
+          "El navegador no pudo iniciar la instalación. Usa el menú de tu navegador para instalar la app.",
+        );
         setDeferredPrompt(null);
       }
       return;
@@ -95,7 +97,11 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
   }
 
   async function handleTogglePush() {
-    if (typeof window === "undefined" || !("Notification" in window) || !("serviceWorker" in navigator)) {
+    if (
+      typeof window === "undefined" ||
+      !("Notification" in window) ||
+      !("serviceWorker" in navigator)
+    ) {
       setStatusToast("Tu navegador no soporta notificaciones push.");
       return;
     }
@@ -128,17 +134,20 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
 
       const keyRes = await fetch("/api/push/subscribe");
       const keyData = await keyRes.json();
-      if (!keyData.vapidPublicKey) {
+      if (!keyData.configured || !keyData.vapidPublicKey) {
         // Permission granted locally even if VAPID keys are not configured yet on server
-        setPushSubscribed(true);
-        setStatusToast("Permiso activo. Configura VAPID_PUBLIC_KEY en producción para push en segundo plano.");
+        setStatusToast(
+          "Permiso activo. Configura VAPID_PUBLIC_KEY en producción para push en segundo plano.",
+        );
         return;
       }
 
-      const subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(keyData.vapidPublicKey),
-      });
+      const subscription =
+        (await registration.pushManager.getSubscription()) ??
+        (await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.vapidPublicKey),
+        }));
 
       const subJson = subscription.toJSON();
       const saveRes = await fetch("/api/push/subscribe", {
@@ -190,7 +199,11 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
             ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
             : "btn-ghost text-[#a19d94] hover:text-[#f4f1ea]"
         }`}
-        title={pushSubscribed ? "Alertas push activas (clic para desactivar)" : "Activar notificaciones push"}
+        title={
+          pushSubscribed
+            ? "Alertas push activas (clic para desactivar)"
+            : "Activar notificaciones push"
+        }
       >
         {pushSubscribed ? (
           <>
@@ -213,7 +226,8 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
           <p className="font-semibold text-[#dfbe7a]">Instalar en iPhone / iPad</p>
           <p className="mt-1 text-[#a19d94]">
             Toca el botón <strong>Compartir</strong> en Safari y elige{" "}
-            <strong>&ldquo;Agregar a inicio&rdquo;</strong> para tener el icono de Vorantheus en tu pantalla.
+            <strong>&ldquo;Agregar a inicio&rdquo;</strong> para tener el icono de Vorantheus en tu
+            pantalla.
           </p>
         </div>
       )}

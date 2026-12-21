@@ -27,7 +27,7 @@ const createSaleSchema = z.object({
   tipCents: z.number().int().min(0).max(2147483647).default(0),
   paymentMethod: z.enum(["CASH", "CARD", "PAYMENT_LINK"]),
   voucherCode: z.string().max(32).optional().nullable(),
-  loyaltyToken:z.string().regex(/^BT-[0-9a-f]{48}$/).optional().nullable(),
+  loyaltyToken:z.string().regex(/^B[TC]-[0-9a-f]{48}$/).optional().nullable(),
   notes: z.string().max(400).optional(),
   cashReceivedCents: z.number().int().min(0).max(2147483647).nullable().optional(),
   expectedTotalCents: z.number().int().min(0).max(2147483647).optional(),
