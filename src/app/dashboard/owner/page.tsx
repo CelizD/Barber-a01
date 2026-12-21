@@ -1,3 +1,4 @@
+import { ClientHistoryReviewPanel } from "@/components/dashboard/ClientHistoryReviewPanel";
 import { redirect } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -114,6 +115,7 @@ export default async function OwnerDashboardPage() {
       publicSlug={tenant.slug}
       impersonatedByAdminEmail={session.impersonatedByAdminEmail}
     >
+      {!session.impersonatedByAdminId && <ClientHistoryReviewPanel />}
       <OwnerDashboardClient
         tenant={tenant}
         initialAppointments={apptRows.map((a) => ({

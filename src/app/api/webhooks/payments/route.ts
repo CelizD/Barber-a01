@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/db";
 import {
   appointments,
@@ -38,7 +39,14 @@ async function processVerifiedPaymentEvent(params: {
   paidAmountCents: number;
   currency: string;
 }): Promise<{ duplicate: boolean; settled: boolean }> {
-  const normalizedCurrency = params.currency.trim().toUpperCase();
+  if (typeof params.eventId !== "string" || !params.eventId || params.eventId.length > 180 ||
+      !z.string().uuid().safeParse(params.referenceId).success ||
+      !["appointment_deposit", "pos_sale", "saas_invoice"].includes(params.referenceType) ||
+      !Number.isSafeInteger(params.paidAmountCents) || params.paidAmountCents < 0 || params.paidAmountCents > 2147483647 ||
+      typeof params.currency !== "string" || !/^[a-zA-Z]{3}$/.test(params.currency)) {
+    throw new WebhookValidationError("Datos de pago inválidos");
+  }
+  const normalizedCurrency = params.currency.toUpperCase();
 
   const outcome = await db.transaction(async (tx) => {
     // 1. Strict idempotency guard
@@ -197,7 +205,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "JSON de evento Stripe inválido" }, { status: 400 });
     }
 
-    if (!event.id) {
+    if (!event || typeof event !== "object" || typeof event.id !== "string" || !event.id || event.id.length > 180) {
       return NextResponse.json({ error: "Evento Stripe sin id" }, { status: 400 });
     }
 

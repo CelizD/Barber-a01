@@ -12,6 +12,8 @@ import {
   tenants,
 } from "@/db/schema";
 import { getSession } from "@/lib/auth/session";
+import { isClientEmailVerified, listApprovedClientRecords } from "@/modules/client-portal/identity";
+import { ClientIdentityPanel } from "@/components/dashboard/ClientIdentityPanel";
 import {
   buildPublicBookingUrl,
   formatAppointmentFolio,
@@ -36,11 +38,11 @@ export default async function ClientDashboardPage() {
   if (!session) redirect("/clientes");
   if (session.role !== "CLIENT") redirect("/dashboard");
 
-  // Match all client records belonging to this user across all barbershops
-  const clientRecords = await db
-    .select()
-    .from(clients)
-    .where(eq(clients.userId, session.sub));
+  // Legacy CRM user_id links alone are not proof of ownership. Fail closed until migration and review.
+  const [emailVerified, clientRecords] = await Promise.all([
+    isClientEmailVerified(session).catch(() => false),
+    listApprovedClientRecords(session).catch(() => []),
+  ]);
 
   const clientIds = clientRecords.map((c) => c.id);
 
@@ -172,6 +174,7 @@ export default async function ClientDashboardPage() {
       roleLabel="Cuenta de Cliente"
       userName={session.fullName}
     >
+      <ClientIdentityPanel email={session.email} initialVerified={emailVerified} />
       <ClientPortalClient
         userName={session.fullName}
         appointments={appointmentCards}
