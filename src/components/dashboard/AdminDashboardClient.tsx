@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Activity,
   BarChart3,
@@ -173,7 +172,6 @@ export function AdminDashboardClient({
   initialGlobalSettings,
   initialAuditLogs,
 }: Props) {
-  const router = useRouter();
   const { setMobileNav } = useDashboardMobileNav();
   const [tab, setTab] = useState<AdminTab>("overview");
   const canReadBilling = staffPermissions.includes("billing:read");
@@ -286,6 +284,7 @@ export function AdminDashboardClient({
     staffLoginUrl: string;
   } | null>(null);
 
+  const [supportBusy, setSupportBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   function generateStrongQuickPassword(prefix = "Vor"): string {
@@ -409,19 +408,35 @@ export function AdminDashboardClient({
   }
 
   async function handleImpersonate(tenantId: string) {
+    if (supportBusy) return;
+    setSupportBusy(true);
     setFeedback(null);
-    const res = await fetch("/api/admin/impersonate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenantId }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setFeedback(data.error ?? "No fue posible iniciar acceso asistido");
-      return;
+    try {
+      const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+      const start = await fetch("/api/admin/impersonate", {
+        method: "POST", headers: { "Content-Type": "application/json" }, referrerPolicy: "strict-origin-when-cross-origin", cache: "no-store",
+        body: JSON.stringify({ tenantId, codeChallenge: challenge }),
+      });
+      const data = await start.json();
+      if (!start.ok) throw new Error(data.error ?? "No fue posible iniciar acceso asistido");
+      const exchange = new URL(data.exchangeUrl);
+      if (exchange.protocol !== "https:" || exchange.pathname !== "/api/auth/support/handoff" || exchange.username || exchange.password || exchange.search || exchange.hash) {
+        throw new Error("Destino de soporte inválido");
+      }
+      const result = await fetch(exchange.href, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        redirect: "error", cache: "no-store", body: JSON.stringify({ grant: data.grant, verifier }),
+      });
+      const response = await result.json();
+      if (!result.ok) throw new Error(response.error ?? "No se pudo abrir el acceso asistido");
+      window.location.assign(new URL("/dashboard/owner", exchange.origin).href);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "No se pudo iniciar acceso asistido");
+    } finally {
+      setSupportBusy(false);
     }
-    router.push(data.redirectTo ?? "/dashboard/owner");
-    router.refresh();
   }
 
   async function handleChangePlan(tenantId: string, planCode: string) {
@@ -679,6 +694,7 @@ export function AdminDashboardClient({
                     <button
                       type="button"
                       onClick={() => handleImpersonate(t.id)}
+                      disabled={supportBusy}
                       className="btn-ghost px-2.5 py-1 rounded-full text-xs text-[#dfbe7a] flex items-center gap-1"
                     >
                       <Headphones className="h-3.5 w-3.5" />

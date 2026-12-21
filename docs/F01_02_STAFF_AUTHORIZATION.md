@@ -7,13 +7,15 @@
 - El contrato de exportación exige el permiso de cada dataset. Las acciones sobre sesiones personales restringen cada consulta por usuario.
 - El endpoint genérico de usuarios no promueve cuentas a SUPER_ADMIN, no devuelve hashes ni secretos TOTP y evita que un operador se desactive a sí mismo.
 
-## Acceso asistido
-- Solo roles con `tenants:impersonate` y una sesión registrada vigente pueden iniciar el acceso a un OWNER activo de una barbería activa.
-- El token de soporte dura como máximo 30 minutos, conserva la identidad del operador y referencia su sesión original. Si se revoca el permiso, la cuenta o la sesión original, se rechaza el token temporal. Al finalizar se revoca la sesión temporal y se exige reautenticación Staff, sin emitir un token privilegiado a partir de un token OWNER.
-- **Límite actual:** el middleware del dominio Staff bloquea las rutas del portal OWNER y las cookies son host-only. Se rechaza el inicio desde ese dominio sin reemplazar la cookie administrativa, hasta implementar un handoff de un solo uso entre dominios. Utilizar Vista 360 para diagnóstico durante esta etapa.
-- El endpoint de contraseña no permite cambiarla en una sesión asistida. Esta fase todavía no introduce un modo solo lectura para todas las mutaciones OWNER ni auditoría individual de todas las acciones realizadas bajo acceso asistido.
+## Acceso asistido entre dominios
+- Solo roles con `tenants:impersonate` y una sesión Staff registrada con MFA pueden iniciar el acceso de un OWNER activo de una barbería activa.
+- Variables explícitas en ambos despliegues: `STAFF_APP_HOST=staff-barber.vorantheus.com` y `SAAS_APP_HOST=barber.vorantheus.com`. Ambos deben usar HTTPS y compartir el mismo sitio registrable; las sesiones y la base de datos deben corresponder a la misma instalación. No se habilitan orígenes arbitrarios ni URLs de preview. No cambiar secretos ni compartir cookies de dominio.
+- Staff emite una concesión firmada de 60 segundos como máximo, con clave derivada separada del JWT normal, origen y audiencia estrictos y desafío SHA-256 de una prueba aleatoria mantenida en memoria del navegador. El navegador intercambia ambos por POST JSON con CORS limitado al Staff oficial; no se ponen credenciales en URLs, almacenamiento local ni cookies compartidas.
+- El destino comprueba ausencia de una sesión de usuario o desafío MFA existente, verifica la concesión, revalida el permiso, sesión original y propietario, y consume el identificador mediante una transacción única en PostgreSQL, junto con la sesión hija y auditoría. No requiere migración. Los marcadores de uso único llevan prefijo support-handoff: en revoked_sessions y solo deben limpiarse tras expirar.
+- La sesión hija dura máximo 30 minutos, nunca más que el JWT/sesión original. Al revocar su permiso, cuenta o sesión original se rechaza el token temporal. Salir revoca la hija y vuelve al Staff oficial conservando la cookie Staff previa; nunca crea un token Staff desde una sesión OWNER.
+- Por precaución el middleware bloquea solicitudes de mutación (excepto salida y logout) durante el acceso asistido. Esto no certifica que todos los GET sean libres de efectos secundarios; falta auditoría de todas las rutas. No se realiza login como el dueño habitual.
 
 ## Verificación
 Las pruebas de integración ejercitan permisos reales sobre endpoints, alcance de sesiones, tickets de dos tenants, notas internas, vencimiento máximo y revocación del acceso asistido. Se ejecutan contra la base de datos efímera de CI. No se modifica producción ni se requieren nuevas tablas o migraciones. La migración 0013 ya completa staff_role en los operadores SUPER_ADMIN existentes; las nuevas cuentas de seed quedan explícitamente etiquetadas.
 
-Pendientes: matriz completa de todas las APIs, autorización por recurso, transferencia segura de soporte entre subdominios, RLS, y validación autenticada en producción.
+Pendientes: matriz completa de todas las APIs, autorización por recurso, auditoría completa de rutas GET y mutaciones, RLS, y prueba autenticada real desde ambos dominios configurados. Validar que un navegador nuevo o perfil distinto abre el panel OWNER, una cuenta de cliente ya abierta no se sobrescribe y salir vuelve a Staff; confirmar cookies host-only y flags seguros en DevTools.

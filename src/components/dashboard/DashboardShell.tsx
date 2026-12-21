@@ -53,21 +53,29 @@ export function DashboardShell({
   children,
 }: Props) {
   const router = useRouter();
+  const [supportExitError, setSupportExitError] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState<RegisteredMobileNav | null>(null);
 
   async function handleLogout() {
     setMobileMenuOpen(false);
+    if (impersonatedByAdminEmail) return handleExitSupport();
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }
 
   async function handleExitSupport() {
-    const res = await fetch("/api/admin/impersonate", { method: "DELETE" });
-    if (res.ok) {
-      router.push("/login");
-      router.refresh();
+    setSupportExitError(null);
+    try {
+      const res = await fetch("/api/auth/support/exit", { method: "POST", referrerPolicy: "strict-origin-when-cross-origin", cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "No se pudo cerrar el acceso asistido");
+      const destination = new URL(data.redirectTo);
+      if (destination.protocol !== "https:" || destination.pathname !== "/dashboard/admin" || destination.username || destination.password || destination.search || destination.hash) throw new Error("Destino Staff inválido");
+      window.location.assign(destination.href);
+    } catch (error) {
+      setSupportExitError(error instanceof Error ? error.message : "No se pudo cerrar el acceso asistido");
     }
   }
 
@@ -79,7 +87,7 @@ export function DashboardShell({
             <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-amber-200">
               <span className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
-                Modo Soporte Asistido activo — operando como <strong>{userName}</strong> (Admin:{" "}
+                Modo Soporte Asistido — cambios bloqueados — consultando como <strong>{userName}</strong> (Admin:{" "}
                 {impersonatedByAdminEmail})
               </span>
               <button
@@ -89,6 +97,7 @@ export function DashboardShell({
               >
                 Salir de soporte
               </button>
+              {supportExitError && <span role="alert">{supportExitError}</span>}
             </div>
           </div>
         )}
