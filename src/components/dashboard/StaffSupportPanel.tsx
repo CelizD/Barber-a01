@@ -11,6 +11,13 @@ interface TicketRow {
   priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   status: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
   subject: string;
+  affectedModule?: string | null;
+  pageUrl?: string | null;
+  browserInfo?: string | null;
+  errorCode?: string | null;
+  stepsToReproduce?: string | null;
+  expectedBehavior?: string | null;
+  actualBehavior?: string | null;
   satisfactionRating: number | null;
   createdAt: string;
 }
@@ -349,6 +356,19 @@ export function StaffSupportPanel({
                       <option value="CLOSED">CLOSED</option>
                     </select>
                   </div>
+
+                  {(selectedTicket.affectedModule || selectedTicket.errorCode || selectedTicket.pageUrl || selectedTicket.stepsToReproduce || selectedTicket.expectedBehavior || selectedTicket.actualBehavior || selectedTicket.browserInfo) && (
+                    <section className="rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-4 space-y-2 text-xs">
+                      <p className="font-semibold text-amber-200">Diagnóstico técnico enviado por la barbería</p>
+                      {selectedTicket.affectedModule && <p><strong>Módulo:</strong> {selectedTicket.affectedModule}</p>}
+                      {selectedTicket.errorCode && <p><strong>Error:</strong> {selectedTicket.errorCode}</p>}
+                      {selectedTicket.pageUrl && <p className="break-all"><strong>URL:</strong> {selectedTicket.pageUrl}</p>}
+                      {selectedTicket.stepsToReproduce && <p className="whitespace-pre-wrap"><strong>Pasos:</strong> {selectedTicket.stepsToReproduce}</p>}
+                      {selectedTicket.expectedBehavior && <p className="whitespace-pre-wrap"><strong>Esperado:</strong> {selectedTicket.expectedBehavior}</p>}
+                      {selectedTicket.actualBehavior && <p className="whitespace-pre-wrap"><strong>Obtenido:</strong> {selectedTicket.actualBehavior}</p>}
+                      {selectedTicket.browserInfo && <details><summary className="cursor-pointer text-amber-200">Información del navegador</summary><p className="mt-1 break-all">{selectedTicket.browserInfo}</p></details>}
+                    </section>
+                  )}
 
                   <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                     {messages.map((m) => (

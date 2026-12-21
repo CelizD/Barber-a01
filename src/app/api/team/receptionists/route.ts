@@ -72,6 +72,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  try {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -153,6 +154,10 @@ export async function POST(request: Request) {
     },
     { status: 201 },
   );
+  } catch (error) {
+    console.error("[api/team/receptionists] POST failed:", error);
+    return NextResponse.json({ error: "No se pudo crear la cuenta de recepción. Verifica las migraciones de base de datos y los datos enviados." }, { status: 500 });
+  }
 }
 
 export async function PATCH(request: Request) {

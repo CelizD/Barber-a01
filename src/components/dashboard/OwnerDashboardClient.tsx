@@ -22,6 +22,7 @@ import {
   Receipt,
   Scissors,
   Settings,
+  Headphones,
   Sparkles,
   Star,
   Users,
@@ -61,6 +62,7 @@ import { PortfolioPanel } from "./PortfolioPanel";
 import { BillingReceiptsPanel } from "./BillingReceiptsPanel";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TenantLocationSettings } from "./TenantLocationSettings";
+import { SupportCenterPanel } from "./SupportCenterPanel";
 
 interface AppointmentRow {
   id: string;
@@ -130,6 +132,7 @@ interface Props {
     name: string;
     currency: string;
     locale: string;
+    timezone: string;
     publicRankingsEnabled: boolean;
     depositRequired: boolean;
     depositPercent: number;
@@ -224,7 +227,8 @@ type Tab =
   | "clients"
   | "rankings"
   | "branches"
-  | "settings";
+  | "settings"
+  | "support";
 
 export function OwnerDashboardClient({
   tenant: initialTenant,
@@ -389,6 +393,7 @@ export function OwnerDashboardClient({
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
     { id: "branches", label: "Sucursales", icon: <Building2 className="h-4 w-4" /> },
     { id: "settings", label: "Configuración", icon: <Settings className="h-4 w-4" /> },
+    ...(!isReception ? [{ id: "support" as const, label: "Soporte Vorantheus", icon: <Headphones className="h-4 w-4" /> }] : []),
   ];
 
   useEffect(() => {
@@ -406,7 +411,7 @@ export function OwnerDashboardClient({
           },
           {
             title: "Negocio y Equipo",
-            ids: ["schedules", "barbers", "services", "branches", "reports", "settings"],
+            ids: ["schedules", "barbers", "services", "branches", "reports", "settings", "support"],
           },
         ];
 
@@ -498,7 +503,7 @@ export function OwnerDashboardClient({
                 {appointments.map((appt) => (
                   <tr key={appt.id} className="hover:bg-white/[0.02]">
                     <td className="py-3.5 px-4 whitespace-nowrap text-xs">
-                      {new Date(appt.startsAt).toLocaleString(tenant.locale)}
+                      {new Intl.DateTimeFormat(tenant.locale, { dateStyle: "medium", timeStyle: "short", timeZone: tenant.timezone || "UTC" }).format(new Date(appt.startsAt))}
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="font-medium text-[#f4f1ea] flex items-center gap-2">
@@ -806,6 +811,9 @@ export function OwnerDashboardClient({
           </section>
         </div>
       )}
+
+      {/* TAB: VORANTHEUS SUPPORT */}
+      {tab === "support" && !isReception && <SupportCenterPanel />}
 
       {/* TAB: SETTINGS */}
       {tab === "settings" && (
