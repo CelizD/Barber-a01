@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { pushSubscriptions, tenants, users } from "@/db/schema";
 import manifest from "@/app/manifest";
@@ -40,7 +40,7 @@ describe("Module 18: Installable PWA & Web Push", () => {
     const [owner] = await db
       .select()
       .from(users)
-      .where(eq(users.tenantId, tenant.id))
+      .where(and(eq(users.tenantId, tenant.id), eq(users.role, "OWNER")))
       .limit(1);
 
     const endpoint = `https://fcm.googleapis.com/fcm/send/test-${Date.now()}`;

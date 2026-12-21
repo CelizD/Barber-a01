@@ -1,3 +1,5 @@
+import { validatePortfolioImageUrl, PortfolioError } from "@/modules/portfolio/service";
+import { validateTenantPermissions } from "@/lib/security/tenant-permissions";
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq, isNull } from "drizzle-orm";
@@ -10,6 +12,7 @@ import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { recordAuditLog } from "@/lib/audit";
 
 const patchBarberSchema = z.object({
+  permissions: z.array(z.string()).max(20).optional(),
   displayName: z.string().min(2).max(120).optional(),
   specialty: z.string().min(2).max(160).optional(),
   bio: z.string().max(400).optional().nullable(),
@@ -78,6 +81,14 @@ export async function PATCH(
     return NextResponse.json({ error: "Datos de barbero inválidos" }, { status: 400 });
   }
 
+  if (parsed.data.permissions !== undefined && (!parsed.data.accountEmail || auth.session.impersonatedByAdminId || !validateTenantPermissions("BARBER", parsed.data.permissions))) {
+    return NextResponse.json({ error: "Permisos inválidos para crear acceso de barbero" }, { status: 400 });
+  }
+
+  if (parsed.data.avatarUrl) {
+    try { parsed.data.avatarUrl = validatePortfolioImageUrl(parsed.data.avatarUrl); }
+    catch (error) { if (error instanceof PortfolioError) return NextResponse.json({ error: error.message }, { status: 400 }); throw error; }
+  }
   try {
   const result = await db.transaction(async (tx) => {
   await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for("update");
@@ -91,7 +102,7 @@ export async function PATCH(
     return NextResponse.json({ error: "Barbero no encontrado" }, { status: 404 });
   }
 
-  const { accountEmail, resetPassword, newPassword, ...barberFields } = parsed.data;
+  const { accountEmail, resetPassword, newPassword, permissions, ...barberFields } = parsed.data;
   if (barberFields.branchId) {
     const [branch] = await tx.select({ id: branches.id }).from(branches)
       .where(and(eq(branches.id, barberFields.branchId), eq(branches.tenantId, tenantId))).limit(1);
@@ -110,6 +121,8 @@ export async function PATCH(
     if (!linkedUser) return NextResponse.json({ error: "La cuenta vinculada al barbero no es válida" }, { status: 409 });
     linkedEmail = linkedUser.email;
   }
+
+  if (permissions !== undefined && existing.userId) return NextResponse.json({ error: "Edita permisos desde el panel de permisos" }, { status: 400 });
 
   // Create a login account for an existing barber that didn't have one
   if (accountEmail && !existing.userId) {
@@ -134,6 +147,7 @@ export async function PATCH(
         passwordHash: hashPassword(issuedPassword),
         fullName: barberFields.displayName?.trim() || existing.displayName,
         role: "BARBER",
+        tenantPermissionsJson: permissions ?? null,
         isActive: barberFields.isActive ?? existing.isActive,
       })
       .returning({ id: users.id, email: users.email });
@@ -186,6 +200,7 @@ export async function PATCH(
       commissionRate: updated.commissionRate,
       hasAvatar: Boolean(updated.avatarUrl),
       hasAccount: Boolean(linkedUserId),
+      permissions: parsed.data.permissions ?? null,
     },
   });
 

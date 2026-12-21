@@ -1,3 +1,4 @@
+import { assertCommercialFeature, commercialFeatureEnabled } from "@/modules/billing/commercial-access";
 import { and, asc, desc, eq, gt, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -142,6 +143,7 @@ export async function createMembershipPlan(params: {
   isUnlimited: boolean;
   benefits?: string[];
 }) {
+  await assertCommercialFeature(params.tenantId, "memberships");
   if (!params.isUnlimited && (!params.includedCredits || params.includedCredits <= 0)) {
     throw new MembershipError("Especifica la cantidad de usos incluidos o marca el plan como ilimitado");
   }
@@ -181,6 +183,7 @@ export async function enrollClientMembership(params: {
   autoRenew?: boolean;
   actorUserId: string;
 }) {
+  await assertCommercialFeature(params.tenantId, "memberships");
   const [plan] = await db
     .select()
     .from(membershipPlans)
@@ -335,6 +338,7 @@ export async function updateClientMembership(params: {
   autoRenew?: boolean;
   actorUserId: string;
 }) {
+  if (params.autoRenew === true) await assertCommercialFeature(params.tenantId, "memberships");
   const [updated] = await db
     .update(clientMemberships)
     .set({
@@ -402,6 +406,8 @@ export async function processMembershipAutoRenewals(now = new Date()) {
       continue;
     }
 
+    // Downgrade: preserve current membership history and paid credits, but do not create new cycles.
+    if (!(await commercialFeatureEnabled(row.membership.tenantId, "memberships"))) continue;
     const nextStart = now;
     const nextEnd = new Date(now.getTime() + row.plan.billingCycleDays * 24 * 60 * 60 * 1000);
     const resetCredits = row.plan.isUnlimited ? null : row.plan.includedCredits;

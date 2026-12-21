@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   }
 
   if (
-    request.headers.get("origin") !== new URL(request.url).origin ||
+    !hasSameRequestOrigin(request) ||
     auth.session.impersonatedByAdminId ||
     !(await loyaltyFeatureEnabled(auth.session.tenantId, "loyalty_campaigns"))
   )

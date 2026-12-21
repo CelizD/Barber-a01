@@ -161,7 +161,7 @@ export function PwaControls({ tenantSlug, compact = false }: Props) {
       });
 
       if (!saveRes.ok) {
-        setStatusToast("No se pudo registrar el dispositivo para alertas push.");
+        setStatusToast(saveRes.status === 401 ? "Inicia sesión para activar las alertas push." : "No se pudo registrar el dispositivo para alertas push.");
         return;
       }
 

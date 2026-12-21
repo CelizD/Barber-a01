@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -35,7 +36,7 @@ const createSaleSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "pos");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -50,7 +51,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "pos");
   if ("error" in auth) return auth.error;
   if (auth.session.impersonatedByAdminId)
     return NextResponse.json(
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
       (parsed.data.cashReceivedCents == null || parsed.data.expectedTotalCents === undefined || !parsed.data.checkoutRequestId)) {
       return NextResponse.json({ error: "Indica el efectivo recibido y confirma el total. Si tienes una versión anterior, recarga la caja." }, { status: 400 });
     }
-    if(parsed.data.loyaltyToken && request.headers.get("origin")!==new URL(request.url).origin)return NextResponse.json({error:"Origen no permitido"},{status:403});
+    if(parsed.data.loyaltyToken && !hasSameRequestOrigin(request))return NextResponse.json({error:"Origen no permitido"},{status:403});
     const sale = await createPosSale({
       tenantId: auth.session.tenantId,
       cashierUserId: auth.session.sub,

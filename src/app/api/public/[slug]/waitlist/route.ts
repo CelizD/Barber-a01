@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { z } from "zod";
 import { joinWaitlist, WaitlistError } from "@/modules/waitlist/service";
 
@@ -17,6 +18,8 @@ export async function POST(
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const limited = await limitPublicMutation(request, "waitlist", 30);
+    if (limited) return limited;
     const { slug } = await context.params;
     const body = await request.json();
     const parsed = joinSchema.safeParse(body);

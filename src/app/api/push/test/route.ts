@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth/session";
 import { sendPushToUser } from "@/modules/push/service";
 
 export async function POST() {
-  const auth = await requireRole(["SUPER_ADMIN", "OWNER", "BARBER", "CLIENT"]);
+  const auth = await requireRole(["SUPER_ADMIN", "OWNER", "BARBER", "CLIENT"], "push");
   if ("error" in auth) return auth.error;
 
   const result = await sendPushToUser(auth.session.sub, {

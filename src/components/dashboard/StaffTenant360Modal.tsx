@@ -1,5 +1,7 @@
 "use client";
 
+import type { CommercialUsage } from "@/modules/billing/commercial-access";
+import { photoUsageLabel } from "@/modules/billing/commercial-catalog";
 import { useEffect, useState } from "react";
 import { CalendarPlus, LogOut, X } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
@@ -29,6 +31,7 @@ interface TenantOverviewData {
     email: string;
     lastLoginAt: string | null;
   } | null;
+  commercialUsage?: CommercialUsage | null;
   subscription: {
     status: string;
     billingCycle: string;
@@ -186,6 +189,7 @@ export function StaffTenant360Modal({
                     : "Sin suscripción"}
                 </span>
               </div>
+              {data.commercialUsage && <div className="py-3 text-xs space-y-1"><p className="font-medium">Uso y límites del plan</p><p>Barberos {data.commercialUsage.barbers}/{data.commercialUsage.maxBarbers ?? "—"} · Recepción {data.commercialUsage.receptionists}/{data.commercialUsage.maxReceptionists ?? "—"}</p><p>Sucursales {data.commercialUsage.branches}/{data.commercialUsage.maxBranches ?? "—"} · Fotos {photoUsageLabel(data.commercialUsage.photoBytes)} / {data.commercialUsage.photoStorageGb ?? "—"} GB</p></div>}
               {data.subscription && (
                 <div className="py-3 flex justify-between">
                   <span className="text-[#86868b]">Vence / Fin prueba</span>

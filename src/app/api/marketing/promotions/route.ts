@@ -1,3 +1,4 @@
+import { commercialFeatureEnabled, CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -23,12 +24,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
+  if (!(await commercialFeatureEnabled(auth.session.tenantId, "advanced_promotions"))) return NextResponse.json({ error: new CommercialFeatureError("advanced_promotions").message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
   const body = await request.json();
   const parsed = promoSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Promoción de hora valle inválida" }, { status: 400 });
   }
 
+  try {
   const promo = await createOffPeakPromotion({
     tenantId: auth.session.tenantId,
     actorUserId: auth.session.sub,
@@ -50,4 +53,8 @@ export async function POST(request: Request) {
   }).catch(() => {});
 
   return NextResponse.json({ promotion: promo }, { status: 201 });
+  } catch (error) {
+    if (error instanceof CommercialFeatureError) return NextResponse.json({ error: error.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
+    throw error;
+  }
 }

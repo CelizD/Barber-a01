@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/session";
 import { automationInput, automationOverview, saveAutomation } from "@/modules/loyalty/automation";
@@ -9,7 +10,7 @@ export async function GET() {
   return NextResponse.json(await automationOverview(a.session.tenantId));
 }
 export async function PUT(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const a = await requireRole(["OWNER"]);
   if ("error" in a) return a.error;

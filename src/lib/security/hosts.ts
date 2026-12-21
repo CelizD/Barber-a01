@@ -232,6 +232,11 @@ export function evaluateHostRoutePolicy(params: {
   });
   const { pathname } = params;
 
+  // Apply the Staff API boundary on EVERY other surface, including marketing.
+  if (staffHost && surface !== "staff" && matchesPrefix(pathname, ["/api/admin", "/api/staff/gate", "/api/auth/2fa"])) {
+    return { action: "block", isStaff: false, status: 403, message: "API exclusiva del subdominio Staff" };
+  }
+
   // 1. STAFF SUBDOMAIN (staff-barber.vorantheus.com)
   if (surface === "staff") {
     if (pathname === "/" || pathname === "/dashboard") {

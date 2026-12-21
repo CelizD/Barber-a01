@@ -32,45 +32,8 @@ export interface FollowedShopItem {
   activePromosCount: number;
 }
 
-let ensuredTables = false;
-
-export async function ensureClientEcosystemTables(): Promise<void> {
-  if (ensuredTables) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS client_shop_follows (
-      user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY (user_id, tenant_id)
-    )
-  `);
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS client_notifications (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      tenant_id uuid REFERENCES tenants(id) ON DELETE CASCADE,
-      title varchar(180) NOT NULL,
-      body text NOT NULL,
-      category varchar(32) NOT NULL DEFAULT 'OFFER',
-      action_url text,
-      is_read boolean NOT NULL DEFAULT false,
-      created_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS tenant_locations (
-      tenant_id uuid PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
-      latitude double precision,
-      longitude double precision,
-      google_maps_url text,
-      updated_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
-  ensuredTables = true;
-}
 
 export async function listFollowedTenantIds(userId: string): Promise<string[]> {
-  await ensureClientEcosystemTables();
   const res = await db.execute(sql`
     SELECT tenant_id FROM client_shop_follows WHERE user_id = ${userId}::uuid
   `);
@@ -78,7 +41,6 @@ export async function listFollowedTenantIds(userId: string): Promise<string[]> {
 }
 
 export async function listFollowedShops(userId: string): Promise<FollowedShopItem[]> {
-  await ensureClientEcosystemTables();
   const res = await db.execute(sql`
     SELECT
       f.tenant_id,
@@ -111,7 +73,6 @@ export async function listFollowedShops(userId: string): Promise<FollowedShopIte
 }
 
 export async function followShop(userId: string, tenantId: string): Promise<void> {
-  await ensureClientEcosystemTables();
   await db.execute(sql`
     INSERT INTO client_shop_follows (user_id, tenant_id)
     VALUES (${userId}::uuid, ${tenantId}::uuid)
@@ -120,7 +81,6 @@ export async function followShop(userId: string, tenantId: string): Promise<void
 }
 
 export async function unfollowShop(userId: string, tenantId: string): Promise<void> {
-  await ensureClientEcosystemTables();
   await db.execute(sql`
     DELETE FROM client_shop_follows
     WHERE user_id = ${userId}::uuid AND tenant_id = ${tenantId}::uuid
@@ -135,7 +95,6 @@ export async function createClientNotification(params: {
   category?: "OFFER" | "BOOKING" | "CAMPAIGN" | "SYSTEM";
   actionUrl?: string | null;
 }): Promise<void> {
-  await ensureClientEcosystemTables();
   await db.execute(sql`
     INSERT INTO client_notifications (user_id, tenant_id, title, body, category, action_url)
     VALUES (
@@ -156,7 +115,6 @@ export async function notifyShopFollowers(params: {
   category?: "OFFER" | "CAMPAIGN";
   actionUrl?: string | null;
 }): Promise<number> {
-  await ensureClientEcosystemTables();
   const res = await db.execute(sql`
     INSERT INTO client_notifications (user_id, tenant_id, title, body, category, action_url)
     SELECT f.user_id, ${params.tenantId}::uuid, ${params.title.slice(0, 180)}, ${params.body}, ${params.category ?? "OFFER"}, ${params.actionUrl ?? null}
@@ -168,7 +126,6 @@ export async function notifyShopFollowers(params: {
 }
 
 export async function listClientNotifications(userId: string): Promise<ClientNotificationItem[]> {
-  await ensureClientEcosystemTables();
   const res = await db.execute(sql`
     SELECT
       n.id,
@@ -205,7 +162,6 @@ export async function markClientNotificationsRead(
   userId: string,
   notificationId?: string,
 ): Promise<void> {
-  await ensureClientEcosystemTables();
   if (notificationId) {
     await db.execute(sql`
       UPDATE client_notifications
@@ -224,8 +180,7 @@ export async function markClientNotificationsRead(
 export async function listAllTenantLocations(): Promise<Map<string, TenantLocationRow>> {
   const map = new Map<string, TenantLocationRow>();
   try {
-    await ensureClientEcosystemTables();
-    const res = await db.execute(sql`
+      const res = await db.execute(sql`
       SELECT tenant_id, latitude, longitude, google_maps_url
       FROM tenant_locations
     `);
@@ -246,8 +201,7 @@ export async function listAllTenantLocations(): Promise<Map<string, TenantLocati
 
 export async function getTenantLocation(tenantId: string): Promise<TenantLocationRow> {
   try {
-    await ensureClientEcosystemTables();
-    const res = await db.execute(sql`
+      const res = await db.execute(sql`
       SELECT tenant_id, latitude, longitude, google_maps_url
       FROM tenant_locations
       WHERE tenant_id = ${tenantId}::uuid
@@ -274,7 +228,6 @@ export async function saveTenantLocation(params: {
   longitude: number | null;
   googleMapsUrl: string | null;
 }): Promise<TenantLocationRow> {
-  await ensureClientEcosystemTables();
   await db.execute(sql`
     INSERT INTO tenant_locations (tenant_id, latitude, longitude, google_maps_url, updated_at)
     VALUES (

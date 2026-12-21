@@ -93,8 +93,8 @@ export default async function PublicBarbershopPage(props: {
             serviceName: services.name,
           })
           .from(appointments)
-          .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-          .innerJoin(services, eq(appointments.serviceId, services.id))
+          .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+          .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
           .where(
             and(
               eq(appointments.tenantId, tenant.id),
@@ -199,7 +199,7 @@ export default async function PublicBarbershopPage(props: {
         />
 
         <PublicProductCart key={tenant.id} slug={tenant.slug} currency={tenant.currency} locale={tenant.locale} products={publicProducts} />
-        <BarbershopReviewModule
+        <BarbershopReviewModule isClientSignedIn={isClientSignedIn}
           slug={tenant.slug}
           shopName={tenant.name}
           myCompletedBookings={myCompletedBookings}

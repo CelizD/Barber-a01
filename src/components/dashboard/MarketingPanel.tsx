@@ -1,5 +1,6 @@
 "use client";
 
+import type { CommercialEntitlements } from "@/modules/billing/commercial-catalog";
 import { useRef, useState } from "react";
 import { LoyaltyAnalyticsPanel } from "./LoyaltyAnalyticsPanel";
 import { LoyaltyGrowthPanel } from "./LoyaltyGrowthPanel";
@@ -30,6 +31,7 @@ interface CampaignRow {
 }
 
 interface Props {
+  entitlements: CommercialEntitlements;
   locale: string;
   initialOverview: {
     program: ProgramInput | null;
@@ -43,7 +45,7 @@ interface Props {
 
 const DAY_LABELS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
-export function MarketingPanel({ locale, initialOverview }: Props) {
+export function MarketingPanel({ locale, initialOverview, entitlements }: Props) {
   const [overview, setOverview] = useState(initialOverview);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -233,7 +235,7 @@ export function MarketingPanel({ locale, initialOverview }: Props) {
 
       <LoyaltyAutomationPanel />
       <LoyaltyGrowthPanel />
-      <LoyaltyAnalyticsPanel />
+      {entitlements.loyalty_analytics ? <LoyaltyAnalyticsPanel /> : <p className="surface-card rounded-xl p-4 text-sm text-[#a19d94]">Analítica avanzada de fidelización · no incluida en tu plan.</p>}
       {/* Loyalty Points & Rewards */}
       <section className="surface-card rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -512,7 +514,8 @@ export function MarketingPanel({ locale, initialOverview }: Props) {
             ))}
           </div>
 
-          <form
+          {!entitlements.advanced_promotions && <p className="text-sm text-[#a19d94]">Nuevas promociones no incluidas en tu plan.</p>}
+          {entitlements.advanced_promotions && <form
             onSubmit={handleCreatePromo}
             className="pt-3 border-t border-white/[0.08] space-y-3"
           >
@@ -557,7 +560,7 @@ export function MarketingPanel({ locale, initialOverview }: Props) {
             <button type="submit" className="btn-ghost w-full py-2 rounded-md text-xs font-medium">
               Crear promoción horas valle
             </button>
-          </form>
+          </form>}
         </section>
 
         <section className="lg:col-span-6 surface-card rounded-xl p-6 space-y-4">
@@ -571,7 +574,8 @@ export function MarketingPanel({ locale, initialOverview }: Props) {
             </span>
           </div>
 
-          <form onSubmit={handleSendCampaign} className="space-y-3">
+          {!entitlements.loyalty_campaigns && <p className="text-sm text-[#a19d94]">Envío de campañas no incluido en tu plan.</p>}
+          {entitlements.loyalty_campaigns && <form onSubmit={handleSendCampaign} className="space-y-3">
             <input
               required
               value={campName}
@@ -615,7 +619,7 @@ export function MarketingPanel({ locale, initialOverview }: Props) {
               <Send className="h-3.5 w-3.5" />
               Enviar campaña
             </button>
-          </form>
+          </form>}
 
           <div className="pt-3 border-t border-white/[0.08] space-y-2">
             <p className="text-xs text-[#a19d94] font-medium">Historial de campañas</p>

@@ -110,6 +110,7 @@ export const users = pgTable(
     phone: varchar("phone", { length: 32 }),
     role: varchar("role", { length: 24 }).$type<UserRole>().notNull(),
     staffRole: varchar("staff_role", { length: 24 }).$type<StaffRole>(),
+    tenantPermissionsJson: jsonb("tenant_permissions_json").$type<string[]>(),
     isActive: boolean("is_active").notNull().default(true),
     totpEnabled: boolean("totp_enabled").notNull().default(false),
     totpSecret: text("totp_secret"),
@@ -237,6 +238,7 @@ export const clients = pgTable(
   (t) => [
     uniqueIndex("clients_tenant_phone_idx").on(t.tenantId, t.phone),
     index("clients_tenant_email_idx").on(t.tenantId, t.email),
+    index("clients_user_tenant_idx").on(t.userId, t.tenantId),
   ],
 );
 
@@ -270,6 +272,9 @@ export const appointments = pgTable(
       .$type<DepositStatus>()
       .notNull()
       .default("NOT_REQUIRED"),
+    bookingContactName: varchar("booking_contact_name", { length: 140 }),
+    bookingContactPhone: varchar("booking_contact_phone", { length: 32 }),
+    bookingContactEmail: varchar("booking_contact_email", { length: 180 }),
     manageToken: varchar("manage_token", { length: 64 }).notNull().unique(),
     reviewToken: varchar("review_token", { length: 64 }).notNull().unique(),
     notes: text("notes"),
@@ -279,6 +284,7 @@ export const appointments = pgTable(
   (t) => [
     index("appointments_tenant_starts_idx").on(t.tenantId, t.startsAt),
     index("appointments_barber_starts_idx").on(t.barberId, t.startsAt),
+    index("appointments_client_starts_idx").on(t.clientId, t.startsAt.desc()),
   ],
 );
 
@@ -311,6 +317,7 @@ export const reviews = pgTable(
   },
   (t) => [
     index("reviews_tenant_barber_status_idx").on(t.tenantId, t.barberId, t.moderationStatus),
+    index("reviews_client_idx").on(t.clientId),
   ],
 );
 
@@ -347,7 +354,7 @@ export const auditLogs = pgTable(
     ipAddress: varchar("ip_address", { length: 64 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("audit_logs_created_idx").on(t.createdAt)],
+  (t) => [index("audit_logs_created_idx").on(t.createdAt), index("audit_logs_tenant_cursor_idx").on(t.tenantId, t.createdAt.desc(), t.id.desc())],
 );
 
 // ============================================================================
@@ -1631,7 +1638,14 @@ export const bookingProductHolds = pgTable("booking_product_holds", {
   requestHash: varchar("request_hash", { length: 64 }).notNull(),
   currency: varchar("currency", { length: 8 }).notNull(),
   totalCents: integer("total_cents").notNull(),
-  state: varchar("state", { length: 16 }).$type<"HELD" | "RELEASED">().notNull().default("HELD"),
+  state: varchar("state", { length: 16 }).$type<"HELD" | "RELEASED" | "CHECKOUT" | "CLOSED">().notNull().default("HELD"),
+  saleId: uuid("sale_id").references(() => posSales.id, { onDelete: "restrict" }).unique(),
+  checkoutStatus: varchar("checkout_status", { length: 16 }).$type<"NONE" | "READY" | "CREATING" | "LINKED" | "REVIEW">().notNull().default("NONE"),
+  providerAccountId: uuid("provider_account_id").references(() => tenantPaymentAccounts.id, { onDelete: "restrict" }),
+  provider: varchar("provider", { length: 20 }).$type<"stripe" | "mercadopago">(),
+  checkoutStartedAt: timestamp("checkout_started_at", { withTimezone: true }),
+  fulfilledAt: timestamp("fulfilled_at", { withTimezone: true }),
+  fulfilledBy: uuid("fulfilled_by").references(() => users.id, { onDelete: "set null" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   releasedAt: timestamp("released_at", { withTimezone: true }),

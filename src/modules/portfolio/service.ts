@@ -30,9 +30,9 @@ export function validatePortfolioImageUrl(url: string): string {
   if (!trimmed) {
     throw new PortfolioError("Debes subir una foto o ingresar una URL de imagen válida");
   }
-  const isDataUrl = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+  const isDataUrl = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(trimmed) && trimmed.split(",")[1].length % 4 === 0;
   const isHttpUrl = /^https?:\/\/.+/i.test(trimmed);
-  const isLocalPath = trimmed.startsWith("/");
+  const isLocalPath = trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("\\");
 
   if (!isDataUrl && !isHttpUrl && !isLocalPath) {
     throw new PortfolioError(
@@ -66,8 +66,8 @@ export async function listTenantPortfolio(params: {
       serviceName: services.name,
     })
     .from(barberPortfolioItems)
-    .innerJoin(barbers, eq(barbers.id, barberPortfolioItems.barberId))
-    .leftJoin(services, eq(services.id, barberPortfolioItems.serviceId))
+    .innerJoin(barbers, and(eq(barbers.id, barberPortfolioItems.barberId), eq(barbers.tenantId, barberPortfolioItems.tenantId)))
+    .leftJoin(services, and(eq(services.id, barberPortfolioItems.serviceId), eq(services.tenantId, barberPortfolioItems.tenantId)))
     .where(and(...conditions))
     .orderBy(desc(barberPortfolioItems.isFeatured), desc(barberPortfolioItems.createdAt))
     .limit(120);
@@ -130,6 +130,10 @@ export async function createPortfolioItem(params: {
     throw new PortfolioError("Barbero no encontrado en esta barbería");
   }
 
+  if (params.serviceId) {
+    const [service] = await db.select({ id: services.id }).from(services).where(and(eq(services.id, params.serviceId), eq(services.tenantId, params.tenantId))).limit(1);
+    if (!service) throw new PortfolioError("Servicio no encontrado en esta barbería");
+  }
   const safeUrl = validatePortfolioImageUrl(params.imageUrl);
 
   const [created] = await db

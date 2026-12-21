@@ -1,5 +1,7 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
+import { catalogEntitlements, commercialFeatureKeys, type CommercialFeature } from "@/modules/billing/commercial-catalog";
 import { NextResponse } from "next/server";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { saasPlans, auditLogs } from "@/db/schema";
@@ -24,12 +26,10 @@ export async function GET() {
       priceCents: p.priceCents,
       maxBranches: p.maxBranches,
       maxBarbers: p.maxBarbers,
-      featureFlags: {
-        loyalty_analytics: true,
-        loyalty_campaigns: true,
-        loyalty_wallet: true,
-        ...p.featureFlagsJson,
-      },
+      maxReceptionists: p.maxReceptionists,
+      photoStorageGb: p.photoStorageGb,
+      signupAvailable: p.signupAvailable,
+      featureFlags: catalogEntitlements(p),
     })),
   });
 }
@@ -39,7 +39,7 @@ export async function PATCH(request: Request) {
   if ("error" in auth) return auth.error;
 
   if (
-    request.headers.get("origin") !== new URL(request.url).origin ||
+    !hasSameRequestOrigin(request) ||
     auth.session.impersonatedByAdminId
   )
     return NextResponse.json({ error: "Origen o sesión no permitidos" }, { status: 403 });
@@ -49,13 +49,14 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Datos de Feature Flags inválidos" }, { status: 400 });
   }
 
+  if (!commercialFeatureKeys.includes(parsed.data.key as CommercialFeature)) return NextResponse.json({ error: "Funcionalidad no implementada o no configurable" }, { status: 400 });
   const updated = await db.transaction(async (tx) => {
     const [plan] = await tx
       .update(saasPlans)
       .set({
         featureFlagsJson: sql`feature_flags_json || jsonb_build_object(${parsed.data.key}::text,${parsed.data.enabled}::boolean)`,
       })
-      .where(eq(saasPlans.id, parsed.data.planId))
+      .where(and(eq(saasPlans.id, parsed.data.planId), eq(saasPlans.signupAvailable, true)))
       .returning();
     if (!plan) return null;
     await tx
@@ -69,6 +70,6 @@ export async function PATCH(request: Request) {
       });
     return plan;
   });
-  if (!updated) return NextResponse.json({ error: "Plan no encontrado" }, { status: 404 });
+  if (!updated) return NextResponse.json({ error: "Plan no encontrado o versión histórica protegida" }, { status: 404 });
   return NextResponse.json({ ok: true, plan: updated });
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -24,7 +25,7 @@ const bookingSchema = z.object({
   startsAtIso: z.string().datetime(),
   clientName: z.string().min(2).max(140),
   clientPhone: z.string().min(8).max(32),
-  clientEmail: z.string().email().optional().or(z.literal("")),
+  clientEmail: z.string().email().max(180).optional().or(z.literal("")),
   voucherCode: z.string().max(32).optional().or(z.literal("")),
   notes: z.string().max(400).optional(),
 });
@@ -34,6 +35,8 @@ export async function POST(
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const limited = await limitPublicMutation(request, "booking", 30);
+    if (limited) return limited;
     const { slug } = await context.params;
     const body = await request.json();
     const parsed = bookingSchema.safeParse(body);
@@ -104,7 +107,7 @@ export async function POST(
         qrDataUrl,
         barberName: result.barber.displayName,
         serviceName: result.service.name,
-        recognizedReturningClient: result.recognizedReturningClient,
+        // Do not disclose whether a submitted phone is already in the CRM.
         manageUrl: `/b/${slug}/booking/${result.appointment.manageToken}`,
         reviewUrl: `/b/${slug}/review/${result.appointment.reviewToken}`,
       },

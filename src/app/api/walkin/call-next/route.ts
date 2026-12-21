@@ -8,7 +8,7 @@ const callSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "walkin");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });

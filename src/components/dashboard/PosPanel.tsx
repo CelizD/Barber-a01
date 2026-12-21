@@ -11,6 +11,10 @@ import { cashBalance, formatPosCurrency as formatCurrency, MAX_POS_CENTS, parseP
 
 interface SaleRow {
   id: string;
+  bookingProductOrderId?: string | null;
+  bookingProductCheckoutStatus?: string | null;
+  bookingProductFulfilled?: boolean;
+  bookingProductAppointmentId?: string | null;
   paymentMethod: string;
   paymentStatus: string;
   paymentLinkUrl: string | null;
@@ -42,6 +46,7 @@ interface ChargeableAppointment {
 }
 
 interface Props {
+  allowBookingRecovery?: boolean;
   tenantId: string;
   cashierUserId: string;
   currency: string;
@@ -56,6 +61,7 @@ interface Props {
 }
 
 export function PosPanel({
+  allowBookingRecovery = false,
   tenantId,
   cashierUserId,
   currency,
@@ -70,6 +76,8 @@ export function PosPanel({
 }: Props) {
   const [summary, setSummary] = useState(initialSummary);
   const [sales, setSales] = useState(initialSales);
+  const [fulfilling, setFulfilling] = useState<string | null>(null);
+  const [fulfillmentMessage, setFulfillmentMessage] = useState("");
 
   const chargeableAppointments = appointments.filter(
     (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
@@ -310,6 +318,39 @@ export function PosPanel({
       submitting.current = false;
       setBusy(false);
     }
+  }
+
+  async function recoverOrder(saleId: string) {
+    if (fulfilling) return;
+    const externalId = window.prompt("Identificador de la sesión o preferencia existente en tu cuenta de cobro. No crees otro enlace.");
+    if (!externalId?.trim()) return;
+    setFulfilling(saleId);
+    setFulfillmentMessage("");
+    try {
+      const res = await fetch(`/api/pos/sales/${encodeURIComponent(saleId)}/recover-checkout`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ externalId: externalId.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "No se confirmó el enlace");
+      setFulfillmentMessage("Enlace existente verificado. Estado: " + data.status);
+      const list = await fetch("/api/pos/sales", { cache: "no-store" });
+      if (list.ok) setSales((await list.json()).sales ?? []);
+    } catch (e) { setFulfillmentMessage(e instanceof Error ? e.message : "Consulta el estado del pedido."); }
+    finally { setFulfilling(null); }
+  }
+
+  async function fulfillOrder(saleId: string) {
+    if (fulfilling || !window.confirm("¿Confirmas que el cliente recibió todos los productos del pedido?")) return;
+    setFulfilling(saleId);
+    setFulfillmentMessage("");
+    try {
+      const res = await fetch(`/api/pos/sales/${encodeURIComponent(saleId)}/fulfill`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "No se pudo registrar la entrega");
+      setSales(prev => prev.map(s => s.id === saleId ? { ...s, bookingProductFulfilled: true } : s));
+      setFulfillmentMessage("Entrega registrada.");
+    } catch (e) { setFulfillmentMessage(e instanceof Error ? e.message : "Consulta el estado del pedido."); }
+    finally { setFulfilling(null); }
   }
 
   async function handleCashClose(e: React.FormEvent) {
@@ -751,6 +792,7 @@ export function PosPanel({
           <h3 className="font-serif text-xl font-semibold">Ventas Recientes</h3>
         </div>
         <div className="overflow-x-auto">
+          {fulfillmentMessage && <p role="status" className="p-3 text-sm text-[#d4b06a]">{fulfillmentMessage}</p>}
           <table className="w-full text-left text-xs">
             <thead className="text-[#a19d94] border-b border-white/[0.08]">
               <tr>
@@ -783,6 +825,15 @@ export function PosPanel({
                     {s.paymentStatus === "CANCELLED" && (
                       <div className="mt-1 text-[#a19d94]">Cancelada</div>
                     )}
+                    {s.bookingProductOrderId && <div className="mt-1 text-xs text-[#d4b06a]">
+                      Pedido web {s.bookingProductOrderId.slice(0, 8)} · {s.bookingProductFulfilled ? "Entregado" : "Por entregar"}
+                      {allowBookingRecovery && s.bookingProductCheckoutStatus === "REVIEW" && s.paymentStatus === "PENDING_LINK" && <button type="button"
+                        className="btn-ghost mt-1 block rounded-md px-2 py-1" disabled={fulfilling !== null}
+                        onClick={() => recoverOrder(s.id)}>Recuperar enlace existente</button>}
+                      {s.paymentStatus === "PAID" && !s.bookingProductFulfilled && <button type="button"
+                        className="btn-ghost mt-1 block rounded-md px-2 py-1" disabled={fulfilling !== null}
+                        onClick={() => fulfillOrder(s.id)}>Registrar entrega</button>}
+                    </div>}
                     {s.paymentStatus === "REFUNDED" && (
                       <div className="mt-1 text-[#a19d94]">Reembolsada</div>
                     )}

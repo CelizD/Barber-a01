@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, gte, lte, or, notExists } from "drizzle-orm";
+import { and, eq, gt, lt, lte, notExists } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
@@ -102,7 +102,7 @@ export async function createPublicBooking(params: {
   const [customLink] = await db
     .select()
     .from(barberServices)
-    .where(and(eq(barberServices.barberId, barber.id), eq(barberServices.serviceId, service.id)))
+    .where(and(eq(barberServices.tenantId, tenant.id), eq(barberServices.barberId, barber.id), eq(barberServices.serviceId, service.id)))
     .limit(1);
 
   if (!customLink) {
@@ -133,8 +133,8 @@ export async function createPublicBooking(params: {
       and(
         eq(timeBlocks.tenantId, tenant.id),
         eq(timeBlocks.barberId, barber.id),
-        lte(timeBlocks.startsAt, endsAt),
-        gte(timeBlocks.endsAt, startsAt),
+        lt(timeBlocks.startsAt, endsAt),
+        gt(timeBlocks.endsAt, startsAt),
       ),
     )
     .limit(1);
@@ -181,45 +181,25 @@ export async function createPublicBooking(params: {
 
   try {
     const result = await db.transaction(async (tx) => {
-      // Automatic CRM recognition by phone or email within tenant
-      const existingClients = await tx
-        .select()
-        .from(clients)
-        .where(
-          and(
-            eq(clients.tenantId, tenant.id),
-            email ? or(eq(clients.phone, phone), eq(clients.email, email)) : eq(clients.phone, phone),
-          ),
-        )
-        .limit(1);
-
-      let clientRecord = existingClients[0];
+      // A public booking is not proof of identity. Reuse the tenant's phone
+      // index for scheduling, but never modify a historical profile from this flow.
+      const findByPhone = () => tx.select().from(clients)
+        .where(and(eq(clients.tenantId, tenant.id), eq(clients.phone, phone))).limit(1);
+      let [clientRecord] = await findByPhone();
       if (clientRecord) {
         recognizedReturningClient = true;
-        const [updated] = await tx
-          .update(clients)
-          .set({
-            fullName: params.clientName.trim() || clientRecord.fullName,
-            email: email ?? clientRecord.email,
-            updatedAt: new Date(),
-          })
-          .where(eq(clients.id, clientRecord.id))
-          .returning();
-        clientRecord = updated;
       } else {
-        const [created] = await tx
-          .insert(clients)
-          .values({
-            tenantId: tenant.id,
-            fullName: params.clientName.trim(),
-            phone,
-            email,
-            visitsCount: 0,
-            isFrequent: false,
-          })
-          .returning();
-        clientRecord = created;
+        const [created] = await tx.insert(clients).values({
+          tenantId: tenant.id, fullName: params.clientName.trim(), phone, email,
+          visitsCount: 0, isFrequent: false,
+        }).onConflictDoNothing({ target: [clients.tenantId, clients.phone] }).returning();
+        if (created) clientRecord = created;
+        else {
+          [clientRecord] = await findByPhone();
+          recognizedReturningClient = true;
+        }
       }
+      if (!clientRecord) throw new BookingValidationError("No fue posible registrar el contacto");
 
       let effectivePriceCents = priceCents;
       let effectiveDepositCents = depositCents;
@@ -273,6 +253,9 @@ export async function createPublicBooking(params: {
           tipCents: 0,
           depositCents: effectiveDepositCents,
           depositStatus: effectiveDepositStatus,
+          bookingContactName: params.clientName.trim(),
+          bookingContactPhone: phone,
+          bookingContactEmail: email,
           manageToken: generateToken("mng"),
           reviewToken: generateToken("rev"),
           notes: mergedNotes,
@@ -296,9 +279,9 @@ export async function createPublicBooking(params: {
       tenantId: tenant.id,
       tenantName: tenant.name,
       appointmentId: result.appointment.id,
-      clientName: result.client.fullName,
-      clientPhone: result.client.phone,
-      clientEmail: result.client.email,
+      clientName: params.clientName.trim(),
+      clientPhone: phone,
+      clientEmail: email,
       barberName: barber.displayName,
       serviceName: service.name,
       startsAtIso: result.appointment.startsAt.toISOString(),
@@ -307,7 +290,8 @@ export async function createPublicBooking(params: {
 
     await notifyTenantStaffOnNewBooking({
       tenantId: tenant.id,
-      clientName: result.client.fullName,
+      barberId: barber.id,
+      clientName: params.clientName.trim(),
       serviceName: service.name,
       barberName: barber.displayName,
       startsAtIso: result.appointment.startsAt.toISOString(),
@@ -410,7 +394,7 @@ export async function rescheduleBookingByToken(params: {
   if (!existing) {
     throw new BookingValidationError("Enlace de cita inválido");
   }
-  if (existing.status === "CANCELLED" || existing.status === "COMPLETED") {
+  if (!["PENDING", "CONFIRMED"].includes(existing.status)) {
     throw new BookingValidationError("Esta cita ya no puede reprogramarse");
   }
 
@@ -424,7 +408,7 @@ export async function rescheduleBookingByToken(params: {
   const [tenant] = await db
     .select({ timezone: tenants.timezone })
     .from(tenants)
-    .where(and(eq(tenants.id, existing.tenantId),params.tenantSlug?eq(tenants.slug,params.tenantSlug):undefined))
+    .where(and(eq(tenants.id, existing.tenantId), eq(tenants.status, "ACTIVE"),params.tenantSlug?eq(tenants.slug,params.tenantSlug):undefined))
     .limit(1);
 
   if(!tenant)throw new BookingValidationError("Enlace inválido");

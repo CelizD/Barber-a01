@@ -71,7 +71,7 @@ import { encryptSensitive } from "@/lib/security/crypto";
 import { hashPassword } from "@/lib/auth/password";
 import { generateTotpSecret, generateCurrentTotpCode } from "@/lib/auth/totp";
 import { enrollOwnerFinancialMfa, maintainOwnerFinancialMfa } from "@/modules/payments/mfa";
-import { signSessionToken } from "@/lib/auth/jwt";
+import { signRecordedSession as signSessionToken } from "./helpers/recorded-session";
 const cookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({

@@ -1,3 +1,4 @@
+import { CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -29,7 +30,7 @@ const patchSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "giftcards");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
     const overview = await listGiftCardOverview(auth.session.tenantId);
     return NextResponse.json({ card, overview }, { status: 201 });
   } catch (err) {
+    if (err instanceof CommercialFeatureError) return NextResponse.json({ error: err.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
@@ -96,6 +98,7 @@ export async function PATCH(request: Request) {
     const overview = await listGiftCardOverview(auth.session.tenantId);
     return NextResponse.json({ card, overview });
   } catch (err) {
+    if (err instanceof CommercialFeatureError) return NextResponse.json({ error: err.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }

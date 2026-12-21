@@ -71,6 +71,7 @@ interface PlanRow {
   priceCents: number;
   currency: string;
   maxBranches: number;
+  signupAvailable: boolean;
 }
 
 interface SubscriptionRow {
@@ -444,6 +445,7 @@ export function AdminDashboardClient({
   }
 
   async function handleChangePlan(tenantId: string, planCode: string) {
+    if (!window.confirm("¿Cambiar el plan de esta barbería? Se actualizarán permisos y límites; no se eliminarán datos ni se prorrateará el ciclo vigente.")) return;
     setFeedback(null);
     const res = await fetch("/api/admin/billing", {
       method: "PATCH",
@@ -458,7 +460,7 @@ export function AdminDashboardClient({
         setInvoices(b.invoices ?? []);
       }
       setFeedback(`Plan actualizado a ${planCode.toUpperCase()}.`);
-    }
+    } else setFeedback((await res.json()).error ?? "No se pudo cambiar el plan.");
   }
 
   async function handleIssueInvoice(tenantId: string) {
@@ -820,7 +822,7 @@ export function AdminDashboardClient({
                 onChange={(e) => setPlanCode(e.target.value)}
                 className="input-dark rounded-xl px-2.5 py-2 text-xs"
               >
-                {initialPlans.map((p) => (
+                {initialPlans.filter(p => p.signupAvailable).map((p) => (
                   <option key={p.id} value={p.code}>
                     {p.name}
                   </option>
@@ -912,7 +914,7 @@ export function AdminDashboardClient({
                           onChange={(e) => handleChangePlan(sub.tenantId, e.target.value)}
                           className="input-dark rounded px-2 py-1 text-xs"
                         >
-                          {initialPlans.map((p) => (
+                          {initialPlans.filter(p => p.signupAvailable || p.code === sub.planCode).map((p) => (
                             <option key={p.id} value={p.code}>
                               {p.name} ({p.maxBranches} suc.)
                             </option>

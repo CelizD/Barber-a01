@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, auditLogs, barbers, clients, clientMemberships, membershipPlans, inventoryProducts, inventoryMovements, posSaleItems, posSales, saleReceipts, services, tenants, users } from "@/db/schema";
-import { signSessionToken } from "@/lib/auth/jwt";
+import { signRecordedSession as signSessionToken } from "./helpers/recorded-session";
 import { createPosSale, getCurrentShiftSummary, PosError } from "@/modules/pos/service";
 import { consumeMembershipCredit, MembershipError, getMembershipsOverview } from "@/modules/memberships/service";
 import { issueSaleReceipt, getReceiptByShareToken, ReceiptError } from "@/modules/receipts/service";

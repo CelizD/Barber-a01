@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, eq, gte, inArray, lte , sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
@@ -33,15 +33,15 @@ export async function runUpcomingRemindersJob(now = new Date()): Promise<Reminde
       manageToken: appointments.manageToken,
       barberName: barbers.displayName,
       serviceName: services.name,
-      clientName: clients.fullName,
-      clientPhone: clients.phone,
-      clientEmail: clients.email,
+      clientName: sql<string>`coalesce(${appointments.bookingContactName}, ${clients.fullName})`,
+      clientPhone: sql<string>`coalesce(${appointments.bookingContactPhone}, ${clients.phone})`,
+      clientEmail: sql<string | null>`case when ${appointments.bookingContactPhone} is not null then ${appointments.bookingContactEmail} else ${clients.email} end`,
     })
     .from(appointments)
     .innerJoin(tenants, eq(appointments.tenantId, tenants.id))
-    .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-    .innerJoin(services, eq(appointments.serviceId, services.id))
-    .innerJoin(clients, eq(appointments.clientId, clients.id))
+    .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+    .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
+    .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
     .where(
       and(
         eq(tenants.status, "ACTIVE"),

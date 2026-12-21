@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { db } from "@/db";
-import { appointments, barbers, bookingProductHolds, clients, inventoryMovements, inventoryProducts, services, tenants } from "@/db/schema";
-import { parseProductHold, releaseExpiredBookingProductHolds, reserveBookingProducts } from "@/modules/booking/product-holds";
+import { appointments, barbers, bookingProductHolds, clients, inventoryMovements, inventoryProducts, posSaleItems, posSales, services, tenants } from "@/db/schema";
+import { parseProductHold, releaseExpiredBookingProductHolds, reserveBookingProducts, stageBookingProductCheckout } from "@/modules/booking/product-holds";
 
 it("normalizes items for idempotency, including unordered duplicate entries", () => {
   const id = randomUUID();
@@ -49,8 +49,31 @@ it("reserves once, rejects overselling and restores stock once on expiry", async
     expect(movements.map(m => m.quantityDelta).sort()).toEqual([-2, 2]);
     const [after] = await db.select().from(appointments).where(eq(appointments.id, winner.appointmentId));
     expect(after.status).toBe("CONFIRMED");
+    // A pending checkout captures the hold once and must never be expired as unpaid stock.
+    const next = await reserveBookingProducts(shop.slug, token, { ...request, requestId: randomUUID() });
+    const wrongToken = winner.appointmentId === first.id ? second.manageToken : first.manageToken;
+    await expect(stageBookingProductCheckout(shop.slug, wrongToken, next.id)).rejects.toMatchObject({ status: 404 });
+    const claims = await Promise.all([
+      stageBookingProductCheckout(shop.slug, token, next.id),
+      stageBookingProductCheckout(shop.slug, token, next.id),
+    ]);
+    expect(claims.filter(c => c.created)).toHaveLength(1);
+    expect(claims[0].saleId).toBe(claims[1].saleId);
+    expect(await stock()).toBe(0);
+    const [sale] = await db.select().from(posSales).where(eq(posSales.id, claims[0].saleId));
+    expect(sale).toMatchObject({ appointmentId: null, paymentStatus: "PENDING_LINK", productsSubtotalCents: 3000, totalCents: 3000, paymentLinkUrl: null });
+    const items = await db.select().from(posSaleItems).where(eq(posSaleItems.saleId, sale.id));
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ productId: product.id, quantity: 2, unitPriceCents: 1500 });
+    await db.update(bookingProductHolds).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(bookingProductHolds.id, next.id));
+    await releaseExpiredBookingProductHolds();
+    expect(await stock()).toBe(0);
+    await expect(reserveBookingProducts(shop.slug, token, { ...request, requestId: randomUUID() })).rejects.toMatchObject({ status: 409 });
+    const [stillBooked] = await db.select().from(appointments).where(eq(appointments.id, winner.appointmentId));
+    expect(stillBooked.status).toBe("CONFIRMED");
   } finally {
     await db.delete(bookingProductHolds).where(eq(bookingProductHolds.tenantId, shop.id));
+    await db.delete(posSales).where(eq(posSales.tenantId, shop.id));
     await db.delete(appointments).where(eq(appointments.tenantId, shop.id));
     await db.delete(tenants).where(eq(tenants.id, shop.id));
   }

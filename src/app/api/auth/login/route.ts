@@ -1,27 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { sealTotpSecret, openTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { db } from "@/db";
-import { tenants, users } from "@/db/schema";
+import { tenants, users, userSessions } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
-import { signSessionToken, signTwoFactorChallenge, verifySessionToken } from "@/lib/auth/jwt";
-import { attachChallengeCookie, attachSessionCookie, recordUserSession } from "@/lib/auth/session";
+import { bindTwoFactorCredentials, signSessionToken, signTwoFactorChallenge, verifySessionToken } from "@/lib/auth/jwt";
+import { attachChallengeCookie, attachSessionCookie } from "@/lib/auth/session";
 import { buildTotpUri, generateTotpSecret } from "@/lib/auth/totp";
 import {
   buildLoginRateLimitKey,
   checkLoginRateLimit,
   clearLoginFailures,
   recordLoginFailure,
+  reserveAuthAttempt,
 } from "@/lib/auth/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
-import { isStaffHostname } from "@/lib/security/hosts";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
+import { getConfiguredStaffHost, isStaffHostname } from "@/lib/security/hosts";
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(6),
+  email: z.string().trim().email().max(254),
+  password: z.string().min(6).max(1024),
 });
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -47,6 +49,8 @@ function getVercelStaffAdminConfig(): { email: string; password: string; fullNam
 
 export async function POST(request: Request) {
   try {
+    const limited = await limitPublicMutation(request, "login", 80);
+    if (limited) return limited;
     const body = await request.json();
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
@@ -71,59 +75,27 @@ export async function POST(request: Request) {
 
     let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
 
-    // Optional Vercel-managed SUPER_ADMIN bootstrap/sync:
-    // If STAFF_ADMIN_EMAIL/PASS (or STAFF_BASIC_USER/PASS when email-formatted) are set in Vercel
-    // and match the submitted credentials, upsert the real SUPER_ADMIN and remove the demo admin.
-    const vercelAdmin = getVercelStaffAdminConfig();
-    const matchedVercelAdmin =
-      vercelAdmin !== null &&
-      constantTimeEquals(email, vercelAdmin.email) &&
-      constantTimeEquals(parsed.data.password.trim(), vercelAdmin.password);
-
-    if (matchedVercelAdmin && vercelAdmin) {
-      if (vercelAdmin.email !== "admin@vorantheus.com") {
-        await db
-          .delete(users)
-          .where(and(eq(users.role, "SUPER_ADMIN"), eq(users.email, "admin@vorantheus.com")));
-      }
-
-      const freshHash = hashPassword(vercelAdmin.password);
-      if (!user) {
-        const userId = randomUUID();
-        const [created] = await db
-          .insert(users)
-          .values({
-            id: userId,
-            email: vercelAdmin.email,
-            passwordHash: freshHash,
-            fullName: vercelAdmin.fullName,
-            role: "SUPER_ADMIN",
-            staffRole: "SUPER_ADMIN",
-            isActive: true,
-            totpEnabled: false,
-            totpSecret: sealTotpSecret(generateTotpSecret(), userId),
-          })
-          .returning();
-        user = created;
-      } else {
-        const nextSecret = user.totpSecret || sealTotpSecret(generateTotpSecret(), user.id);
-        const [updated] = await db
-          .update(users)
-          .set({
-            passwordHash: freshHash,
-            role: "SUPER_ADMIN",
-            staffRole: "SUPER_ADMIN",
-            isActive: true,
-            totpSecret: nextSecret,
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, user.id))
-          .returning();
-        if (updated) user = updated;
-      }
+    const accountKey = "login-account:" + email.slice(0, 220);
+    if (!(await reserveAuthAttempt(accountKey))) {
+      return NextResponse.json({ error: "Demasiados intentos. Intenta nuevamente en unos minutos." }, { status: 429 });
     }
 
-    const reqHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    const reqHost = request.headers.get("host") ?? new URL(request.url).host;
+    // Optional first-time bootstrap only. Never promote, reactivate, reset or delete existing accounts through login.
+    const vercelAdmin = getVercelStaffAdminConfig();
+    const canBootstrap = !getConfiguredStaffHost() || isStaffHostname(reqHost);
+    if (!user && canBootstrap && vercelAdmin &&
+        constantTimeEquals(email, vercelAdmin.email) &&
+        constantTimeEquals(parsed.data.password, vercelAdmin.password)) {
+      const userId = randomUUID();
+      await db.insert(users).values({
+        id: userId, email: vercelAdmin.email, passwordHash: hashPassword(vercelAdmin.password),
+        fullName: vercelAdmin.fullName, role: "SUPER_ADMIN", staffRole: "SUPER_ADMIN",
+        isActive: true, totpEnabled: false,
+        totpSecret: sealTotpSecret(generateTotpSecret(), userId),
+      }).onConflictDoNothing();
+      [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    }
     // On the staff host only SUPER_ADMIN may authenticate; reject with the generic
     // error so credentials of other roles are never confirmed as valid.
     const staffHostDenied = isStaffHostname(reqHost) && user?.role !== "SUPER_ADMIN";
@@ -132,13 +104,14 @@ export async function POST(request: Request) {
       !user ||
       !user.isActive ||
       staffHostDenied ||
-      (!matchedVercelAdmin && !verifyPassword(parsed.data.password, user.passwordHash))
+      !verifyPassword(parsed.data.password, user.passwordHash)
     ) {
       await recordLoginFailure(rateKey);
       return NextResponse.json({ error: "Correo o contraseña incorrectos" }, { status: 401 });
     }
 
     await clearLoginFailures(rateKey);
+    await clearLoginFailures(accountKey);
 
     if (user.tenantId) {
       const [tenant] = await db
@@ -155,8 +128,9 @@ export async function POST(request: Request) {
     }
 
     if (user.role === "SUPER_ADMIN") {
+      if (user.tenantId !== null || (getConfiguredStaffHost() && !isStaffHostname(reqHost))) return NextResponse.json({ error: "Acceso Staff no permitido" }, { status: 403 });
       if (user.totpEnabled && user.totpSecret) {
-        const challenge = await signTwoFactorChallenge(user.id, user.email);
+        const challenge = await signTwoFactorChallenge(user.id, user.email, bindTwoFactorCredentials(user.passwordHash, user.totpSecret));
         const res = NextResponse.json({
           status: "REQUIRES_2FA",
           email: user.email,
@@ -170,14 +144,15 @@ export async function POST(request: Request) {
       let secret = user.totpSecret ? openTotpSecret(user.totpSecret, user.id) : null;
       if (!secret) {
         secret = generateTotpSecret();
+        user.totpSecret = sealTotpSecret(secret, user.id);
         await db
           .update(users)
-          .set({ totpSecret: sealTotpSecret(secret, user.id), updatedAt: new Date() })
+          .set({ totpSecret: user.totpSecret, updatedAt: new Date() })
           .where(eq(users.id, user.id));
       }
       const otpauthUri = buildTotpUri(secret, user.email);
       const qrDataUrl = await QRCode.toDataURL(otpauthUri, { width: 220, margin: 1 });
-      const challenge = await signTwoFactorChallenge(user.id, user.email);
+      const challenge = await signTwoFactorChallenge(user.id, user.email, bindTwoFactorCredentials(user.passwordHash, user.totpSecret));
       const res = NextResponse.json({
         status: "SETUP_2FA",
         email: user.email,
@@ -198,23 +173,27 @@ export async function POST(request: Request) {
     });
 
     const decoded = await verifySessionToken(token);
-    if (decoded?.jti) {
-      await recordUserSession({
-        jti: decoded.jti,
-        userId: user.id,
-        request,
-        exp: decoded.exp,
+    if (!decoded?.jti || !decoded.exp) throw new Error("Invalid session");
+    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim().slice(0, 64) ||
+      request.headers.get("x-real-ip")?.trim().slice(0, 64) || null;
+    // Serialize issuance with password updates. A login that verified an old
+    // credential cannot register a fresh session after a reset.
+    const saved = await db.transaction(async tx => {
+      if (user.tenantId) {
+        const [tenant] = await tx.select({ status: tenants.status }).from(tenants).where(eq(tenants.id, user.tenantId)).for("share");
+        if (tenant?.status !== "ACTIVE") return false;
+      }
+      const [current] = await tx.select().from(users).where(eq(users.id, user.id)).for("update");
+      if (!current?.isActive || current.role !== user.role || current.tenantId !== user.tenantId ||
+          current.email !== user.email || current.passwordHash !== user.passwordHash) return false;
+      await tx.insert(userSessions).values({
+        jti: decoded.jti!, userId: current.id, expiresAt: new Date(decoded.exp! * 1000),
+        ipAddress: ip, userAgent: request.headers.get("user-agent")?.slice(0,400) || null,
       });
-    }
-
-    const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      request.headers.get("x-real-ip")?.trim() ||
-      null;
-    await db
-      .update(users)
-      .set({ lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date() })
-      .where(eq(users.id, user.id));
+      await tx.update(users).set({ lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date() }).where(eq(users.id, current.id));
+      return true;
+    });
+    if (!saved) return NextResponse.json({ error: "Inicia sesión nuevamente" }, { status: 401 });
 
     await recordAuditLog({
       tenantId: user.tenantId,

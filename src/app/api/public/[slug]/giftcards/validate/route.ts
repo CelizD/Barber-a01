@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { z } from "zod";
 import { GiftCardError, validateGiftCardByTenantSlug } from "@/modules/giftcards/service";
 
@@ -13,6 +14,8 @@ export async function POST(
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const limited = await limitPublicMutation(request, "giftcard", 40);
+    if (limited) return limited;
     const { slug } = await context.params;
     const body = await request.json();
     const parsed = validateSchema.safeParse(body);

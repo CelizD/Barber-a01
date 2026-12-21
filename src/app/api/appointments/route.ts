@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barbers, clients, services } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "agenda");
   if ("error" in auth) return auth.error;
 
   const { session } = auth;
@@ -34,8 +34,8 @@ export async function GET() {
       barberId: barbers.id,
       barberName: barbers.displayName,
       clientId: clients.id,
-      clientName: clients.fullName,
-      clientPhone: clients.phone,
+      clientName: sql<string>`coalesce(${appointments.bookingContactName}, ${clients.fullName})`,
+      clientPhone: sql<string>`coalesce(${appointments.bookingContactPhone}, ${clients.phone})`,
       clientFrequent: clients.isFrequent,
       serviceId: services.id,
       serviceName: services.name,

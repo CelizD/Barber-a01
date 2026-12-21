@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -18,6 +19,8 @@ const signupSchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const limited = await limitPublicMutation(request, "client-signup", 15);
+    if (limited) return limited;
     const body = await request.json();
     const parsed = signupSchema.safeParse(body);
     if (!parsed.success) {

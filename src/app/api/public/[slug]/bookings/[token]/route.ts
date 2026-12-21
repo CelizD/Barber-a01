@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and,eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
@@ -33,13 +33,13 @@ export async function GET(
       serviceId: appointments.serviceId,
       barberName: barbers.displayName,
       serviceName: services.name,
-      clientName: clients.fullName,
+      clientName: sql<string>`coalesce(${appointments.bookingContactName}, ${clients.fullName})`,
     })
     .from(appointments)
     .innerJoin(tenants,eq(appointments.tenantId,tenants.id))
-    .innerJoin(barbers, eq(appointments.barberId, barbers.id))
-    .innerJoin(services, eq(appointments.serviceId, services.id))
-    .innerJoin(clients, eq(appointments.clientId, clients.id))
+    .innerJoin(barbers, and(eq(appointments.barberId, barbers.id), eq(appointments.tenantId, barbers.tenantId)))
+    .innerJoin(services, and(eq(appointments.serviceId, services.id), eq(appointments.tenantId, services.tenantId)))
+    .innerJoin(clients, and(eq(appointments.clientId, clients.id), eq(appointments.tenantId, clients.tenantId)))
     .where(and(eq(appointments.manageToken,token),eq(tenants.slug,slug)))
     .limit(1);
 
@@ -63,7 +63,7 @@ export async function PATCH(
 
     if (parsed.data.action === "cancel") {
       const updated = await cancelBookingByToken(token,slug);
-      return NextResponse.json({ booking: updated });
+      return NextResponse.json({ booking: { id: updated.id, status: updated.status, startsAt: updated.startsAt, endsAt: updated.endsAt } });
     }
 
     const updated = await rescheduleBookingByToken({
@@ -71,7 +71,7 @@ export async function PATCH(
       tenantSlug:slug,
       newStartsAtIso: parsed.data.newStartsAtIso,
     });
-    return NextResponse.json({ booking: updated });
+    return NextResponse.json({ booking: { id: updated.id, status: updated.status, startsAt: updated.startsAt, endsAt: updated.endsAt } });
   } catch (err) {
     if (err instanceof BookingConflictError) {
       return NextResponse.json({ error: err.message }, { status: 409 });

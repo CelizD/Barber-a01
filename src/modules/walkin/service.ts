@@ -101,7 +101,7 @@ export async function getTenantWalkInQueue(tenantId: string): Promise<{
         calledAt: walkinQueueEntries.calledAt,
       })
       .from(walkinQueueEntries)
-      .innerJoin(services, eq(walkinQueueEntries.serviceId, services.id))
+      .innerJoin(services, and(eq(walkinQueueEntries.serviceId, services.id), eq(walkinQueueEntries.tenantId, services.tenantId)))
       .where(
         and(
           eq(walkinQueueEntries.tenantId, tenantId),
@@ -349,9 +349,10 @@ export async function callNextWalkIn(params: {
       assignedBarberId: assignedBarber.id,
       calledAt: new Date(),
     })
-    .where(eq(walkinQueueEntries.id, nextEntry.id))
+    .where(and(eq(walkinQueueEntries.id, nextEntry.id), eq(walkinQueueEntries.tenantId, params.tenantId), eq(walkinQueueEntries.status, "WAITING")))
     .returning();
 
+  if (!updated) throw new WalkInError("La fila cambió; actualiza e intenta nuevamente");
   await dispatchNotification({
     tenantId: params.tenantId,
     channel: "WHATSAPP",

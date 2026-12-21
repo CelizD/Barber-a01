@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { z } from "zod";
-import { submitReviewByToken } from "@/modules/reviews/service";
+import { ReviewError, submitReviewByToken } from "@/modules/reviews/service";
 
 const reviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
@@ -12,7 +13,9 @@ export async function POST(
   context: { params: Promise<{ slug: string; token: string }> },
 ) {
   try {
-    const { token } = await context.params;
+    const limited = await limitPublicMutation(request, "review", 30);
+    if (limited) return limited;
+    const { token, slug } = await context.params;
     const body = await request.json();
     const parsed = reviewSchema.safeParse(body);
     if (!parsed.success) {
@@ -21,13 +24,14 @@ export async function POST(
 
     const review = await submitReviewByToken({
       reviewToken: token,
+      tenantSlug: slug,
       rating: parsed.data.rating,
       comment: parsed.data.comment ?? null,
     });
 
-    return NextResponse.json({ review }, { status: 201 });
+    return NextResponse.json({ review: { id: review.id, rating: review.rating, comment: review.comment } }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "No fue posible registrar la reseña";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (err instanceof ReviewError) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "No fue posible registrar la reseña" }, { status: 500 });
   }
 }

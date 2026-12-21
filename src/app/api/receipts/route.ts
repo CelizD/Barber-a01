@@ -22,7 +22,7 @@ const issueReceiptSchema = z.object({
 });
 
 export async function GET() {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "receipts");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
@@ -33,7 +33,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireRole(["OWNER", "RECEPTIONIST"]);
+  const auth = await requireRole(["OWNER", "RECEPTIONIST"], "receipts");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });

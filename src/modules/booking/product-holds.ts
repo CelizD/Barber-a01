@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { appointments, bookingProductHoldItems, bookingProductHolds, inventoryMovements, inventoryProducts, tenants } from "@/db/schema";
+import { appointments, bookingProductHoldItems, bookingProductHolds, inventoryMovements, inventoryProducts, posSaleItems, posSales, tenants } from "@/db/schema";
 import { normalizeProductQuote, productQuoteSchema, ProductQuoteError } from "./product-quote";
 
 const inputSchema = productQuoteSchema.extend({
@@ -39,10 +39,18 @@ export async function reserveBookingProducts(slug: string, manageToken: string, 
     }
     const now = new Date();
     if (!["PENDING", "CONFIRMED"].includes(appointment.status) || appointment.startsAt <= now) throw new ProductQuoteError("Cita no disponible para reservar productos", 409);
-    const [current] = await tx.select().from(bookingProductHolds).where(and(eq(bookingProductHolds.appointmentId, appointment.id), eq(bookingProductHolds.state, "HELD"))).for("update");
+    const [current] = await tx.select().from(bookingProductHolds).where(and(eq(bookingProductHolds.appointmentId, appointment.id), inArray(bookingProductHolds.state, ["HELD", "CHECKOUT"]))).for("update");
     if (current) {
-      if (current.expiresAt > now) throw new ProductQuoteError("Ya existe una selección reservada para esta cita", 409);
-      await releaseLocked(tx, current);
+      if (current.state === "CHECKOUT") {
+        const [sale] = await tx.select({ status: posSales.paymentStatus }).from(posSales)
+          .where(and(eq(posSales.id, current.saleId!), eq(posSales.tenantId, shop.id)));
+        if (sale?.status !== "CANCELLED") throw new ProductQuoteError("Ya existe una selección reservada para esta cita", 409);
+        // Existing verified POS cancellation has already restored stock.
+        await tx.update(bookingProductHolds).set({ state: "CLOSED" }).where(eq(bookingProductHolds.id, current.id));
+      } else {
+        if (current.expiresAt > now) throw new ProductQuoteError("Ya existe una selección reservada para esta cita", 409);
+        await releaseLocked(tx, current);
+      }
     }
     const products = await tx.select().from(inventoryProducts).where(and(
       eq(inventoryProducts.tenantId, shop.id), eq(inventoryProducts.isActive, true),
@@ -71,6 +79,7 @@ export async function reserveBookingProducts(slug: string, manageToken: string, 
 }
 
 async function releaseLocked(tx: Tx, hold: typeof bookingProductHolds.$inferSelect) {
+  if (hold.state !== "HELD" || hold.saleId) throw new Error("Checkout inventory cannot be automatically released");
   const lines = await tx.select().from(bookingProductHoldItems).where(eq(bookingProductHoldItems.holdId, hold.id)).orderBy(asc(bookingProductHoldItems.productId));
   for (const line of lines) {
     const [product] = await tx.select().from(inventoryProducts).where(and(eq(inventoryProducts.id, line.productId), eq(inventoryProducts.tenantId, hold.tenantId))).for("update");
@@ -98,4 +107,65 @@ export async function releaseExpiredBookingProductHolds(now = new Date()) {
     if (changed) released++;
   }
   return released;
+}
+
+
+/**
+ * Internal staging only. Create a standalone pending POS sale using stock already
+ * deducted by the hold. An external checkout must never be requested before the
+ * transaction commits. No URL or provider request is created here.
+ */
+export async function stageBookingProductCheckout(slug: string, manageToken: string, holdId: string) {
+  if (!z.string().uuid().safeParse(holdId).success) throw new ProductQuoteError("Reserva inválida", 400);
+  return db.transaction(async tx => {
+    const [shop] = await tx.select().from(tenants)
+      .where(and(eq(tenants.slug, slug), eq(tenants.status, "ACTIVE"))).for("update");
+    if (!shop) throw new ProductQuoteError("Barbería no disponible", 404);
+    const [appointment] = await tx.select().from(appointments)
+      .where(and(eq(appointments.tenantId, shop.id), eq(appointments.manageToken, manageToken))).for("update");
+    if (!appointment) throw new ProductQuoteError("Cita no disponible", 404);
+    const [hold] = await tx.select().from(bookingProductHolds)
+      .where(and(eq(bookingProductHolds.id, holdId), eq(bookingProductHolds.tenantId, shop.id), eq(bookingProductHolds.appointmentId, appointment.id))).for("update");
+    if (!hold) throw new ProductQuoteError("Reserva no disponible", 404);
+    // Replays return the durable ID, not permission to call the provider again.
+    if (hold.state === "CHECKOUT" && hold.saleId) return { saleId: hold.saleId, created: false };
+    const now = new Date();
+    if (hold.state !== "HELD" || hold.expiresAt <= now || !["PENDING", "CONFIRMED"].includes(appointment.status) || appointment.startsAt <= now) {
+      throw new ProductQuoteError("La reserva ya no admite pago", 409);
+    }
+    if (shop.currency.toUpperCase() !== hold.currency) throw new ProductQuoteError("La moneda cambió; vuelve a cotizar", 409);
+    const lines = await tx.select().from(bookingProductHoldItems).where(eq(bookingProductHoldItems.holdId, hold.id));
+    if (lines.length) {
+      const scopedProducts = await tx.select({ id: inventoryProducts.id }).from(inventoryProducts)
+        .where(and(eq(inventoryProducts.tenantId, shop.id), inArray(inventoryProducts.id, lines.map(line => line.productId))));
+      if (scopedProducts.length !== lines.length) throw new ProductQuoteError("Reserva inconsistente", 409);
+    }
+    if (!lines.length || lines.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0) !== hold.totalCents) throw new ProductQuoteError("Reserva inconsistente", 409);
+    // Never assign appointmentId on the sale: the service, deposit, commissions
+    // and loyalty visit are independent of the product purchase.
+    const [sale] = await tx.insert(posSales).values({
+      tenantId: shop.id, branchId: appointment.branchId, clientId: appointment.clientId,
+      paymentMethod: "PAYMENT_LINK", paymentStatus: "PENDING_LINK",
+      productsSubtotalCents: hold.totalCents, totalCents: hold.totalCents,
+      notes: "Productos de reserva online " + hold.id,
+    }).returning({ id: posSales.id });
+    await tx.insert(posSaleItems).values(lines.map(line => ({
+      tenantId: shop.id, saleId: sale.id, productId: line.productId,
+      productNameSnapshot: line.productName, quantity: line.quantity,
+      unitPriceCents: line.unitPriceCents, lineTotalCents: line.unitPriceCents * line.quantity,
+    })));
+    // Transfer the original allocation to the sale journal. Existing verified POS
+    // cancellation can now reconcile each original SALE movement and restore it once.
+    for (const line of lines) {
+      const moved = await tx.update(inventoryMovements).set({ type: "SALE", saleId: sale.id })
+        .where(and(eq(inventoryMovements.tenantId, shop.id), eq(inventoryMovements.productId, line.productId),
+          eq(inventoryMovements.type, "ADJUSTMENT"), eq(inventoryMovements.reason, "Reserva temporal " + hold.id),
+          eq(inventoryMovements.quantityDelta, -line.quantity), isNull(inventoryMovements.saleId)))
+        .returning({ id: inventoryMovements.id });
+      if (moved.length !== 1) throw new ProductQuoteError("Movimiento de reserva inconsistente", 409);
+    }
+    // No additional stock deduction: the hold is the only inventory allocation.
+    await tx.update(bookingProductHolds).set({ state: "CHECKOUT", saleId: sale.id, checkoutStatus: "READY" }).where(eq(bookingProductHolds.id, hold.id));
+    return { saleId: sale.id, created: true };
+  });
 }

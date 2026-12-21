@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import QRCode from "qrcode";
@@ -26,7 +27,7 @@ const input = z.discriminatedUnion("action", [
   }),
 ]);
 export async function POST(req: Request) {
-  if (req.headers.get("origin") !== new URL(req.url).origin)
+  if (!hasSameRequestOrigin(req))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const a = await requireRole(["CLIENT"]);
   if ("error" in a) return a.error;

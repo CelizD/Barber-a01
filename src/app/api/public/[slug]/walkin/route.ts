@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -54,6 +55,8 @@ export async function POST(
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const limited = await limitPublicMutation(request, "walkin", 30);
+    if (limited) return limited;
     const { slug } = await context.params;
     const body = await request.json();
     const parsed = joinSchema.safeParse(body);

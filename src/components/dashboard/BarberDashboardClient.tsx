@@ -1,11 +1,13 @@
 "use client";
 
+import type { TenantPermission } from "@/lib/security/tenant-permissions";
 import { useState } from "react";
 import { CalendarOff, Star } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { BarberRankingRow } from "@/modules/reviews/service";
 
 interface Props {
+  permissions: TenantPermission[];
   barber: {
     id: string;
     displayName: string;
@@ -30,6 +32,7 @@ interface Props {
 
 export function BarberDashboardClient({
   barber,
+  permissions,
   currency,
   locale,
   initialAppointments,
@@ -50,7 +53,7 @@ export function BarberDashboardClient({
     if (res.ok) {
       setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
       setMessage(`Cita marcada como ${status}.`);
-    }
+    } else setMessage("No fue posible actualizar la cita. Comprueba tus permisos.");
   }
 
   async function createAllDayBlock(e: React.FormEvent) {
@@ -66,12 +69,12 @@ export function BarberDashboardClient({
     if (res.ok) {
       setBlockDate("");
       setMessage("Bloqueo de agenda registrado correctamente.");
-    }
+    } else setMessage("No fue posible bloquear la agenda. Comprueba tus permisos.");
   }
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      {permissions.includes("earnings") && <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="surface-card rounded-lg p-5">
           <p className="text-xs text-[#a19d94]">Posición en Ranking</p>
           <p className="font-serif text-3xl font-semibold text-[#c9a45c] mt-1">
@@ -101,7 +104,8 @@ export function BarberDashboardClient({
             {formatCurrency(ranking?.tipsCents ?? 0, currency, locale)}
           </p>
         </div>
-      </div>
+      </div>}
+      {!permissions.some(p => ["agenda", "earnings", "blocks"].includes(p)) && <p className="surface-card rounded-xl p-5">No tienes módulos del panel habilitados. Consulta al propietario.</p>}
 
       {message && (
         <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a]">
@@ -110,7 +114,7 @@ export function BarberDashboardClient({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-8 surface-card rounded-xl overflow-hidden">
+        {permissions.includes("agenda") && <section className="lg:col-span-8 surface-card rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-white/[0.08]">
             <h2 className="font-serif text-xl font-semibold">Mi Agenda Personal</h2>
           </div>
@@ -145,9 +149,9 @@ export function BarberDashboardClient({
               </div>
             ))}
           </div>
-        </section>
+        </section>}
 
-        <form onSubmit={createAllDayBlock} className="lg:col-span-4 surface-card rounded-xl p-6 space-y-4 h-fit">
+        {permissions.includes("blocks") && <form onSubmit={createAllDayBlock} className="lg:col-span-4 surface-card rounded-xl p-6 space-y-4 h-fit">
           <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
             <CalendarOff className="h-4 w-4 text-[#c9a45c]" />
             Bloquear día libre
@@ -175,7 +179,7 @@ export function BarberDashboardClient({
           <button type="submit" className="btn-gold w-full py-2.5 rounded-md text-sm">
             Guardar bloqueo
           </button>
-        </form>
+        </form>}
       </div>
     </div>
   );

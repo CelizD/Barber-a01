@@ -1,3 +1,4 @@
+import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -13,7 +14,7 @@ const schema = z.object({
   expiryDays: z.number().int().min(0).max(3650),
 });
 export async function PUT(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!hasSameRequestOrigin(request))
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;

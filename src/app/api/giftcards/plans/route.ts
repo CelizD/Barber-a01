@@ -1,3 +1,4 @@
+import { CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -47,6 +48,7 @@ export async function POST(request: Request) {
     const overview = await listGiftCardOverview(auth.session.tenantId);
     return NextResponse.json({ plan, overview }, { status: 201 });
   } catch (err) {
+    if (err instanceof CommercialFeatureError) return NextResponse.json({ error: err.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
@@ -77,6 +79,7 @@ export async function PATCH(request: Request) {
     const overview = await listGiftCardOverview(auth.session.tenantId);
     return NextResponse.json({ overview });
   } catch (err) {
+    if (err instanceof CommercialFeatureError) return NextResponse.json({ error: err.message, code: "PLAN_FEATURE_LOCKED" }, { status: 403 });
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }

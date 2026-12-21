@@ -1,3 +1,4 @@
+import { catalogEntitlements } from "@/modules/billing/commercial-catalog";
 import Link from "next/link";
 import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { asc, eq } from "drizzle-orm";
@@ -63,7 +64,7 @@ export default async function RegistroPage(props: {
             maxBranches: p.maxBranches,
             maxReceptionists: p.maxReceptionists,
             photoStorageGb: p.photoStorageGb,
-            features: p.featuresJson,
+            entitlements: catalogEntitlements(p),
           }))}
           trialDays={settings?.defaultTrialDays ?? DEFAULT_TRIAL_DAYS}
           locale={settings?.defaultLocale ?? "es-MX"}

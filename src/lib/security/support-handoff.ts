@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { z } from "zod";
+import { requestOrigin } from "@/lib/security/browser-request";
 import { getJwtSecretString } from "@/lib/auth/jwt";
 
 export const HANDOFF_SECONDS = 60;
@@ -23,7 +24,7 @@ export function supportOrigins() {
 }
 
 export function requestMatches(request: Request, destination: string, source: string): boolean {
-  return new URL(request.url).origin === destination && request.headers.get("origin") === source;
+  return requestOrigin(request) === destination && request.headers.get("origin") === source;
 }
 
 export const isJson = (request: Request) =>

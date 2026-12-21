@@ -23,6 +23,9 @@ export interface CheckoutLinkInput {
   referenceId: string;
   successUrl?: string;
   cancelUrl?: string;
+  /** A durable checkout claim may require this exact connected account.
+   * Never fall back to the global provider or sandbox for that claim. */
+  requiredAccount?: { id: string; provider: "stripe" | "mercadopago" };
 }
 
 export interface CheckoutLinkResult {
@@ -70,6 +73,13 @@ export async function createCheckoutLink(
           503,
         );
     }
+  }
+
+  if (input.requiredAccount &&
+    (input.referenceType === "saas_invoice" || !input.tenantId ||
+      provider !== input.requiredAccount.provider ||
+      providerAccountId !== input.requiredAccount.id)) {
+    throw new PaymentReconciliationError("La cuenta de cobro vinculada no está disponible", 503);
   }
 
   if (provider === "sandbox") {

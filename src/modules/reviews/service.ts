@@ -5,6 +5,8 @@ import {
   barbers,
   clients,
   reviews,
+  tenants,
+  services,
   type ModerationStatus,
 } from "@/db/schema";
 import { recordAuditLog } from "@/lib/audit";
@@ -116,52 +118,37 @@ export async function getBarberRankings(params: {
   return rows;
 }
 
+export class ReviewError extends Error {
+  constructor(message: string, public status = 400) { super(message); }
+}
+
 export async function submitReviewByToken(params: {
   reviewToken: string;
+  tenantSlug: string;
   rating: number;
   comment?: string | null;
 }) {
   if (params.rating < 1 || params.rating > 5 || !Number.isInteger(params.rating)) {
-    throw new Error("La calificación debe ser un entero entre 1 y 5");
+    throw new ReviewError("La calificación debe ser un entero entre 1 y 5");
   }
-
-  const [appt] = await db
-    .select()
-    .from(appointments)
-    .where(eq(appointments.reviewToken, params.reviewToken))
-    .limit(1);
-
-  if (!appt) {
-    throw new Error("Enlace de calificación inválido");
-  }
-  if (appt.status !== "COMPLETED") {
-    throw new Error("Solo puedes calificar citas completadas");
-  }
-
-  const existing = await db
-    .select({ id: reviews.id })
-    .from(reviews)
-    .where(eq(reviews.appointmentId, appt.id))
-    .limit(1);
-
-  if (existing.length > 0) {
-    throw new Error("Esta cita ya fue calificada");
-  }
-
-  const [created] = await db
-    .insert(reviews)
-    .values({
-      tenantId: appt.tenantId,
-      appointmentId: appt.id,
-      barberId: appt.barberId,
-      clientId: appt.clientId,
-      rating: params.rating,
-      comment: params.comment?.trim() || null,
-      moderationStatus: "PUBLISHED",
-    })
-    .returning();
-
-  return created;
+  return db.transaction(async tx => {
+    const [appt] = await tx.select({ appointment: appointments }).from(appointments)
+      .innerJoin(tenants, and(eq(tenants.id, appointments.tenantId), eq(tenants.status, "ACTIVE")))
+      .innerJoin(barbers, and(eq(barbers.id, appointments.barberId), eq(barbers.tenantId, appointments.tenantId)))
+      .innerJoin(clients, and(eq(clients.id, appointments.clientId), eq(clients.tenantId, appointments.tenantId)))
+      .innerJoin(services, and(eq(services.id, appointments.serviceId), eq(services.tenantId, appointments.tenantId)))
+      .where(and(eq(appointments.reviewToken, params.reviewToken), eq(tenants.slug, params.tenantSlug)))
+      .limit(1).for("update", { of: appointments });
+    if (!appt) throw new ReviewError("Enlace de calificación inválido", 404);
+    if (appt.appointment.status !== "COMPLETED") throw new ReviewError("Solo puedes calificar citas completadas");
+    const a = appt.appointment;
+    const [created] = await tx.insert(reviews).values({
+      tenantId: a.tenantId, appointmentId: a.id, barberId: a.barberId, clientId: a.clientId,
+      rating: params.rating, comment: params.comment?.trim() || null, moderationStatus: "PUBLISHED",
+    }).onConflictDoNothing({ target: reviews.appointmentId }).returning();
+    if (!created) throw new ReviewError("Esta cita ya fue calificada", 409);
+    return created;
+  });
 }
 
 export async function moderateReview(params: {
@@ -208,8 +195,8 @@ export async function listTenantReviews(tenantId: string) {
       clientName: clients.fullName,
     })
     .from(reviews)
-    .innerJoin(barbers, eq(reviews.barberId, barbers.id))
-    .innerJoin(clients, eq(reviews.clientId, clients.id))
+    .innerJoin(barbers, and(eq(reviews.barberId, barbers.id), eq(reviews.tenantId, barbers.tenantId)))
+    .innerJoin(clients, and(eq(reviews.clientId, clients.id), eq(reviews.tenantId, clients.tenantId)))
     .where(eq(reviews.tenantId, tenantId))
     .orderBy(desc(reviews.createdAt))
     .limit(50);

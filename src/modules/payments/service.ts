@@ -202,7 +202,7 @@ async function record(
     });
   });
 }
-async function restoreSale(tx: Tx, s: NonNullable<Subject["sale"]>, actor: Actor) {
+export async function restoreSale(tx: Tx, s: NonNullable<Subject["sale"]>, actor: { actorUserId: string | null }) {
   const items = await tx
     .select()
     .from(posSaleItems)

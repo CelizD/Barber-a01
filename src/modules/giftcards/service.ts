@@ -1,3 +1,4 @@
+import { assertCommercialFeature } from "@/modules/billing/commercial-access";
 import { randomBytes } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -161,7 +162,7 @@ export async function validateGiftCardByTenantId(params: {
       serviceName: services.name,
     })
     .from(giftCards)
-    .leftJoin(services, eq(services.id, giftCards.serviceId))
+    .leftJoin(services, and(eq(services.id, giftCards.serviceId), eq(giftCards.tenantId, services.tenantId)))
     .where(and(eq(giftCards.tenantId, params.tenantId), eq(giftCards.code, normalized)))
     .limit(1);
 
@@ -310,6 +311,7 @@ export async function createPackagePlan(params: {
   priceCents: number;
   validityDays?: number;
 }) {
+  await assertCommercialFeature(params.tenantId, "giftcards");
   if (params.totalCredits < 1 || params.totalCredits > 100) {
     throw new GiftCardError("Los usos del paquete deben estar entre 1 y 100");
   }
@@ -348,6 +350,7 @@ export async function togglePackagePlan(params: {
   planId: string;
   isActive: boolean;
 }) {
+  if (params.isActive) await assertCommercialFeature(params.tenantId, "giftcards");
   const [updated] = await db
     .update(prepaidPackagePlans)
     .set({ isActive: params.isActive })
@@ -381,6 +384,7 @@ export async function issueGiftCard(params: {
   recipientPhone?: string | null;
   notes?: string | null;
 }) {
+  await assertCommercialFeature(params.tenantId, "giftcards");
   let title = params.title?.trim() || "";
   let initialBalanceCents = 0;
   let totalCredits = 0;
@@ -546,7 +550,7 @@ export async function listGiftCardOverview(tenantId: string): Promise<{
         serviceName: services.name,
       })
       .from(prepaidPackagePlans)
-      .leftJoin(services, eq(services.id, prepaidPackagePlans.serviceId))
+      .leftJoin(services, and(eq(services.id, prepaidPackagePlans.serviceId), eq(prepaidPackagePlans.tenantId, services.tenantId)))
       .where(eq(prepaidPackagePlans.tenantId, tenantId))
       .orderBy(desc(prepaidPackagePlans.createdAt)),
     db
@@ -555,7 +559,7 @@ export async function listGiftCardOverview(tenantId: string): Promise<{
         serviceName: services.name,
       })
       .from(giftCards)
-      .leftJoin(services, eq(services.id, giftCards.serviceId))
+      .leftJoin(services, and(eq(services.id, giftCards.serviceId), eq(giftCards.tenantId, services.tenantId)))
       .where(eq(giftCards.tenantId, tenantId))
       .orderBy(desc(giftCards.createdAt))
       .limit(100),

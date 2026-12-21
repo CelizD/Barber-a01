@@ -1,3 +1,4 @@
+import { getCommercialUsage } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -107,6 +108,7 @@ export async function GET(
           lastLoginAt: tenantUsers.find((u) => u.role === "OWNER")!.lastLoginAt?.toISOString() ?? null,
         }
       : null,
+    commercialUsage: canReadBilling ? await getCommercialUsage(id) : null,
     subscription: subscription
       ? {
           ...subscription,
