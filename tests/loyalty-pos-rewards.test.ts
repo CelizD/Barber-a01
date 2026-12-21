@@ -22,6 +22,7 @@ import {
   issuePosReward,
   quotePosReward,
 } from "@/modules/loyalty/pos";
+import { listPosRedemptions } from "@/modules/loyalty/redemption-history";
 import { createPosSale } from "@/modules/pos/service";
 import { appendEntry } from "@/modules/payments/ledger";
 import type { SessionPayload } from "@/lib/auth/jwt";
@@ -96,25 +97,21 @@ it("enforces tiers, one-time authenticated POS rewards, atomic discount, expirat
   };
   try {
     await configureProgram(a.id, owner.id, config);
-    await db
-      .insert(clientEmailVerifications)
-      .values({
-        userId: user.id,
-        email: user.email,
-        nonce: randomUUID(),
-        sentAt: new Date(),
-        expiresAt: new Date(Date.now() + 60000),
-        verifiedAt: new Date(),
-      });
-    await db
-      .insert(clientHistoryClaims)
-      .values({
-        userId: user.id,
-        tenantId: a.id,
-        clientId: c.id,
-        email: user.email,
-        status: "APPROVED",
-      });
+    await db.insert(clientEmailVerifications).values({
+      userId: user.id,
+      email: user.email,
+      nonce: randomUUID(),
+      sentAt: new Date(),
+      expiresAt: new Date(Date.now() + 60000),
+      verifiedAt: new Date(),
+    });
+    await db.insert(clientHistoryClaims).values({
+      userId: user.id,
+      tenantId: a.id,
+      clientId: c.id,
+      email: user.email,
+      status: "APPROVED",
+    });
     await enrollClient(session, a.id, c.id);
     await awardLoyaltyPoints({ ...bonus, points: 10 });
     await expect(issuePosReward(session, a.id, c.id, reward.id)).rejects.toThrow(
@@ -150,8 +147,19 @@ it("enforces tiers, one-time authenticated POS rewards, atomic discount, expirat
       "efectivo recibido",
     );
     expect(await availableBalance(db, a.id, c.id)).toBe(20);
+    expect((await listPosRedemptions(a.id)).items).toHaveLength(0);
     const [sale, retry] = await Promise.all([createPosSale(input), createPosSale(input)]);
     expect(sale.id).toBe(retry.id);
+    const history = await listPosRedemptions(a.id);
+    expect(history.items).toHaveLength(1);
+    expect(history.items[0]).toMatchObject({
+      saleId: sale.id,
+      kind: "REWARD",
+      pointsSpent: 10,
+      discountCents: 5000,
+      benefitName: "Gold discount",
+    });
+    expect((await listPosRedemptions(b.id)).items).toHaveLength(0);
     expect(sale).toMatchObject({
       loyaltyDiscountCents: 5000,
       totalCents: 15000,
@@ -191,6 +199,7 @@ it("enforces tiers, one-time authenticated POS rewards, atomic discount, expirat
       }),
     );
     expect(await availableBalance(db, a.id, c.id)).toBe(0);
+    expect((await listPosRedemptions(a.id)).items[0].refundedCents).toBe(100);
     // Fresh code loses eligibility if profile is no longer verified or it expires.
     await awardLoyaltyPoints(bonus);
     const fresh = await issuePosReward(session, a.id, c.id, reward.id);

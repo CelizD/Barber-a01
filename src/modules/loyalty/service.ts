@@ -104,6 +104,14 @@ export interface LoyaltyWallet {
   enrolled: boolean;
   program: ProgramInput | null;
   balance: number;
+  preferences: {
+    campaignOptIn: boolean;
+    birthMonth: number | null;
+    birthDay: number | null;
+  } | null;
+  notices: { id: string; kind: string; points: number; createdAt: string }[];
+  expiringPoints: number;
+  expiryNoticeDays: number;
   tier: number;
   rewards: {
     id: string;
@@ -122,7 +130,17 @@ export async function listWallets(session: SessionPayload): Promise<LoyaltyWalle
         eq(loyaltyTransactions.tenantId, rec.tenantId),
         eq(loyaltyTransactions.clientId, rec.id),
       );
-      const [[shop], [program], [membership], [balance], history, rewards] = await Promise.all([
+      const [
+        [shop],
+        [program],
+        [membership],
+        [balance],
+        history,
+        rewards,
+        preferences,
+        notices,
+        expiring,
+      ] = await Promise.all([
         db
           .select({ name: tenants.name, currency: tenants.currency })
           .from(tenants)
@@ -165,6 +183,15 @@ export async function listWallets(session: SessionPayload): Promise<LoyaltyWalle
           .where(and(eq(loyaltyRewards.tenantId, rec.tenantId), eq(loyaltyRewards.isActive, true)))
           .orderBy(loyaltyRewards.pointsRequired)
           .limit(30),
+        db.execute(
+          sql`SELECT campaign_opt_in AS "campaignOptIn",birth_month AS "birthMonth",birth_day AS "birthDay" FROM public.loyalty_enrollments WHERE tenant_id=${rec.tenantId}::uuid AND client_id=${rec.id}::uuid`,
+        ),
+        db.execute(
+          sql`SELECT id,kind,points,created_at AS "createdAt" FROM public.loyalty_automation_events WHERE tenant_id=${rec.tenantId}::uuid AND client_id=${rec.id}::uuid AND kind<>'EXPIRY' AND created_at>=now()-interval '30 days' ORDER BY created_at DESC LIMIT 20`,
+        ),
+        db.execute(
+          sql`SELECT d.days,COALESCE((SELECT sum(remaining) FROM public.loyalty_point_lots WHERE tenant_id=${rec.tenantId}::uuid AND client_id=${rec.id}::uuid AND expires_at>now() AND expires_at<=now()+make_interval(days=>d.days)),0) AS total FROM (SELECT COALESCE((SELECT expiry_notice_days FROM public.loyalty_automation_settings WHERE tenant_id=${rec.tenantId}::uuid),7) AS days) d`,
+        ),
       ]);
       return {
         tenantId: rec.tenantId,
@@ -185,6 +212,15 @@ export async function listWallets(session: SessionPayload): Promise<LoyaltyWalle
           : null,
         enrolled: !!membership,
         balance: Number(balance.total),
+        preferences: (preferences.rows[0] ?? null) as LoyaltyWallet["preferences"],
+        notices: notices.rows.map((n) => ({
+          id: String(n.id),
+          kind: String(n.kind),
+          points: Number(n.points),
+          createdAt: new Date(String(n.createdAt)).toISOString(),
+        })),
+        expiringPoints: Number(expiring.rows[0].total),
+        expiryNoticeDays: Number(expiring.rows[0].days),
         tier: loyaltyTier(Number(balance.total), program),
         history: history.map((h) => ({ ...h, createdAt: h.createdAt.toISOString() })),
         rewards,

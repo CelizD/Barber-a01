@@ -1,7 +1,27 @@
 import * as webpush from "web-push";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { pushSubscriptions, tenants } from "@/db/schema";
+import { pushSubscriptions, tenants, users } from "@/db/schema";
+
+export function allowedPushEndpoint(endpoint: string) {
+  try {
+    const u = new URL(endpoint);
+    return (
+      u.protocol === "https:" &&
+      !u.port &&
+      !u.username &&
+      !u.password &&
+      [
+        "fcm.googleapis.com",
+        "updates.push.services.mozilla.com",
+        "web.push.apple.com",
+        "wns2-rr2p.notify.windows.com",
+      ].includes(u.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface PushPayload {
   title: string;
@@ -11,7 +31,9 @@ export interface PushPayload {
 }
 
 export function getPublicVapidKey(): string | null {
-  return process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || process.env.VAPID_PUBLIC_KEY?.trim() || null;
+  return (
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || process.env.VAPID_PUBLIC_KEY?.trim() || null
+  );
 }
 
 export function isWebPushConfigured(): boolean {
@@ -39,6 +61,7 @@ export async function savePushSubscription(params: {
   auth: string;
   userAgent?: string | null;
 }) {
+  if (!allowedPushEndpoint(params.endpoint)) throw new Error("Proveedor push no permitido");
   let resolvedTenantId = params.tenantId ?? null;
   if (!resolvedTenantId && params.tenantSlug) {
     const [tenant] = await db
@@ -56,6 +79,8 @@ export async function savePushSubscription(params: {
     .limit(1);
 
   if (existing) {
+    if (existing.userId && existing.userId !== params.userId)
+      throw new Error("Suscripción no disponible");
     const [updated] = await db
       .update(pushSubscriptions)
       .set({
@@ -67,8 +92,16 @@ export async function savePushSubscription(params: {
         userAgent: params.userAgent?.slice(0, 240) ?? existing.userAgent,
         updatedAt: new Date(),
       })
-      .where(eq(pushSubscriptions.id, existing.id))
+      .where(
+        and(
+          eq(pushSubscriptions.id, existing.id),
+          params.userId
+            ? or(isNull(pushSubscriptions.userId), eq(pushSubscriptions.userId, params.userId))
+            : isNull(pushSubscriptions.userId),
+        ),
+      )
       .returning();
+    if (!updated) throw new Error("Suscripción no disponible");
     return updated;
   }
 
@@ -88,10 +121,19 @@ export async function savePushSubscription(params: {
   return created;
 }
 
-export async function removePushSubscription(endpoint: string) {
+export async function removePushSubscription(endpoint: string, actorUserId?: string | null) {
   const [deleted] = await db
     .delete(pushSubscriptions)
-    .where(eq(pushSubscriptions.endpoint, endpoint))
+    .where(
+      and(
+        eq(pushSubscriptions.endpoint, endpoint),
+        actorUserId === undefined
+          ? undefined
+          : actorUserId
+            ? or(isNull(pushSubscriptions.userId), eq(pushSubscriptions.userId, actorUserId))
+            : isNull(pushSubscriptions.userId),
+      ),
+    )
     .returning({ id: pushSubscriptions.id });
   return Boolean(deleted);
 }
@@ -113,6 +155,10 @@ export async function sendPushToSubscriptions(
   const serialized = JSON.stringify(payload);
 
   for (const sub of subs) {
+    if (!allowedPushEndpoint(sub.endpoint)) {
+      failed++;
+      continue;
+    }
     try {
       await webpush.sendNotification(
         {
@@ -123,6 +169,7 @@ export async function sendPushToSubscriptions(
           },
         },
         serialized,
+        { timeout: 5000 },
       );
       sent += 1;
     } catch (err) {
@@ -157,17 +204,21 @@ export async function notifyTenantStaffOnNewBooking(params: {
   startsAtIso: string;
 }) {
   const subs = await db
-    .select()
+    .select({ sub: pushSubscriptions })
     .from(pushSubscriptions)
+    .innerJoin(users, eq(users.id, pushSubscriptions.userId))
     .where(
       and(
         eq(pushSubscriptions.tenantId, params.tenantId),
-        isNotNull(pushSubscriptions.userId),
+        eq(users.tenantId, params.tenantId),
+        eq(users.isActive, true),
+        inArray(users.role, ["OWNER", "RECEPTIONIST", "BARBER"]),
       ),
-    );
+    )
+    .then((rows) => rows.map((r) => r.sub));
 
   if (subs.length === 0) {
-    return { sent: 0, failed: 0, mode: isWebPushConfigured() ? "live" : "sandbox" as const };
+    return { sent: 0, failed: 0, mode: isWebPushConfigured() ? "live" : ("sandbox" as const) };
   }
 
   const timeLabel = new Date(params.startsAtIso).toLocaleTimeString("es-MX", {
@@ -181,4 +232,31 @@ export async function notifyTenantStaffOnNewBooking(params: {
     url: "/dashboard",
     tag: `booking-${params.tenantId}`,
   });
+}
+
+// Marketing delivery: only explicit provider throttling is safe to retry.
+export async function sendCampaignPush(
+  sub: typeof pushSubscriptions.$inferSelect,
+  payload: PushPayload,
+) {
+  if (!allowedPushEndpoint(sub.endpoint)) return "SKIPPED" as const;
+  if (!configureVapidIfReady()) return "FAILED" as const;
+  try {
+    await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      JSON.stringify(payload),
+      { timeout: 5000, TTL: 3600 },
+    );
+    return "ACCEPTED" as const;
+  } catch (err) {
+    const code = err && typeof err === "object" && "statusCode" in err ? Number(err.statusCode) : 0;
+    if (code === 404 || code === 410) {
+      await db
+        .delete(pushSubscriptions)
+        .where(and(eq(pushSubscriptions.id, sub.id), eq(pushSubscriptions.endpoint, sub.endpoint)));
+      return "SKIPPED" as const;
+    }
+    if (code === 429) return "RETRY" as const;
+    return code === 0 || code === 408 || code >= 500 ? ("UNCERTAIN" as const) : ("FAILED" as const);
+  }
 }

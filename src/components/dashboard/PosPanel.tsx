@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LoyaltyQrScanner } from "./LoyaltyQrScanner";
+import { LoyaltyRedemptionHistory } from "./LoyaltyRedemptionHistory";
+import { normalizeRedemptionCode } from "@/modules/loyalty/qr";
 import { Banknote, CreditCard, Delete, Link2, Plus, Receipt, ShoppingCart, Trash2, Vault } from "lucide-react";
 import type { DailyCashSummary } from "@/modules/pos/service";
 import type { ProductWithAlert } from "@/modules/inventory/service";
@@ -89,8 +92,11 @@ export function PosPanel({
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "PAYMENT_LINK">("CASH");
   const [voucherCode, setVoucherCode] = useState("");
   const [loyaltyToken,setLoyaltyToken]=useState("");
-  const [loyaltyQuote,setLoyaltyQuote]=useState<{key:string;discountCents:number;rewardName:string;pointsRequired:number}|null>(null);
+  const [loyaltyQuote,setLoyaltyQuote]=useState<{key:string;discountCents:number;rewardName:string;pointsRequired:number;expiresAt:string;kind:string}|null>(null);
   const [validatingLoyalty,setValidatingLoyalty]=useState(false);
+  const [quoteExpired,setQuoteExpired]=useState(false);
+  const [historyVersion,setHistoryVersion]=useState(0);
+  useEffect(()=>{if(!loyaltyQuote)return;const ms=Math.max(0,Date.parse(loyaltyQuote.expiresAt)-Date.now());const t=setTimeout(()=>setQuoteExpired(true),ms);return()=>clearTimeout(t);},[loyaltyQuote]);
   const [voucherPreview, setVoucherPreview] = useState<{
     code: string;
     title: string;
@@ -159,7 +165,7 @@ export function PosPanel({
   const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, selectedAppointment?.serviceId, targetForVoucher]);
   const activeVoucher = voucherPreview?.quoteKey === quoteKey ? voucherPreview : null;
   const loyaltyKey=JSON.stringify([loyaltyToken.trim(),appointmentId,clientId,serviceCents,paymentMethod,voucherCode]);
-  const activeLoyalty=loyaltyQuote?.key===loyaltyKey&&!voucherCode.trim()&&deposit===0&&paymentMethod!=="PAYMENT_LINK"?loyaltyQuote:null;
+  const activeLoyalty=loyaltyQuote?.key===loyaltyKey&&!quoteExpired&&!voucherCode.trim()&&deposit===0&&paymentMethod!=="PAYMENT_LINK"?loyaltyQuote:null;
   const discount = (activeVoucher?.discountCents ?? 0)+(activeLoyalty?.discountCents??0);
   const total = Math.max(0, gross - deposit - discount);
   const received = cashReceived === "" && total === 0 ? 0 : parsePosAmount(cashReceived);
@@ -224,10 +230,11 @@ export function PosPanel({
   }
 
   async function validateLoyalty(){
+    if(!normalizeRedemptionCode(loyaltyToken)){setFeedback("Solicita un QR de canje BT- o BC-, no la tarjeta Wallet.");return;}
     if(!loyaltyToken.trim()||!serviceCents||deposit>0||voucherCode.trim()||paymentMethod==="PAYMENT_LINK"||validatingLoyalty)return;
     setValidatingLoyalty(true);setLoyaltyQuote(null);setFeedback(null);setCashReceived("");
     try{const r=await fetch("/api/pos/loyalty",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:loyaltyToken.trim(),appointmentId:appointmentId||null,clientId:appointmentId?null:clientId||null,serviceSubtotalCents:serviceCents})});
-      const data=await r.json();if(!r.ok){setFeedback(data.error??"No fue posible validar código");return;}setLoyaltyQuote({...data,key:loyaltyKey});setCashReceived("");
+      const data=await r.json();if(!r.ok){setFeedback(data.error??"No fue posible validar código");return;}setQuoteExpired(Date.parse(data.expiresAt)<=Date.now());setLoyaltyQuote({...data,key:loyaltyKey});setCashReceived("");
     }catch{setFeedback("Error al validar recompensa");}finally{setValidatingLoyalty(false);}
   }
   async function handleCheckout(e: React.FormEvent) {
@@ -281,7 +288,7 @@ export function PosPanel({
       setTipAmount("0");
       setCashReceived("");
       setVoucherCode("");
-      setLoyaltyToken("");setLoyaltyQuote(null);
+      setLoyaltyToken("");setLoyaltyQuote(null);setHistoryVersion(v=>v+1);
       setVoucherPreview(null);
       setVoucherError(null);
       setNotes("");
@@ -608,9 +615,11 @@ export function PosPanel({
           </div>
 
           <div className="rounded-lg border border-white/10 p-3 space-y-2">
-            <label htmlFor="loyalty-token" className="block text-xs text-[#a19d94]">Recompensa de fidelidad (QR del cliente)</label>
-            <div className="flex gap-2"><input id="loyalty-token" className="input-dark min-w-0 flex-1 rounded px-3 py-2 text-xs font-mono" value={loyaltyToken} onChange={e=>{setLoyaltyToken(e.target.value);setLoyaltyQuote(null);setCashReceived("");}} placeholder="Escanea o pega código BT-..." autoComplete="off" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void validateLoyalty();}}}/><button type="button" className="btn-ghost rounded px-3 py-2 text-xs" disabled={validatingLoyalty||!loyaltyToken.trim()||!serviceCents||deposit>0||!!voucherCode.trim()||paymentMethod==="PAYMENT_LINK"} onClick={validateLoyalty}>Validar</button></div>
-            {activeLoyalty&&<p className="text-xs text-emerald-300">{activeLoyalty.rewardName}: −{money(activeLoyalty.discountCents)} · {activeLoyalty.pointsRequired} pts al confirmar.</p>}
+            <label htmlFor="loyalty-token" className="block text-xs text-[#a19d94]">Recompensa o cupón de fidelidad (QR del cliente)</label>
+            <div className="flex gap-2"><input id="loyalty-token" className="input-dark min-w-0 flex-1 rounded px-3 py-2 text-xs font-mono" value={loyaltyToken} onChange={e=>{setLoyaltyToken(e.target.value);setLoyaltyQuote(null);setCashReceived("");}} placeholder="Escanea o pega BT- / BC-" autoComplete="off" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void validateLoyalty();}}}/><button type="button" className="btn-ghost rounded px-3 py-2 text-xs" disabled={validatingLoyalty||!loyaltyToken.trim()||!serviceCents||deposit>0||!!voucherCode.trim()||paymentMethod==="PAYMENT_LINK"} onClick={validateLoyalty}>Validar</button></div>
+            <LoyaltyQrScanner disabled={busy||retryPending||validatingLoyalty} onScan={code=>{setLoyaltyToken(code);setLoyaltyQuote(null);setCashReceived("");setFeedback("Código leído. Confirma cliente, importe y pulsa Validar.");}}/>
+            {quoteExpired&&loyaltyQuote&&<p role="alert" className="text-xs text-amber-300">Código vencido. Solicita otro y valida de nuevo antes de cobrar.</p>}
+            {activeLoyalty&&<p className="text-xs text-emerald-300">{activeLoyalty.rewardName}: −{money(activeLoyalty.discountCents)} · {activeLoyalty.pointsRequired} pts al confirmar · válido hasta {new Date(activeLoyalty.expiresAt).toLocaleTimeString(locale)}.</p>}
             <p className="text-xs text-[#a19d94]">Solo servicio, efectivo o tarjeta presencial. No se combina con anticipos ni otro cupón.</p>
           </div>
           <input
@@ -735,6 +744,7 @@ export function PosPanel({
         </form>
       </div>
 
+      <LoyaltyRedemptionHistory refreshKey={tenantId+":"+historyVersion} money={money} locale={locale}/>
       {/* Recent Sales Table */}
       <section className="surface-card rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-white/[0.08]">

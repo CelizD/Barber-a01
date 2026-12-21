@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { useDashboardMobileNav } from "./DashboardShell";
+import { LoyaltyGrowthWallet } from "./LoyaltyGrowthWallet";
+import { LoyaltyPreferences } from "./LoyaltyPreferences";
 import { tierNames } from "@/modules/loyalty/types";
 import type { LoyaltyWallet } from "@/modules/loyalty/service";
 import type { ClientNotificationItem, FollowedShopItem } from "@/modules/client-portal/service";
@@ -590,7 +592,7 @@ export function ClientPortalClient({
                     {w.program.mode === "VISIT"
                       ? "por cita pagada"
                       : `por cada ${formatCurrency(w.program.spendStepCents, w.currency, "es-MX")} de cobro elegible`}
-                    . Los reembolsos revierten el premio de puntos.{" "}
+                    . Los reembolsos ajustan los puntos de forma proporcional.{" "}
                     {w.program.expiryDays
                       ? `Los puntos nuevos vencen después de ${w.program.expiryDays} días.`
                       : "Los puntos nuevos no caducan."}
@@ -610,6 +612,32 @@ export function ClientPortalClient({
                   <p className="text-xs text-[#a19d94]">
                     {w.program?.isActive ? "Programa activo" : "Acumulación pausada"}
                   </p>
+                )}
+                {w.enrolled && (
+                  <>
+                    {w.expiringPoints > 0 && (
+                      <p className="rounded-lg border border-[#c9a45c]/40 p-2 text-sm text-[#dfbe7a]">
+                        {w.expiringPoints} puntos vencen en los próximos {w.expiryNoticeDays} días.
+                      </p>
+                    )}
+                    {w.notices
+                      .filter((n) => n.kind !== "EXPIRY")
+                      .map((n) => (
+                        <p key={n.id} className="text-sm rounded border border-white/10 p-2">
+                          {n.kind === "BIRTHDAY"
+                            ? `¡Feliz cumpleaños! Recibiste ${n.points} puntos.`
+                            : "¡Te esperamos de nuevo en tu barbería!"}
+                        </p>
+                      ))}
+                    <LoyaltyGrowthWallet tenantId={w.tenantId} clientId={w.clientId} />
+                    <LoyaltyPreferences
+                      wallet={w}
+                      onSaved={async () => {
+                        const r = await fetch("/api/client/loyalty");
+                        if (r.ok) setWallets((await r.json()).wallets);
+                      }}
+                    />
+                  </>
                 )}
                 {w.rewards.length > 0 && (
                   <details>

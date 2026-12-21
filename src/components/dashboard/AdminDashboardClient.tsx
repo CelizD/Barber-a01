@@ -32,6 +32,7 @@ import type { StaffPermission } from "@/lib/security/staff-permissions";
 import type { GlobalSaasMetrics } from "@/modules/admin/service";
 import { AdminTwoFactorPanel } from "./AdminTwoFactorPanel";
 import { StaffVouchersPanel } from "./StaffVouchersPanel";
+import { LoyaltyAnalyticsPanel } from "./LoyaltyAnalyticsPanel";
 import { StaffFeatureFlagsPanel } from "./StaffFeatureFlagsPanel";
 import { StaffInfrastructurePanel } from "./StaffInfrastructurePanel";
 import { StaffTenant360Modal } from "./StaffTenant360Modal";
@@ -122,6 +123,7 @@ type AdminTab =
   | "overview"
   | "tenants"
   | "billing"
+  | "loyalty"
   | "feature_flags"
   | "vouchers"
   | "affiliates"
@@ -144,6 +146,7 @@ const TAB_PERMISSION: Record<AdminTab, StaffPermission> = {
   tenants: "tenants:read",
   billing: "billing:read",
   feature_flags: "billing:read",
+  loyalty:"loyalty:read",
   vouchers: "vouchers:read",
   affiliates: "vouchers:read",
   reports: "overview:read",
@@ -208,6 +211,7 @@ export function AdminDashboardClient({
           items: [
             { id: "vouchers", label: "Vouchers y Tarjetas 2.0", icon: <Gift className="h-4 w-4" /> },
             { id: "affiliates", label: "Referidos y Afiliados", icon: <Handshake className="h-4 w-4" /> },
+            { id:"loyalty",label:"Fidelización global",icon:<BarChart3 className="h-4 w-4"/> },
             { id: "reports", label: "Reportes CSV / PDF", icon: <FileSpreadsheet className="h-4 w-4" /> },
           ],
         },
@@ -647,6 +651,7 @@ export function AdminDashboardClient({
         <StaffApiKeysPanel tenants={tenants.map((t) => ({ id: t.id, name: t.name }))} />
       )}
       {tab === "feature_flags" && <StaffFeatureFlagsPanel />}
+      {tab === "loyalty" && <LoyaltyAnalyticsPanel staff/>}
       {tab === "infrastructure" && <StaffInfrastructurePanel />}
       {tab === "sessions" && <AdminTwoFactorPanel initialView="sessions" />}
 

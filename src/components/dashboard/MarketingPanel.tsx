@@ -1,6 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { LoyaltyAnalyticsPanel } from "./LoyaltyAnalyticsPanel";
+import { LoyaltyGrowthPanel } from "./LoyaltyGrowthPanel";
+import { LoyaltyAutomationPanel } from "./LoyaltyAutomationPanel";
 import { Gift, Megaphone, Percent, Send } from "lucide-react";
 import type { ClientLoyaltyBalance, OffPeakPromoShape } from "@/modules/marketing/service";
 
@@ -228,6 +231,9 @@ export function MarketingPanel({ locale, initialOverview }: Props) {
         </div>
       )}
 
+      <LoyaltyAutomationPanel />
+      <LoyaltyGrowthPanel />
+      <LoyaltyAnalyticsPanel />
       {/* Loyalty Points & Rewards */}
       <section className="surface-card rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4">

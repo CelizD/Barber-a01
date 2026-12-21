@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 });
   const input = z
     .object({
-      token: z.string().regex(/^BT-[0-9a-f]{48}$/),
+      token: z.string().regex(/^B[TC]-[0-9a-f]{48}$/),
       clientId: z.string().uuid().optional().nullable(),
       appointmentId: z.string().uuid().optional().nullable(),
       serviceSubtotalCents: z.number().int().min(1).max(2147483647),
