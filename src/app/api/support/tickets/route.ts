@@ -11,6 +11,12 @@ const createOwnerTicketSchema = z.object({
   category: z.enum(["BILLING", "TECHNICAL", "ACCOUNT", "FEATURE", "OTHER"]).default("TECHNICAL"),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
   attachmentUrl: z.string().url().optional().or(z.literal("")),
+  affectedModule: z.string().max(80).optional(),
+  errorCode: z.string().max(120).optional(),
+  stepsToReproduce: z.string().max(4000).optional(),
+  expectedBehavior: z.string().max(4000).optional(),
+  actualBehavior: z.string().max(4000).optional(),
+  diagnostics: z.record(z.string(), z.unknown()).optional(),
 });
 
 const patchOwnerTicketSchema = z.discriminatedUnion("action", [
