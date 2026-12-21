@@ -294,6 +294,14 @@ it("isolates referrals, coupon redemption and campaign consent, deduplicates req
         .mockResolvedValueOnce("RETRY")
         .mockResolvedValueOnce("RETRY")
         .mockResolvedValueOnce("RETRY");
+      // Pilot must preserve an already queued live campaign without contacting a provider.
+      vi.stubEnv("LOYALTY_CAMPAIGNS_MODE", "sandbox");
+      expect(await dispatchCampaigns(5, transport)).toBe(0);
+      expect(transport).not.toHaveBeenCalled();
+      expect(
+        (await campaignOverview(b.id)).campaigns.find((c) => c.id === recovery.id),
+      ).toMatchObject({ pending: 1, skipped: 0, accepted: 0 });
+      vi.stubEnv("LOYALTY_CAMPAIGNS_MODE", "live");
       expect(await dispatchCampaigns(5, transport)).toBe(1);
       expect(await dispatchCampaigns(5, transport)).toBe(0);
       expect(
