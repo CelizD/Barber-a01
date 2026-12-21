@@ -20,12 +20,20 @@ describe("Block 1: Live Payment Webhooks, Checkout Adapter & Idempotent 24h Remi
   it("verifies Stripe HMAC-SHA256 webhook signatures accurately", () => {
     const secret = "whsec_test_vorantheus_secret";
     const body = JSON.stringify({ id: "evt_1", type: "checkout.session.completed" });
-    const ts = "1734700000";
+    const ts = String(Math.floor(Date.now() / 1000));
     const sig = createHmac("sha256", secret).update(`${ts}.${body}`, "utf8").digest("hex");
 
     expect(verifyStripeWebhookSignature(body, `t=${ts},v1=${sig}`, secret)).toBe(true);
     expect(verifyStripeWebhookSignature(body, `t=${ts},v1=${"0".repeat(64)}`, secret)).toBe(false);
     expect(verifyStripeWebhookSignature(body, null, secret)).toBe(false);
+    expect(verifyStripeWebhookSignature(body, `t=${ts},v1=${sig},v1=${"0".repeat(64)}`, secret)).toBe(true);
+    expect(verifyStripeWebhookSignature(body, `t=${ts},t=${ts},v1=${sig}`, secret)).toBe(false);
+    expect(verifyStripeWebhookSignature(body, `t=${ts},v1=${sig}00`, secret)).toBe(false);
+    for (const offset of [-601, 601]) {
+      const stale = Number(ts) + offset;
+      const staleSig = createHmac("sha256", secret).update(`${stale}.${body}`).digest("hex");
+      expect(verifyStripeWebhookSignature(body, `t=${stale},v1=${staleSig}`, secret)).toBe(false);
+    }
   });
 
   it("creates sandbox checkout link cleanly when PAYMENTS_MODE is sandbox", async () => {

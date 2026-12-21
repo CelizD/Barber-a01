@@ -119,22 +119,18 @@ export function verifyStripeWebhookSignature(
   signatureHeader: string | null,
   webhookSecret: string,
 ): boolean {
-  if (!signatureHeader || !webhookSecret) return false;
-  const parts = Object.fromEntries(
-    signatureHeader.split(",").map((kv) => {
-      const [k, v] = kv.split("=");
-      return [k?.trim(), v?.trim()];
-    }),
+  if (!signatureHeader || signatureHeader.length > 8192 || !webhookSecret) return false;
+  const parts = signatureHeader.split(",").map(part => part.trim().split("="));
+  const timestamps = parts.filter(([key]) => key === "t");
+  if (timestamps.length !== 1 || timestamps[0].length !== 2) return false;
+  const timestamp = timestamps[0][1];
+  if (!/^\d{1,12}$/.test(timestamp)) return false;
+  const seconds = Number(timestamp);
+  if (!Number.isSafeInteger(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
+
+  const computed = createHmac("sha256", webhookSecret).update(`${timestamp}.${rawBody}`, "utf8").digest();
+  return parts.some(([key, signature, ...extra]) =>
+    key === "v1" && extra.length === 0 && /^[a-fA-F0-9]{64}$/.test(signature ?? "") &&
+    timingSafeEqual(computed, Buffer.from(signature, "hex")),
   );
-  const timestamp = parts.t;
-  const expectedSig = parts.v1;
-  if (!timestamp || !expectedSig) return false;
-
-  const signedPayload = `${timestamp}.${rawBody}`;
-  const computed = createHmac("sha256", webhookSecret).update(signedPayload, "utf8").digest("hex");
-
-  const a = Buffer.from(computed, "hex");
-  const b = Buffer.from(expectedSig, "hex");
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
 }

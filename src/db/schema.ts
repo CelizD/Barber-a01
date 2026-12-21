@@ -1380,3 +1380,30 @@ export const saasReleases = pgTable("saas_releases", {
 
 
 
+
+
+export const clientEmailVerifications = pgTable("client_email_verifications", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 180 }).notNull(),
+  nonce: uuid("nonce").notNull(),
+  codeHash: varchar("code_hash", { length: 64 }),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  failedAttempts: integer("failed_attempts").notNull().default(0),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+});
+
+export const clientHistoryClaims = pgTable("client_history_claims", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 180 }).notNull(),
+  status: varchar("status", { length: 16 }).$type<"PENDING" | "APPROVED" | "REJECTED">().notNull().default("PENDING"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewedByUserId: uuid("reviewed_by_user_id").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [
+  uniqueIndex("client_history_claims_user_id_client_id_key").on(t.userId, t.clientId),
+  index("client_history_claims_tenant_status_idx").on(t.tenantId, t.status),
+]);
