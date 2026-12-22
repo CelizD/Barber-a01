@@ -11,7 +11,7 @@ Base de release: main del PR #58 (556df776d8e4041c75dbf065a514bc3df981a900). Inc
 
 ## Reproducción en base desechable y sandbox
 1. Configurar PostgreSQL 16 local vacío con DATABASE_URL local, JWT_SECRET y ENCRYPTION_KEY de prueba; NOTIFICATIONS_MODE=sandbox, PAYMENTS_MODE=sandbox y TZ=UTC. No ejecutar seeds contra una base real: contienen operaciones de limpieza.
-2. pnpm install --frozen-lockfile; pnpm db:migrate; pnpm db:seed; ejecutar scripts/seed-phase2.ts, seed-phase3.ts, seed-phase4.ts, seed-memberships.ts con pnpm exec tsx.
+2. pnpm install --frozen-lockfile; pnpm db:migrate; export DEMO_SEED_CONFIRM=DISPOSABLE_LOCAL_DATABASE; pnpm db:seed; ejecutar scripts/seed-phase2.ts, seed-phase3.ts, seed-phase4.ts, seed-memberships.ts con pnpm exec tsx; unset DEMO_SEED_CONFIRM. Ver F03.07.01.
 3. pnpm check:all; pnpm exec playwright install chromium; APP_URL=http://127.0.0.1:3000 COOKIE_SECURE=false pnpm test:e2e. CI despliega únicamente el servidor local y ejecuta Chromium después del build. Los E2E se ejecutan en serie para evitar carreras entre fixtures.
 4. Pruebas nuevas: 12 reservas simultáneas, único ganador, rollback de CRM de las perdedoras, dos barberos distintos y límite de bloqueo, comparación de indicadores Staff con SQL de referencia e índices, login/2FA y permisos reales de cinco roles, lecturas simultáneas de disponibilidad. La medición de paneles incluye HTML y transferencias del navegador; es orientativa en entorno local con fixtures pequeños, no constituye SLA ni un benchmark de producción.
 

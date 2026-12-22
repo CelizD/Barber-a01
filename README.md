@@ -1,8 +1,8 @@
-# Vorantheus Barber SaaS
+# BARBERTHEUS — Vorantheus Barber SaaS
 
 Plataforma SaaS multi-tenant para barberías construida como **monolito modular** con **Next.js 15 (App Router)**, **TypeScript**, **PostgreSQL 16 + Drizzle ORM**, **Tailwind CSS v4** y **Vitest**.
 
-## Cobertura Completa (12/12 Módulos — Fases 1 a 4)
+## Módulos implementados (certificación operativa pendiente)
 1. **Roles y permisos**: `SUPER_ADMIN` (con **2FA TOTP** obligatorio), `OWNER`, `BARBER` y `CLIENT`, sesiones JWT `HttpOnly`, RBAC y `audit_logs`.
 2. **Agenda y reservas 24/7 sin login (`/b/[slug]`)**: disponibilidad en tiempo real, prevención estricta de dobles reservas (`btree_gist`), cancelación y reprogramación autoservicio, anticipo opcional anti no-show y adaptadores Email/WhatsApp.
 3. **Clientes / CRM**: historial, notas, preferencias, identificación de cliente frecuente y reconocimiento automático al reservar.
@@ -18,23 +18,28 @@ Plataforma SaaS multi-tenant para barberías construida como **monolito modular*
 
 ## Inicio rápido local
 
+Los datos demo son sintéticos, incluyen credenciales públicas de prueba y **no deben utilizarse en producción ni en una base compartida**. Usa una instancia PostgreSQL local y desechable (no un túnel a Supabase).
+
 ```bash
 cp .env.example .env
+# Desde Bash: cargar únicamente la configuración local de confianza.
+set -a
+. ./.env
+set +a
 docker compose up -d
-pnpm install
+pnpm install --frozen-lockfile
 pnpm db:migrate
+export DEMO_SEED_CONFIRM=DISPOSABLE_LOCAL_DATABASE
 pnpm db:seed
-npx tsx scripts/seed-phase2.ts
-npx tsx scripts/seed-phase3.ts
-npx tsx scripts/seed-phase4.ts
+pnpm exec tsx scripts/seed-phase2.ts
+pnpm exec tsx scripts/seed-phase3.ts
+pnpm exec tsx scripts/seed-phase4.ts
+pnpm exec tsx scripts/seed-memberships.ts
+unset DEMO_SEED_CONFIRM
 pnpm dev
 ```
 
-## Credenciales demo (semilla local)
-- **Portal público 24/7**: `/b/vorantheus-club` y `/b/obsidian-cuts`
-- **Dueño**: `owner@vorantheus.com` / `Owner123!`
-- **Barbero**: `mateo@vorantheus.com` / `Barber123!`
-- **Super Admin (2FA)**: `admin@vorantheus.com` / `Admin123!` — secreto TOTP dev: `JBSWY3DPEHPK3PXP`
+Los usuarios y las barberías de prueba están definidos en los scripts de seed y fixtures E2E; solo existen cuando se preparan deliberadamente datos locales. No reutilices sus credenciales, incluido el secreto TOTP de prueba. Para producción consulta [la guía de despliegue](docs/DEPLOY_SUPABASE.md) y [la política de protección de datos demo](docs/F03_07_01_DEMO_SEED_SAFETY.md).
 
 ## Comandos útiles
 ```bash

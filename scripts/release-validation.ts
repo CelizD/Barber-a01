@@ -27,6 +27,7 @@ const offlineFiles = [
   "f02-12-stripe-simulation",
   "f02-12-billing-boundaries",
   "f02-12-public-catalog",
+  "demo-seed-safety",
 ].map((name) => "tests/" + name + ".test.ts");
 const cli = {
   eslint: "node_modules/eslint/bin/eslint.js",
@@ -144,7 +145,10 @@ async function main() {
     run("reapply migrations (idempotency)", ["--import", "tsx", "scripts/db-migrate.ts"], env);
     await inspectDatabase(env.DATABASE_URL!, migrations);
     for (const file of ["seed", "seed-phase2", "seed-phase3", "seed-phase4", "seed-memberships"])
-      run("fixture " + file, ["--import", "tsx", "scripts/" + file + ".ts"], env);
+      run("fixture " + file, ["--import", "tsx", "scripts/" + file + ".ts"], {
+        ...env,
+        DEMO_SEED_CONFIRM: "DISPOSABLE_LOCAL_DATABASE",
+      });
   }
   run(
     integral ? "complete Vitest suite" : "offline tests (including simulated Stripe)",

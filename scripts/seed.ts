@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, pool } from "../src/db";
+import { requireDemoSeedDatabase } from "./demo-seed-safety";
 import {
   saasPlans,
   globalSettings,
@@ -24,6 +25,7 @@ function token(prefix: string): string {
 }
 
 async function seed() {
+  await requireDemoSeedDatabase(pool);
   console.log("[db:seed] Seeding Vorantheus Barber SaaS...");
 
   // 1. Global settings

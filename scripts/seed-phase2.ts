@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, pool } from "../src/db";
+import { requireDemoSeedDatabase } from "./demo-seed-safety";
 import {
   barbers,
   branches,
@@ -12,6 +13,7 @@ import {
 } from "../src/db/schema";
 
 async function seedPhase2() {
+  await requireDemoSeedDatabase(pool);
   console.log("[db:seed:phase2] Seeding Phase 2 inventory and sample POS sales...");
 
   const [tenant] = await db

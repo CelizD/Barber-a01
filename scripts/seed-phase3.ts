@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, pool } from "../src/db";
+import { requireDemoSeedDatabase } from "./demo-seed-safety";
 import {
   clients,
   loyaltyRewards,
@@ -11,6 +12,7 @@ import {
 } from "../src/db/schema";
 
 async function seedPhase3() {
+  await requireDemoSeedDatabase(pool);
   console.log("[db:seed:phase3] Seeding Phase 3 loyalty, off-peak promos, and campaigns...");
 
   const [tenant] = await db
