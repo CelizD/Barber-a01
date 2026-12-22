@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ClientSearchSelect } from "./ClientSearchSelect";
 import { Crown, Infinity as InfinityIcon, Plus, RefreshCw, TicketCheck } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { ClientMembershipItem, MembershipPlanItem } from "@/modules/memberships/service";
@@ -9,7 +10,6 @@ interface Props {
   allowNew?: boolean;
   currency: string;
   locale: string;
-  clients: { id: string; fullName: string; phone: string }[];
   initialOverview: {
     plans: MembershipPlanItem[];
     memberships: ClientMembershipItem[];
@@ -18,7 +18,7 @@ interface Props {
   };
 }
 
-export function MembershipsPanel({ currency, locale, clients, initialOverview, allowNew = true }: Props) {
+export function MembershipsPanel({ currency, locale, initialOverview, allowNew = true }: Props) {
   const [overview, setOverview] = useState(initialOverview);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +31,7 @@ export function MembershipsPanel({ currency, locale, clients, initialOverview, a
   const [planCredits, setPlanCredits] = useState("4");
 
   // Enroll client form
-  const [enrollClientId, setEnrollClientId] = useState(clients[0]?.id ?? "");
+  const [enrollClientId, setEnrollClientId] = useState("");
   const [enrollPlanId, setEnrollPlanId] = useState(initialOverview.plans[0]?.id ?? "");
   const [enrollAutoRenew, setEnrollAutoRenew] = useState(true);
 
@@ -272,19 +272,9 @@ export function MembershipsPanel({ currency, locale, clients, initialOverview, a
         <form onSubmit={handleEnroll} className="lg:col-span-6 surface-card rounded-xl p-6 space-y-3.5">
           <h3 className="font-serif text-xl font-semibold">Inscribir cliente al Club VIP</h3>
           <div>
-            <label className="block text-xs text-[#a19d94] mb-1">Cliente</label>
-            <select
-              required
-              value={enrollClientId}
-              onChange={(e) => setEnrollClientId(e.target.value)}
-              className="input-dark w-full rounded-md px-3 py-2 text-sm"
-            >
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.fullName} ({c.phone})
-                </option>
-              ))}
-            </select>
+            <label htmlFor="membership-client" className="block text-xs text-[#a19d94] mb-1">Cliente</label>
+            <ClientSearchSelect id="membership-client" required value={enrollClientId}
+              onChange={setEnrollClientId} placeholder="Selecciona un cliente" />
           </div>
           <div>
             <label className="block text-xs text-[#a19d94] mb-1">Plan mensual</label>

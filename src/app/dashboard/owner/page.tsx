@@ -17,7 +17,6 @@ import { getMembershipsOverview } from "@/modules/memberships/service";
 import { getTenantWalkInQueue, getWalkInReceptionQr } from "@/modules/walkin/service";
 import { listTenantWaitlist } from "@/modules/waitlist/service";
 import { listGiftCardOverview } from "@/modules/giftcards/service";
-import { listTenantPortfolio } from "@/modules/portfolio/service";
 import { getTenantFiscalProfile, listTenantReceipts } from "@/modules/receipts/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { OwnerDashboardClient } from "@/components/dashboard/OwnerDashboardClient";
@@ -41,7 +40,7 @@ export default async function OwnerDashboardPage() {
   const [
     apptRows,
     barberRows,
-    clientRows,
+    frequentClients,
     rankings,
     reviewRows,
     cashSummary,
@@ -58,7 +57,6 @@ export default async function OwnerDashboardPage() {
     walkInQr,
     waitlistRows,
     giftCardsOverview,
-    portfolioItems,
     fiscalProfile,
     saleReceipts,
   ] = await Promise.all([
@@ -87,11 +85,8 @@ export default async function OwnerDashboardPage() {
       .orderBy(desc(appointments.startsAt))
       .limit(50),
     db.select().from(barbers).where(eq(barbers.tenantId, tenant.id)),
-    db
-      .select()
-      .from(clients)
-      .where(eq(clients.tenantId, tenant.id))
-      .orderBy(desc(clients.visitsCount)),
+    db.select({ total: sql<number>`count(*)::int` }).from(clients)
+      .where(and(eq(clients.tenantId, tenant.id), eq(clients.isFrequent, true))),
     getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
     listTenantReviews(tenant.id),
     getCurrentShiftSummary(tenant.id),
@@ -108,7 +103,6 @@ export default async function OwnerDashboardPage() {
     getWalkInReceptionQr(tenant.slug),
     listTenantWaitlist(tenant.id),
     listGiftCardOverview(tenant.id),
-    listTenantPortfolio({ tenantId: tenant.id }),
     getTenantFiscalProfile(tenant.id),
     listTenantReceipts(tenant.id),
   ]);
@@ -135,7 +129,7 @@ export default async function OwnerDashboardPage() {
         }))}
         initialBarbers={barberRows}
         initialServices={serviceRows}
-        initialClients={clientRows}
+        initialFrequentClients={frequentClients[0]?.total ?? 0}
         initialRankings={rankings}
         initialReviews={reviewRows.map((r) => ({
           ...r,
@@ -159,7 +153,6 @@ export default async function OwnerDashboardPage() {
         initialWalkInQueue={{ ...walkInQueue, ...walkInQr }}
         initialWaitlist={waitlistRows}
         initialGiftCardsOverview={giftCardsOverview}
-        initialPortfolioItems={portfolioItems}
         initialFiscalProfile={fiscalProfile}
         initialReceipts={saleReceipts}
       />

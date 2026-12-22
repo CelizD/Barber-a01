@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { settleAll } from "@/lib/cron/coordinator";
 import { withCronJob } from "@/lib/cron/store";
 import { NextResponse } from "next/server";
@@ -55,10 +56,14 @@ async function handleReminders(request: Request) {
   return NextResponse.json({ ok: true, ...locked.result });
 }
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   return handleReminders(request);
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   return handleReminders(request);
 }
+
+export const GET = observeRoute("GET /api/cron/reminders", handleGET);
+
+export const POST = observeRoute("POST /api/cron/reminders", handlePOST);

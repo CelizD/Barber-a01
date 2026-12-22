@@ -17,10 +17,23 @@ async function runMigrations() {
 
   try {
     await client.query(`
-      CREATE TABLE IF NOT EXISTS _migrations (
+      CREATE TABLE IF NOT EXISTS public._migrations (
         name VARCHAR(255) PRIMARY KEY,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      -- Protect the ledger before reading it, including fresh installs with
+      -- Supabase-style default grants.
+      ALTER TABLE public._migrations ENABLE ROW LEVEL SECURITY;
+      REVOKE ALL ON TABLE public._migrations FROM PUBLIC;
+      DO $$
+      DECLARE r text;
+      BEGIN
+        FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP
+          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=r) THEN
+            EXECUTE format('REVOKE ALL ON TABLE public._migrations FROM %I',r);
+          END IF;
+        END LOOP;
+      END $$;
     `);
 
     const migrationsDir = path.resolve(process.cwd(), "src/db/migrations");
@@ -29,7 +42,7 @@ async function runMigrations() {
       .sort();
 
     for (const file of files) {
-      const existing = await client.query("SELECT 1 FROM _migrations WHERE name = $1", [file]);
+      const existing = await client.query("SELECT 1 FROM public._migrations WHERE name = $1", [file]);
       if (existing.rowCount && existing.rowCount > 0) {
         console.log(`[db:migrate] skipping already applied: ${file}`);
         continue;
@@ -39,7 +52,7 @@ async function runMigrations() {
       await client.query("BEGIN");
       try {
         await client.query(sql);
-        await client.query("INSERT INTO _migrations (name) VALUES ($1)", [file]);
+        await client.query("INSERT INTO public._migrations (name) VALUES ($1)", [file]);
         await client.query("COMMIT");
         console.log(`[db:migrate] applied: ${file}`);
       } catch (err) {

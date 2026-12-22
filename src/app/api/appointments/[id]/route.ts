@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -9,7 +10,7 @@ const patchSchema = z.object({
   tipCents: z.number().int().min(0).optional(),
 });
 
-export async function PATCH(
+async function handlePATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -50,3 +51,5 @@ export async function PATCH(
     return NextResponse.json({ error: "No fue posible actualizar la cita" }, { status: 500 });
   }
 }
+
+export const PATCH = observeRoute("PATCH /api/appointments/[id]", handlePATCH);

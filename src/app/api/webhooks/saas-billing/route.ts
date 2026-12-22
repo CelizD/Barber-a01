@@ -1,10 +1,18 @@
+import { readBoundedText, RequestBodyError } from "@/lib/security/bounded-body";
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
 import { acceptTestCheckout } from "@/modules/billing/lifecycle";
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (process.env.NODE_ENV === "production" || process.env.SAAS_STRIPE_TEST_ENABLED !== "true")
     return NextResponse.json({ error: "disabled" }, { status: 503 });
-  const raw = await request.text();
+  let raw: string;
+  try { raw = await readBoundedText(request, 1000000); }
+  catch (error) {
+    if (error instanceof RequestBodyError)
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
   if (
     !verifyStripeWebhookSignature(
       raw,
@@ -23,3 +31,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "SAAS_PAYMENT_REVIEW_REQUIRED" }, { status: 503 });
   }
 }
+
+export const POST = observeRoute("POST /api/webhooks/saas-billing", handlePOST);

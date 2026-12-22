@@ -73,6 +73,13 @@ export function auditProductionEnv(env: Record<string, string | undefined>): Aud
       "Compare against the intended production surface; verify both deployments.",
     );
   }
+  const gateFlag = env.STAFF_GATE_ENABLED?.trim().toLowerCase();
+  add("STAFF_GATE_ENABLED", gateFlag === "true" ? "OK" : gateFlag === "false" ? "REVIEW" : "MISSING",
+    "Enable the Staff gate deliberately; explicit false requires review.");
+  for (const name of ["STAFF_BASIC_USER", "STAFF_BASIC_PASS"]) {
+    add(name, env[name]?.trim() ? "OK" : gateFlag === "true" ? "BLOCK" : "REVIEW",
+      "Required when Staff gate is enabled; values are never displayed.");
+  }
   for (const name of [
     "SAAS_BILLING_ENABLED",
     "SAAS_STRIPE_TEST_ENABLED",

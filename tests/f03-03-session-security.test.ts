@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { db } from "@/db";
-import { auditLogs, tenants, users, userSessions, type UserRole } from "@/db/schema";
+import { db, pool } from "@/db";
+import { auditLogs, tenants, users, userSessions, revokedSessions, type UserRole } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
 import { getSession, recordUserSession, isSessionRevoked, revokeSessionToken } from "@/lib/auth/session";
@@ -56,6 +56,20 @@ afterAll(async () => {
 });
 
 describe("F03.03 single primary session and revocation", () => {
+  it("checks the live deny-list even when the session record is still active", async () => {
+    const u = await account();
+    jar.token = await authenticate(u);
+    const session = await claims(jar.token);
+    const queries = vi.spyOn(pool, "query");
+    try {
+      expect(await getSession()).toBeTruthy();
+      expect(queries).toHaveBeenCalledTimes(1);
+    } finally { queries.mockRestore(); }
+    await db.insert(revokedSessions).values({ jti: session.jti!, userId: u.id, expiresAt: new Date(session.exp! * 1000) });
+    expect(await activeRows(u.id)).toHaveLength(1);
+    expect(await getSession()).toBeNull();
+  });
+
   it("serializes five successful concurrent credential logins and rejects all four copied old tokens", async () => {
     const u = await account();
     const tokens = await Promise.all(Array.from({ length: 5 }, () => authenticate(u)));

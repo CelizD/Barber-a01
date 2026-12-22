@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ClientSearchSelect } from "./ClientSearchSelect";
 import { LoyaltyQrScanner } from "./LoyaltyQrScanner";
 import { LoyaltyRedemptionHistory } from "./LoyaltyRedemptionHistory";
 import { normalizeRedemptionCode } from "@/modules/loyalty/qr";
@@ -56,7 +57,6 @@ interface Props {
   appointments: ChargeableAppointment[];
   barbers: { id: string; displayName: string }[];
   products: ProductWithAlert[];
-  clients: { id: string; fullName: string; phone: string }[];
   onDataChanged: () => void;
 }
 
@@ -71,7 +71,6 @@ export function PosPanel({
   appointments,
   barbers,
   products,
-  clients,
   onDataChanged,
 }: Props) {
   const [summary, setSummary] = useState(initialSummary);
@@ -487,10 +486,9 @@ export function PosPanel({
           {!appointmentId && (
             <div>
               <label htmlFor="pos-client" className="block text-xs text-[#a19d94] mb-1">Cliente de la venta (opcional)</label>
-              <select id="pos-client" value={clientId} onChange={(e) => { setClientId(e.target.value); invalidateTender(); }} className="input-dark w-full rounded-md px-3 py-2 text-sm">
-                <option value="">Venta de mostrador sin cliente</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.fullName} · {c.phone}</option>)}
-              </select>
+              <ClientSearchSelect id="pos-client" value={clientId}
+                onChange={id => { setClientId(id); invalidateTender(); }}
+                placeholder="Venta de mostrador sin cliente" />
             </div>
           )}
 

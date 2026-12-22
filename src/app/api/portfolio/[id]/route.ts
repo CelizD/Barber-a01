@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -15,7 +16,7 @@ const patchSchema = z.object({
   isFeatured: z.boolean(),
 });
 
-export async function PATCH(
+async function handlePATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -44,12 +45,12 @@ export async function PATCH(
     if (err instanceof PortfolioError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/portfolio/[id] PATCH] error:", err);
+
     return NextResponse.json({ error: "No fue posible actualizar la foto" }, { status: 500 });
   }
 }
 
-export async function DELETE(
+async function handleDELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -91,7 +92,11 @@ export async function DELETE(
     if (err instanceof PortfolioError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/portfolio/[id] DELETE] error:", err);
+
     return NextResponse.json({ error: "No fue posible eliminar la foto" }, { status: 500 });
   }
 }
+
+export const PATCH = observeRoute("PATCH /api/portfolio/[id]", handlePATCH);
+
+export const DELETE = observeRoute("DELETE /api/portfolio/[id]", handleDELETE);

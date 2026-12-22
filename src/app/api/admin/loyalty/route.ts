@@ -14,7 +14,7 @@ const query = z.object({
     .string()
     .regex(/^\d{1,3}$/)
     .transform(Number)
-    .default("0"),
+    .default(0),
   format: z.enum(["json", "csv"]).default("json"),
 });
 export async function GET(req: Request) {

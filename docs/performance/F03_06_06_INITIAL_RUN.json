@@ -1,0 +1,464 @@
+{
+  "stages": [
+    {
+      "concurrency": 10,
+      "samples": 100,
+      "p50Ms": 92.126,
+      "p95Ms": 143.017,
+      "maxMs": 153.744,
+      "p99Ms": 153.23,
+      "elapsedMs": 889.84,
+      "requestsPerSecond": 112.38,
+      "statuses": {
+        "200": 100
+      },
+      "invalid": 0,
+      "serverErrors": 0,
+      "transportErrors": 0,
+      "perRoute": {
+        "availability": {
+          "samples": 70,
+          "p50Ms": 107,
+          "p95Ms": 144.401,
+          "maxMs": 153.744,
+          "p99Ms": 153.74,
+          "elapsedMs": 889.84,
+          "requestsPerSecond": 78.67,
+          "statuses": {
+            "200": 70
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "crm": {
+          "samples": 20,
+          "p50Ms": 55.688,
+          "p95Ms": 101.389,
+          "maxMs": 104.781,
+          "p99Ms": 104.78,
+          "elapsedMs": 889.84,
+          "requestsPerSecond": 22.48,
+          "statuses": {
+            "200": 20
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "health": {
+          "samples": 10,
+          "p50Ms": 29.771,
+          "p95Ms": 67.912,
+          "maxMs": 67.912,
+          "p99Ms": 67.91,
+          "elapsedMs": 889.84,
+          "requestsPerSecond": 11.24,
+          "statuses": {
+            "200": 10
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        }
+      },
+      "resource": {
+        "rssStartMiB": 201.08,
+        "rssEndMiB": 235.08,
+        "heapEndMiB": 110.87,
+        "cpuPercentOfOneCore": 120.58,
+        "poolEnd": {
+          "total": 5,
+          "idle": 5,
+          "waiting": 0,
+          "max": 5
+        }
+      }
+    },
+    {
+      "concurrency": 25,
+      "samples": 250,
+      "p50Ms": 199.885,
+      "p95Ms": 346.644,
+      "maxMs": 423.528,
+      "p99Ms": 420.54,
+      "elapsedMs": 1966.46,
+      "requestsPerSecond": 127.13,
+      "statuses": {
+        "200": 250
+      },
+      "invalid": 0,
+      "serverErrors": 0,
+      "transportErrors": 0,
+      "perRoute": {
+        "availability": {
+          "samples": 175,
+          "p50Ms": 214.922,
+          "p95Ms": 365.136,
+          "maxMs": 423.528,
+          "p99Ms": 420.86,
+          "elapsedMs": 1966.46,
+          "requestsPerSecond": 88.99,
+          "statuses": {
+            "200": 175
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "crm": {
+          "samples": 50,
+          "p50Ms": 119.471,
+          "p95Ms": 212.167,
+          "maxMs": 316.449,
+          "p99Ms": 316.45,
+          "elapsedMs": 1966.46,
+          "requestsPerSecond": 25.43,
+          "statuses": {
+            "200": 50
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "health": {
+          "samples": 25,
+          "p50Ms": 63.617,
+          "p95Ms": 145.903,
+          "maxMs": 148.359,
+          "p99Ms": 148.36,
+          "elapsedMs": 1966.46,
+          "requestsPerSecond": 12.71,
+          "statuses": {
+            "200": 25
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        }
+      },
+      "resource": {
+        "rssStartMiB": 235.08,
+        "rssEndMiB": 327.71,
+        "heapEndMiB": 134.29,
+        "cpuPercentOfOneCore": 117.11,
+        "poolEnd": {
+          "total": 5,
+          "idle": 5,
+          "waiting": 0,
+          "max": 5
+        }
+      }
+    },
+    {
+      "concurrency": 50,
+      "samples": 500,
+      "p50Ms": 386.257,
+      "p95Ms": 571.579,
+      "maxMs": 683.776,
+      "p99Ms": 668.83,
+      "elapsedMs": 3627.26,
+      "requestsPerSecond": 137.85,
+      "statuses": {
+        "200": 500
+      },
+      "invalid": 0,
+      "serverErrors": 0,
+      "transportErrors": 0,
+      "perRoute": {
+        "availability": {
+          "samples": 350,
+          "p50Ms": 419.119,
+          "p95Ms": 606.546,
+          "maxMs": 683.776,
+          "p99Ms": 670.46,
+          "elapsedMs": 3627.26,
+          "requestsPerSecond": 96.49,
+          "statuses": {
+            "200": 350
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "crm": {
+          "samples": 100,
+          "p50Ms": 214.813,
+          "p95Ms": 357.358,
+          "maxMs": 463.713,
+          "p99Ms": 462.16,
+          "elapsedMs": 3627.26,
+          "requestsPerSecond": 27.57,
+          "statuses": {
+            "200": 100
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "health": {
+          "samples": 50,
+          "p50Ms": 108.46,
+          "p95Ms": 169,
+          "maxMs": 240.597,
+          "p99Ms": 240.6,
+          "elapsedMs": 3627.26,
+          "requestsPerSecond": 13.78,
+          "statuses": {
+            "200": 50
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        }
+      },
+      "resource": {
+        "rssStartMiB": 327.71,
+        "rssEndMiB": 399.08,
+        "heapEndMiB": 167.17,
+        "cpuPercentOfOneCore": 115.05,
+        "poolEnd": {
+          "total": 5,
+          "idle": 5,
+          "waiting": 0,
+          "max": 5
+        }
+      }
+    },
+    {
+      "concurrency": 100,
+      "samples": 1000,
+      "p50Ms": 757.274,
+      "p95Ms": 1118.39,
+      "maxMs": 1460.584,
+      "p99Ms": 1348.1,
+      "elapsedMs": 7159.01,
+      "requestsPerSecond": 139.68,
+      "statuses": {
+        "200": 1000
+      },
+      "invalid": 0,
+      "serverErrors": 0,
+      "transportErrors": 0,
+      "perRoute": {
+        "availability": {
+          "samples": 700,
+          "p50Ms": 802.628,
+          "p95Ms": 1197.264,
+          "maxMs": 1460.584,
+          "p99Ms": 1383.89,
+          "elapsedMs": 7159.01,
+          "requestsPerSecond": 97.78,
+          "statuses": {
+            "200": 700
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "crm": {
+          "samples": 200,
+          "p50Ms": 410.818,
+          "p95Ms": 639.4,
+          "maxMs": 787.627,
+          "p99Ms": 787.05,
+          "elapsedMs": 7159.01,
+          "requestsPerSecond": 27.94,
+          "statuses": {
+            "200": 200
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "health": {
+          "samples": 100,
+          "p50Ms": 208.595,
+          "p95Ms": 336.664,
+          "maxMs": 517.757,
+          "p99Ms": 458.77,
+          "elapsedMs": 7159.01,
+          "requestsPerSecond": 13.97,
+          "statuses": {
+            "200": 100
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        }
+      },
+      "resource": {
+        "rssStartMiB": 399.08,
+        "rssEndMiB": 503.33,
+        "heapEndMiB": 265.71,
+        "cpuPercentOfOneCore": 110.92,
+        "poolEnd": {
+          "total": 5,
+          "idle": 5,
+          "waiting": 0,
+          "max": 5
+        }
+      }
+    },
+    {
+      "concurrency": 25,
+      "samples": 1500,
+      "p50Ms": 167.029,
+      "p95Ms": 242.567,
+      "maxMs": 320.444,
+      "p99Ms": 296.07,
+      "elapsedMs": 9537.77,
+      "requestsPerSecond": 157.27,
+      "statuses": {
+        "200": 1500
+      },
+      "invalid": 0,
+      "serverErrors": 0,
+      "transportErrors": 0,
+      "perRoute": {
+        "availability": {
+          "samples": 1050,
+          "p50Ms": 182.201,
+          "p95Ms": 250.735,
+          "maxMs": 320.444,
+          "p99Ms": 304.05,
+          "elapsedMs": 9537.77,
+          "requestsPerSecond": 110.09,
+          "statuses": {
+            "200": 1050
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "crm": {
+          "samples": 300,
+          "p50Ms": 104.992,
+          "p95Ms": 153.273,
+          "maxMs": 233.465,
+          "p99Ms": 214.69,
+          "elapsedMs": 9537.77,
+          "requestsPerSecond": 31.45,
+          "statuses": {
+            "200": 300
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        },
+        "health": {
+          "samples": 150,
+          "p50Ms": 50.984,
+          "p95Ms": 87.865,
+          "maxMs": 145.561,
+          "p99Ms": 129.22,
+          "elapsedMs": 9537.77,
+          "requestsPerSecond": 15.73,
+          "statuses": {
+            "200": 150
+          },
+          "invalid": 0,
+          "serverErrors": 0,
+          "transportErrors": 0
+        }
+      },
+      "resource": {
+        "rssStartMiB": 503.46,
+        "rssEndMiB": 565.58,
+        "heapEndMiB": 190.82,
+        "cpuPercentOfOneCore": 107.67,
+        "poolEnd": {
+          "total": 5,
+          "idle": 5,
+          "waiting": 0,
+          "max": 5
+        }
+      }
+    }
+  ],
+  "environment": {
+    "postgres": "16.16",
+    "poolMax": 5,
+    "platform": "linux",
+    "node": "v24.24.0",
+    "workload": "70% availability, 20% CRM, 10% health; closed-loop"
+  },
+  "bookings": {
+    "race": {
+      "samples": 24,
+      "p50Ms": 207.156,
+      "p95Ms": 224.039,
+      "maxMs": 251.492,
+      "p99Ms": 251.49,
+      "elapsedMs": 255.67,
+      "requestsPerSecond": 93.87,
+      "statuses": {
+        "201": 1,
+        "409": 23
+      },
+      "invalid": 0,
+      "serverErrors": 0,
+      "transportErrors": 0
+    },
+    "independent": [
+      201,
+      201
+    ],
+    "throttle": [
+      400,
+      400,
+      400,
+      400,
+      429,
+      429,
+      429,
+      429,
+      429,
+      429
+    ],
+    "integrity": {
+      "appointments": 3,
+      "clients": 3,
+      "same_slot": 1
+    }
+  },
+  "saturation": {
+    "blockedConnections": 5,
+    "forcedLockMs": 5732.15,
+    "healthDuring": 503,
+    "healthLatencyMs": 5004.95,
+    "statuses": {
+      "200": 5,
+      "500": 11
+    },
+    "healthAfter": 200,
+    "recoveryMs": 10.86,
+    "availabilityAfter": 200
+  },
+  "reconnect": {
+    "terminatedIdle": 5,
+    "health": 200,
+    "healthMs": 16.33,
+    "pool": {
+      "total": 5,
+      "idle": 5,
+      "waiting": 0,
+      "max": 5
+    },
+    "internalFailures": [
+      {
+        "code": "AUDIT_WRITE_FAILED",
+        "count": 0
+      },
+      {
+        "code": "NOTIFICATION_PROVIDER_FAILED",
+        "count": 0
+      },
+      {
+        "code": "DB_IDLE_CLIENT_ERROR",
+        "count": 5
+      }
+    ],
+    "alerts": []
+  }
+}

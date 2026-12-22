@@ -25,10 +25,19 @@
     "check:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "cron:recover": "tsx scripts/cron-recover.ts",
     "audit:production-env": "tsx scripts/audit-production-env.ts",
-    "validate:release": "tsx scripts/release-validation.ts"
+    "validate:release": "tsx scripts/release-validation.ts",
+    "perf:baseline": "node --import tsx scripts/performance-baseline.ts",
+    "perf:baseline:http": "node --import tsx scripts/performance-http-baseline.ts",
+    "perf:postgres:scale": "node --import tsx scripts/performance-postgres-scale.ts",
+    "perf:crm:pagination": "node --import tsx scripts/performance-crm-pagination.ts",
+    "perf:password:runtime": "node --import tsx scripts/performance-password-runtime.ts",
+    "perf:runtime:db": "node --import tsx scripts/performance-runtime-db.ts",
+    "obs:smoke:local": "node --import tsx scripts/observability-local-smoke.ts",
+    "perf:load:local": "node --import tsx scripts/performance-load.ts",
+    "security:smoke:local": "node --import tsx scripts/security-local-smoke.ts"
   },
   "dependencies": {
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.4",
     "jose": "^6.0.11",
     "lucide-react": "^0.511.0",
     "next": "^15.3.3",
@@ -38,7 +47,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "web-push": "^4.0.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
@@ -59,6 +68,6 @@
     "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.4"
+    "vitest": "^4.1.12"
   }
 }

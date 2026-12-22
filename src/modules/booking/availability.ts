@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, barberSchedules, tenants, timeBlocks } from "@/db/schema";
 
@@ -217,9 +217,11 @@ export async function getBarberAvailabilityForDate(params: {
         and(
           eq(appointments.tenantId, params.tenantId),
           eq(appointments.barberId, params.barberId),
-          inArray(appointments.status, ["PENDING", "CONFIRMED", "IN_PROGRESS"]),
-          gt(appointments.endsAt, dayStart),
-          lt(appointments.startsAt, dayEnd),
+          // Match the partial GiST exclusion index, including its fixed predicate.
+          // Half-open ranges retain exactly the existing strict overlap semantics.
+          sql`${appointments.status} IN ('PENDING','CONFIRMED','IN_PROGRESS')`,
+          sql`tstzrange(${appointments.startsAt}, ${appointments.endsAt}, '[)') &&
+            tstzrange(${dayStart.toISOString()}::timestamptz, ${dayEnd.toISOString()}::timestamptz, '[)')`,
         ),
       ),
     db

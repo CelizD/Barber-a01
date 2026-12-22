@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { withCronJob } from "@/lib/cron/store";
 import { settleAll } from "@/lib/cron/coordinator";
 import { NextResponse } from "next/server";
@@ -28,5 +29,5 @@ async function run(request: Request) {
     return NextResponse.json({ error: "No se completó el mantenimiento" }, { status: 503 });
   }
 }
-export const GET = run;
-export const POST = run;
+export const GET = observeRoute("GET /api/cron/payment-readiness", run);
+export const POST = observeRoute("POST /api/cron/payment-readiness", run);

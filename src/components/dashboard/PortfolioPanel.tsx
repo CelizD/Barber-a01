@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useDashboardMobileNav } from "./DashboardShell";
 import { Camera, Sparkles, Star, Trash2, Upload } from "lucide-react";
 import type { PortfolioItemView } from "@/modules/portfolio/service";
 
@@ -17,7 +18,6 @@ interface ServiceOption {
 interface Props {
   barbers: BarberOption[];
   services: ServiceOption[];
-  initialItems: PortfolioItemView[];
 }
 
 const STYLE_TAGS = ["Fade", "Barba", "Clásico", "Diseño", "Tijera", "Color"];
@@ -59,8 +59,33 @@ function compressImageToDataUrl(file: File): Promise<string> {
   });
 }
 
-export function PortfolioPanel({ barbers, services, initialItems }: Props) {
-  const [items, setItems] = useState<PortfolioItemView[]>(initialItems);
+export function PortfolioPanel({ barbers, services }: Props) {
+  const { sessionScope } = useDashboardMobileNav();
+  const [items, setItems] = useState<PortfolioItemView[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      setItems([]);
+      setLoadState("loading");
+      try {
+        const res = await fetch("/api/portfolio", { cache: "no-store", signal: controller.signal });
+        if (!res.ok) throw new Error("Portfolio unavailable");
+        const data = await res.json();
+        if (!Array.isArray(data.items) || (sessionScope && data.scope !== sessionScope)) throw new Error("Invalid portfolio scope");
+        if (!controller.signal.aborted) {
+          setItems(data.items);
+          setLoadState("ready");
+        }
+      } catch {
+        if (!controller.signal.aborted) setLoadState("error");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [attempt, sessionScope]);
   const [filterBarberId, setFilterBarberId] = useState<string>("ALL");
 
   const [barberId, setBarberId] = useState<string>(barbers[0]?.id ?? "");
@@ -269,7 +294,7 @@ export function PortfolioPanel({ barbers, services, initialItems }: Props) {
             <span>Marcar como corte destacado (aparece primero en la galería)</span>
           </label>
 
-          <button type="submit" disabled={saving} className="btn-gold w-full py-2.5 rounded-md text-sm">
+          <button type="submit" disabled={saving || loadState !== "ready"} className="btn-gold disabled:opacity-40 w-full py-2.5 rounded-md text-sm">
             {saving ? "Publicando..." : "Publicar en galería"}
           </button>
         </form>
@@ -294,7 +319,9 @@ export function PortfolioPanel({ barbers, services, initialItems }: Props) {
             </select>
           </div>
 
-          {visibleItems.length === 0 ? (
+          {loadState === "loading" ? <p role="status" className="text-sm text-[#a19d94]">Cargando fotos…</p>
+          : loadState === "error" ? <p role="alert" className="text-sm text-[#a19d94]">No se pudieron cargar las fotos. <button type="button" className="underline" onClick={() => setAttempt(n => n + 1)}>Reintentar</button></p>
+          : visibleItems.length === 0 ? (
             <p className="text-sm text-[#a19d94]">
               Aún no hay fotos en el portafolio. Sube el primer corte real para potenciar tus reservas online.
             </p>
@@ -309,6 +336,8 @@ export function PortfolioPanel({ barbers, services, initialItems }: Props) {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={item.imageUrl}
+                      loading="lazy"
+                      decoding="async"
                       alt={item.title}
                       className="h-full w-full object-cover"
                     />

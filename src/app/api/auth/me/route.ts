@@ -1,8 +1,9 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { sessionScopeKey } from "@/lib/auth/jwt";
 import { getSession } from "@/lib/auth/session";
 
-export async function GET() {
+async function handleGET() {
   const headers = { "Cache-Control": "no-store, private" };
   const session = await getSession();
   if (!session) {
@@ -21,3 +22,5 @@ export async function GET() {
     },
   }, { headers });
 }
+
+export const GET = observeRoute("GET /api/auth/me", handleGET);

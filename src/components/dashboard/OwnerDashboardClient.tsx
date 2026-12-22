@@ -9,6 +9,7 @@ import { defaultTenantPermissions, type TenantPermission } from "@/lib/security/
 import { TenantAuditPanel } from "./TenantAuditPanel";
 
 import { useEffect, useState } from "react";
+import { useClientPage } from "./useClientPage";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
@@ -54,7 +55,6 @@ import type {
   GiftCardRedemptionItem,
   PackagePlanItem,
 } from "@/modules/giftcards/service";
-import type { PortfolioItemView } from "@/modules/portfolio/service";
 import type { FiscalProfileView, ReceiptListItem } from "@/modules/receipts/service";
 const PosPanel = dynamic(() => import("./PosPanel").then(m => m.PosPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
 const PaymentOperationsPanel = dynamic(() => import("./PaymentOperationsPanel").then(m => m.PaymentOperationsPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
@@ -164,7 +164,7 @@ interface Props {
   initialAppointments: AppointmentRow[];
   initialBarbers: BarberItem[];
   initialServices: ServiceRow[];
-  initialClients: ClientRow[];
+  initialFrequentClients: number;
   initialRankings: BarberRankingRow[];
   initialReviews: ReviewRow[];
   initialCashSummary: DailyCashSummary;
@@ -230,7 +230,6 @@ interface Props {
     cards: GiftCardItem[];
     recentRedemptions: GiftCardRedemptionItem[];
   };
-  initialPortfolioItems: PortfolioItemView[];
   initialFiscalProfile: FiscalProfileView | null;
   initialReceipts: ReceiptListItem[];
   roleMode?: "OWNER" | "RECEPTIONIST";
@@ -267,7 +266,7 @@ export function OwnerDashboardClient({
   initialAppointments,
   initialBarbers,
   initialServices,
-  initialClients,
+  initialFrequentClients,
   initialRankings,
   initialReviews,
   initialCashSummary,
@@ -282,7 +281,6 @@ export function OwnerDashboardClient({
   initialWalkInQueue,
   initialWaitlist,
   initialGiftCardsOverview,
-  initialPortfolioItems,
   initialFiscalProfile,
   initialReceipts,
   roleMode = "OWNER",
@@ -303,7 +301,7 @@ export function OwnerDashboardClient({
   const [tenant, setTenant] = useState(initialTenant);
   const [appointments, setAppointments] = useState(initialAppointments);
   const [barbers, setBarbers] = useState(initialBarbers);
-  const [clients, setClients] = useState(initialClients);
+  const crm = useClientPage<ClientRow>("crm", tab === "clients");
   const [rankings, setRankings] = useState(initialRankings);
   const [reviews, setReviews] = useState(initialReviews);
   const [products, setProducts] = useState(initialProducts);
@@ -313,7 +311,6 @@ export function OwnerDashboardClient({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // Client search & notes editing
-  const [clientQuery, setClientQuery] = useState("");
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [editNotes, setEditNotes] = useState("");
   const [editPrefs, setEditPrefs] = useState("");
@@ -348,7 +345,7 @@ export function OwnerDashboardClient({
     });
     if (res.ok) {
       const data = await res.json();
-      setClients((prev) => prev.map((c) => (c.id === clientId ? data.client : c)));
+      crm.update(c => c.id === clientId ? data.client : c);
       setEditingClientId(null);
       setStatusMessage("Notas y preferencias de cliente guardadas.");
     }
@@ -384,15 +381,6 @@ export function OwnerDashboardClient({
       setStatusMessage("Configuración de la barbería actualizada.");
     }
   }
-
-  const filteredClients = clients.filter((c) => {
-    const q = clientQuery.toLowerCase();
-    return (
-      c.fullName.toLowerCase().includes(q) ||
-      c.phone.toLowerCase().includes(q) ||
-      (c.email ?? "").toLowerCase().includes(q)
-    );
-  });
 
   const lowStockCount = products.filter((p) => p.isLowStock).length;
 
@@ -507,7 +495,7 @@ export function OwnerDashboardClient({
         <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Clientes frecuentes</p>
           <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
-            {clients.filter((c) => c.isFrequent).length}
+            {initialFrequentClients}
           </p>
         </div>
         <div className="dashboard-kpi">
@@ -652,16 +640,20 @@ export function OwnerDashboardClient({
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <input
-              value={clientQuery}
-              onChange={(e) => setClientQuery(e.target.value)}
+              value={crm.query}
+              maxLength={180}
+              onChange={(e) => { setEditingClientId(null); crm.search(e.target.value); }}
               placeholder="Buscar cliente por nombre, teléfono o correo..."
               className="input-dark rounded-md px-4 py-2 text-sm w-full max-w-md"
             />
-            <span className="text-xs text-[#a19d94]">{filteredClients.length} clientes</span>
+            <span className="text-xs text-[#a19d94]">{crm.clients.length} clientes en esta página</span>
           </div>
 
+          {crm.loading && <p role="status">Buscando clientes…</p>}
+          {crm.error && <p role="alert">{crm.error} <button type="button" onClick={crm.refresh} className="btn-ghost">Reintentar</button></p>}
+          {!crm.loading && !crm.error && crm.clients.length === 0 && <p>No hay clientes que coincidan.</p>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredClients.map((client) => {
+            {crm.clients.map((client) => {
               const isEditing = editingClientId === client.id;
               return (
                 <div key={client.id} className="surface-card rounded-lg p-5 space-y-3">
@@ -743,6 +735,11 @@ export function OwnerDashboardClient({
                 </div>
               );
             })}
+          </div>
+          <div className="flex items-center gap-3 text-sm">
+            <button type="button" disabled={crm.loading || crm.page === 1} onClick={() => { setEditingClientId(null); crm.previous(); }} className="btn-ghost px-3 py-2 disabled:opacity-40">Anterior</button>
+            <span>Página {crm.page}</span>
+            <button type="button" disabled={crm.loading || !crm.hasNext} onClick={() => { setEditingClientId(null); crm.next(); }} className="btn-ghost px-3 py-2 disabled:opacity-40">Siguiente</button>
           </div>
         </section>
       )}
@@ -953,7 +950,6 @@ export function OwnerDashboardClient({
           appointments={appointments}
           barbers={barbers}
           products={products}
-          clients={clients}
           onDataChanged={refreshInventoryAndAppointments}
         />
       )}
@@ -1018,7 +1014,6 @@ export function OwnerDashboardClient({
         <MembershipsPanel
           currency={tenant.currency}
           locale={tenant.locale}
-          clients={clients}
           initialOverview={initialMembershipsOverview}
           allowNew={!isReception && commercialEntitlements.memberships}
         />
@@ -1046,9 +1041,9 @@ export function OwnerDashboardClient({
       {/* TAB: BARBER PORTFOLIO */}
       {tab === "portfolio" && (
         <PortfolioPanel
+          key={tenant.id}
           barbers={barbers}
           services={initialServices}
-          initialItems={initialPortfolioItems}
         />
       )}
 

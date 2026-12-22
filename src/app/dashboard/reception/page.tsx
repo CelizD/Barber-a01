@@ -42,7 +42,6 @@ export default async function ReceptionDashboardPage() {
   const [
     apptRows,
     barberRows,
-    clientRows,
     cashSummary,
     recentSales,
     inventoryData,
@@ -81,11 +80,6 @@ export default async function ReceptionDashboardPage() {
       .orderBy(desc(appointments.startsAt))
       .limit(50) : [],
     can("directory") ? db.select().from(barbers).where(eq(barbers.tenantId, tenant.id)) : [],
-    can("clients") ? db
-      .select()
-      .from(clients)
-      .where(eq(clients.tenantId, tenant.id))
-      .orderBy(desc(clients.visitsCount)) : [],
     can("pos") ? getCurrentShiftSummary(tenant.id) : { openedAt: "", salesCount: 0, cashTotalCents: 0, cashAdjustmentCents: 0, onlineRefundCents: 0, depositCollectedCents: 0, cardTotalCents: 0, paymentLinkTotalCents: 0, tipsTotalCents: 0, grandTotalCents: 0 },
     can("pos") ? listRecentPosSales(tenant.id) : [],
     can("inventory") ? listInventory(tenant.id) : { products: [] },
@@ -120,7 +114,7 @@ export default async function ReceptionDashboardPage() {
         }))}
         initialBarbers={barberRows}
         initialServices={serviceRows}
-        initialClients={clientRows}
+        initialFrequentClients={0}
         initialRankings={[]}
         initialReviews={[]}
         initialCashSummary={cashSummary}
@@ -168,7 +162,6 @@ export default async function ReceptionDashboardPage() {
         initialWalkInQueue={{ ...walkInQueue, ...walkInQr }}
         initialWaitlist={waitlistRows}
         initialGiftCardsOverview={giftCardsOverview}
-        initialPortfolioItems={[]}
         initialFiscalProfile={fiscalProfile}
         initialReceipts={saleReceipts}
       />

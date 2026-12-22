@@ -242,6 +242,7 @@ export const clients = pgTable(
     uniqueIndex("clients_tenant_phone_idx").on(t.tenantId, t.phone),
     index("clients_tenant_email_idx").on(t.tenantId, t.email),
     index("clients_user_tenant_idx").on(t.userId, t.tenantId),
+    index("clients_tenant_visits_created_idx").on(t.tenantId, t.visitsCount.desc(), t.createdAt.desc()),
   ],
 );
 

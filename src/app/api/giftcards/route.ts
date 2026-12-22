@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -29,7 +30,7 @@ const patchSchema = z.object({
   status: z.enum(["ACTIVE", "CANCELLED"]),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "giftcards");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -40,7 +41,7 @@ export async function GET() {
   return NextResponse.json(overview);
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -70,12 +71,12 @@ export async function POST(request: Request) {
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/giftcards POST] error:", err);
+
     return NextResponse.json({ error: "No fue posible emitir el código" }, { status: 500 });
   }
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -102,7 +103,13 @@ export async function PATCH(request: Request) {
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/giftcards PATCH] error:", err);
+
     return NextResponse.json({ error: "No fue posible actualizar el estado" }, { status: 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/giftcards", handleGET);
+
+export const POST = observeRoute("POST /api/giftcards", handlePOST);
+
+export const PATCH = observeRoute("PATCH /api/giftcards", handlePATCH);

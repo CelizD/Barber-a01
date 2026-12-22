@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -15,7 +16,7 @@ const fiscalSchema = z.object({
   serie: z.string().min(1).max(10).default("VRN"),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -26,7 +27,7 @@ export async function GET() {
   return NextResponse.json({ profile });
 }
 
-export async function PUT(request: Request) {
+async function handlePUT(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -54,7 +55,11 @@ export async function PUT(request: Request) {
     if (err instanceof ReceiptError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/receipts/fiscal-profile PUT] error:", err);
+
     return NextResponse.json({ error: "No fue posible guardar el perfil fiscal" }, { status: 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/receipts/fiscal-profile", handleGET);
+
+export const PUT = observeRoute("PUT /api/receipts/fiscal-profile", handlePUT);

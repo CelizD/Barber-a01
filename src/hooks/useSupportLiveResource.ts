@@ -132,7 +132,9 @@ export function useSupportLiveResource<T>(
       void run();
     }
     function visible() {
-      if (!document.hidden) restart();
+      // Focus and visibilitychange commonly fire together. Reuse an active
+      // authenticated request rather than aborting/restarting it.
+      if (!document.hidden && !controller) restart();
     }
     refreshRef.current = restart;
     document.addEventListener("visibilitychange", visible);

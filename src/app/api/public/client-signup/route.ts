@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { createSessionProtection } from "@/lib/auth/session-protection";
 import { NextResponse } from "next/server";
 import { limitPublicMutation } from "@/lib/security/public-rate-limit";
@@ -18,7 +19,7 @@ const signupSchema = z.object({
   password: z.string().min(6).max(120),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
     const limited = await limitPublicMutation(request, "client-signup", 15);
     if (limited) return limited;
@@ -114,8 +115,9 @@ export async function POST(request: Request) {
     );
     attachSessionCookie(res, token, undefined, protection);
     return res;
-  } catch (err) {
-    console.error("[public/client-signup] error:", err);
+  } catch {
     return NextResponse.json({ error: "No fue posible crear tu cuenta de cliente." }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/public/client-signup", handlePOST);

@@ -4,6 +4,7 @@ import { isSupportMutationBlocked } from "@/lib/security/support-policy";
 import { evaluateHostRoutePolicy } from "@/lib/security/hosts";
 import {
   isStaffGateEnabled,
+  getStaffGateConfig,
   STAFF_GATE_COOKIE,
   verifyStaffGateToken,
 } from "@/lib/security/staff-gate";
@@ -31,6 +32,12 @@ export async function middleware(request: NextRequest) {
     pathname === "/api/health";
 
   const gateEnabled = isStaffGateEnabled();
+  if (decision.isStaff && gateEnabled && !getStaffGateConfig() && pathname !== "/api/health") {
+    return applyStaffSecurityHeaders(NextResponse.json(
+      { error: "Acceso Staff temporalmente no disponible" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    ));
+  }
   if (decision.isStaff && !gateEnabled && pathname === "/staff-gate") {
     const res = NextResponse.redirect(new URL("/login", request.url), 307);
     return applyStaffSecurityHeaders(res);

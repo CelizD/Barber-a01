@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { CommercialFeatureError } from "@/modules/billing/commercial-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -23,7 +24,7 @@ const togglePlanSchema = z.object({
   isActive: z.boolean(),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -52,12 +53,12 @@ export async function POST(request: Request) {
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/giftcards/plans POST] error:", err);
+
     return NextResponse.json({ error: "No fue posible crear el paquete" }, { status: 500 });
   }
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -83,7 +84,11 @@ export async function PATCH(request: Request) {
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/giftcards/plans PATCH] error:", err);
+
     return NextResponse.json({ error: "No fue posible actualizar el paquete" }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/giftcards/plans", handlePOST);
+
+export const PATCH = observeRoute("PATCH /api/giftcards/plans", handlePATCH);

@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -5,7 +6,7 @@ import { db } from "@/db";
 import { barbers, barberServices, services, tenants } from "@/db/schema";
 import { getBarberAvailabilityForDate } from "@/modules/booking/availability";
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
@@ -57,3 +58,5 @@ export async function GET(
 
   return NextResponse.json({ date, durationMinutes, slots });
 }
+
+export const GET = observeRoute("GET /api/public/[slug]/availability", handleGET);

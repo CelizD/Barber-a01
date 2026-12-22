@@ -1,3 +1,5 @@
+import { readBoundedText, RequestBodyError } from "@/lib/security/bounded-body";
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -8,10 +10,14 @@ import { verifyMercadoPagoSignature } from "@/lib/integrations/mercadopago";
 import { accountForWebhook } from "@/lib/integrations/provider-account-context";
 import { type StripeEvent } from "@/modules/payments/webhook-processing";
 import { acceptStripeDelivery, acceptMPDelivery } from "@/modules/payments/webhook-queue";
-export async function POST(request: Request) {
-  const rawBody = await request.text();
-  if (Buffer.byteLength(rawBody) > 262144)
-    return NextResponse.json({ error: "Evento demasiado grande" }, { status: 413 });
+async function handlePOST(request: Request) {
+  let rawBody: string;
+  try { rawBody = await readBoundedText(request, 262144); }
+  catch (error) {
+    if (error instanceof RequestBodyError)
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
   const stripeSig = request.headers.get("stripe-signature");
 
   // 1. Stripe webhook flow (strict signature required; fail closed if secret missing)
@@ -117,3 +123,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Firma de cuenta no separada" }, { status: 503 });
   return acceptMPDelivery(paymentId, accountId, request.headers.get("x-request-id")!);
 }
+
+export const POST = observeRoute("POST /api/webhooks/payments", handlePOST);

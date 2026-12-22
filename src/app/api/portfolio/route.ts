@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { commercialLimitMessage } from "@/modules/billing/plan-limits";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
@@ -6,6 +7,7 @@ import { db } from "@/db";
 import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { barbers } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import {
   createPortfolioItem,
   listTenantPortfolio,
@@ -22,7 +24,7 @@ const createSchema = z.object({
   isFeatured: z.boolean().optional(),
 });
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await requireRole(["OWNER", "BARBER"], "portfolio");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -42,10 +44,10 @@ export async function GET(request: Request) {
     barberId,
   });
 
-  return NextResponse.json({ items });
+  return NextResponse.json({ items, scope: sessionScopeKey(auth.session) }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER", "BARBER"], "portfolio");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -104,7 +106,11 @@ export async function POST(request: Request) {
     if (err instanceof PortfolioError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/portfolio POST] error:", err);
+
     return NextResponse.json({ error: "No fue posible publicar la foto" }, { status: 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/portfolio", handleGET);
+
+export const POST = observeRoute("POST /api/portfolio", handlePOST);

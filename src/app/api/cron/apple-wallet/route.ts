@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { verifyCronAuthorization } from "@/lib/security/cron";
 import { runAppleWalletSync } from "@/modules/loyalty/apple-wallet";
@@ -8,5 +9,5 @@ async function handle(req: Request) {
   if (auth) return auth;
   return NextResponse.json({ ok: true, result: await runAppleWalletSync() });
 }
-export const GET = handle;
-export const POST = handle;
+export const GET = observeRoute("GET /api/cron/apple-wallet", handle);
+export const POST = observeRoute("POST /api/cron/apple-wallet", handle);

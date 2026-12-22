@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
@@ -24,7 +25,7 @@ const createTenantSchema = z.object({
   freeDays: z.number().int().min(0).max(365).default(7),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireStaffPermission("tenants:read");
   if ("error" in auth) return auth.error;
 
@@ -32,7 +33,7 @@ export async function GET() {
   return NextResponse.json({ tenants: list });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("tenants:write");
   if ("error" in auth) return auth.error;
 
@@ -140,11 +141,14 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
-  } catch (err) {
-    console.error("[admin/tenants] error:", err);
+  } catch {
     return NextResponse.json(
       { error: "No fue posible crear la barbería (slug o correo ya existente)" },
       { status: 409 },
     );
   }
 }
+
+export const GET = observeRoute("GET /api/admin/tenants", handleGET);
+
+export const POST = observeRoute("POST /api/admin/tenants", handlePOST);

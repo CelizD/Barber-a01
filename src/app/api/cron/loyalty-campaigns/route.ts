@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { verifyCronAuthorization, verifyLoyaltyScheduleEnabled } from "@/lib/security/cron";
 import { dispatchCampaigns } from "@/modules/loyalty/campaigns";
@@ -10,5 +11,5 @@ async function handle(req: Request) {
   if (gate) return gate;
   return NextResponse.json({ ok: true, processed: await dispatchCampaigns() });
 }
-export const GET = handle;
-export const POST = handle;
+export const GET = observeRoute("GET /api/cron/loyalty-campaigns", handle);
+export const POST = observeRoute("POST /api/cron/loyalty-campaigns", handle);
