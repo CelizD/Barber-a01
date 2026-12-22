@@ -58,7 +58,7 @@ describe("F01.04 POS, receipts, membership and client ownership", () => {
     expect((await listSales()).status).toBe(403);
     expect((await sell(req({ paymentMethod: "CASH", serviceSubtotalCents: 100 }))).status).toBe(403);
     expect((await listReceipts()).status).toBe(403);
-    expect((await listClients()).status).toBe(403);
+    expect((await listClients(new Request("https://example.test/api/clients"))).status).toBe(403);
     expect((await listMemberships()).status).toBe(403);
     expect((await closeRegister(req({ countedCashCents: 0 }))).status).toBe(403);
     cookie.value = a.ownerToken;

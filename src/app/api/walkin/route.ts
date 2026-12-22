@@ -23,5 +23,5 @@ export async function GET() {
     tenant ? getWalkInReceptionQr(tenant.slug) : Promise.resolve({ walkInUrl: "", qrDataUrl: "" }),
   ]);
 
-  return NextResponse.json({ ...queue, ...qr });
+  return NextResponse.json({ ...queue, ...qr }, { headers: { "Cache-Control": "private, no-store" } });
 }

@@ -41,7 +41,7 @@ export default async function OwnerDashboardPage() {
   const [
     apptRows,
     barberRows,
-    clientRows,
+    frequentClients,
     rankings,
     reviewRows,
     cashSummary,
@@ -87,11 +87,8 @@ export default async function OwnerDashboardPage() {
       .orderBy(desc(appointments.startsAt))
       .limit(50),
     db.select().from(barbers).where(eq(barbers.tenantId, tenant.id)),
-    db
-      .select()
-      .from(clients)
-      .where(eq(clients.tenantId, tenant.id))
-      .orderBy(desc(clients.visitsCount)),
+    db.select({ total: sql<number>`count(*)::int` }).from(clients)
+      .where(and(eq(clients.tenantId, tenant.id), eq(clients.isFrequent, true))),
     getBarberRankings({ tenantId: tenant.id, period: "all", sortBy: "rating" }),
     listTenantReviews(tenant.id),
     getCurrentShiftSummary(tenant.id),
@@ -135,7 +132,7 @@ export default async function OwnerDashboardPage() {
         }))}
         initialBarbers={barberRows}
         initialServices={serviceRows}
-        initialClients={clientRows}
+        initialFrequentClients={frequentClients[0]?.total ?? 0}
         initialRankings={rankings}
         initialReviews={reviewRows.map((r) => ({
           ...r,

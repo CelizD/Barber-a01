@@ -1,5 +1,5 @@
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
-import QRCode from "qrcode";
+export { getWalkInReceptionQr } from "./reception-qr";
 import { db } from "@/db";
 import {
   barbers,
@@ -164,20 +164,6 @@ export async function getTenantWalkInQueue(tenantId: string): Promise<{
     waitingCount: waitingRows.length,
     estimatedNextWaitMinutes,
   };
-}
-
-export async function getWalkInReceptionQr(tenantSlug: string): Promise<{
-  walkInUrl: string;
-  qrDataUrl: string;
-}> {
-  const appUrl = process.env.APP_URL ?? "http://localhost:3000";
-  const walkInUrl = `${appUrl}/b/${tenantSlug}/walkin`;
-  const qrDataUrl = await QRCode.toDataURL(walkInUrl, {
-    margin: 1,
-    width: 220,
-    color: { dark: "#09090b", light: "#f4f1ea" },
-  });
-  return { walkInUrl, qrDataUrl };
 }
 
 export async function joinWalkInQueue(params: {

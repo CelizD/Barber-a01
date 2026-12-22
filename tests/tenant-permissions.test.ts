@@ -57,14 +57,14 @@ describe("F02.04 tenant capabilities", () => {
     expect((await patchPermissions(request({ id: barber.id, permissions: [] }, "PATCH", "https://evil.example"))).status).toBe(403);
   });
   it("enforces changes immediately using the same signed session and audits only scoped descriptors", async () => {
-    cookie.value = receptionist.token; expect((await listClients()).status).toBe(200);
+    cookie.value = receptionist.token; expect((await listClients(new Request("https://example.test/api/clients"))).status).toBe(200);
     expect((await getPermissions()).status).toBe(403);
     expect((await getAudit(new Request("https://example.test/api"))).status).toBe(403);
     expect((await patchPermissions(request({ id: receptionist.id, permissions: [] }))).status).toBe(403);
     cookie.value = owner.token;
     expect((await patchPermissions(request({ id: receptionist.id, permissions: ["agenda"] }))).status).toBe(200);
     cookie.value = receptionist.token;
-    expect((await listClients()).status).toBe(403);
+    expect((await listClients(new Request("https://example.test/api/clients"))).status).toBe(403);
     expect("session" in await requireRole(["RECEPTIONIST"], "agenda")).toBe(true);
     expect("error" in await requireRole(["RECEPTIONIST"])).toBe(true);
     cookie.value = owner.token;
