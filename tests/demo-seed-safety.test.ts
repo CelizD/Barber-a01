@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { demoSeedTarget, requireDemoSeedDatabase } from "../scripts/demo-seed-safety";
 
 const fixture = {
-  NODE_ENV: "test",
+  NODE_ENV: "test" as const,
   DATABASE_URL: "postgresql://fixture:fixture@127.0.0.1:5432/barber_seed_test_local",
   DEMO_SEED_CONFIRM: "DISPOSABLE_LOCAL_DATABASE",
   NOTIFICATIONS_MODE: "sandbox",
