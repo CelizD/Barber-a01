@@ -6,19 +6,17 @@
    - **`DATABASE_URL`**: usa el **Transaction Pooler** (puerto `6543`) con `?pgbouncer=true`.
    - **`DIRECT_URL`**: usa el **Session Pooler / Direct connection** (puerto `5432`) para ejecutar migraciones.
 
-## 2. Ejecutar migraciones y datos iniciales contra Supabase
-Desde tu máquina local (o CI) con las variables de Supabase configuradas:
+## 2. Migraciones controladas contra Supabase (sin datos demo)
+Verifica primero el historial de migraciones, los permisos y el backup/restauración en staging. Ejecuta solo las migraciones pendientes con autorización de despliegue y las variables privadas del entorno correcto:
 
 ```bash
 export DATABASE_URL="postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres"
 export DIRECT_URL="postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
 
 pnpm db:migrate
-pnpm db:seed
-npx tsx scripts/seed-phase2.ts
-npx tsx scripts/seed-phase3.ts
-npx tsx scripts/seed-phase4.ts
 ```
+
+> **Nunca ejecutes `db:seed`, `seed-phase2.ts`, `seed-phase3.ts`, `seed-phase4.ts` ni `seed-memberships.ts` contra Supabase, staging remoto o producción.** Las migraciones contienen el catálogo comercial versionado (0038); las cuentas reales se aprovisionan mediante el flujo autorizado de administración. No utilices contraseñas o TOTP demo. Mantén los seeds aislados en PostgreSQL local y desechable, según [F03.07.01](F03_07_01_DEMO_SEED_SAFETY.md).
 
 > El pool de PostgreSQL y el migrador detectan automáticamente `*.supabase.co` / `*.supabase.com` y habilitan SSL verificando el certificado. Si tu certificado no encadena a una CA del sistema, configura `DATABASE_SSL_CA` con la CA correcta (PEM o base64); comprueba en staging tanto el pool como el migrador antes del despliegue. No desactives la verificación para conectarte a producción.
 
@@ -31,8 +29,7 @@ npx tsx scripts/seed-phase4.ts
    - `JWT_SECRET` y `ENCRYPTION_KEY` (mínimo 32 caracteres aleatorios: `openssl rand -hex 32`)
    - `CRON_SECRET` (`openssl rand -hex 24`)
    - `APP_URL="https://tu-dominio.com"`
-   - `NOTIFICATIONS_MODE="live"` + `RESEND_API_KEY` + `WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID`
-   - `PAYMENTS_MODE="live"` + `PAYMENTS_PROVIDER="stripe"` + `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET`
+   - `NOTIFICATIONS_MODE="sandbox"` y `PAYMENTS_MODE="sandbox"` durante la certificación. No activar proveedores reales ni facturación sin validación TEST y aprobación explícita.
 3. Haz **Deploy**. Vercel leerá automáticamente `vercel.json` y ejecutará `/api/cron/reminders` cada hora.
 4. En **Settings → Domains**, vincula tu dominio personalizado (HTTPS automático).
 

@@ -57,7 +57,9 @@ jobs:
       - name: Audit dependency advisories (high and critical)
         run: pnpm audit --audit-level high
 
-      - name: Run database migrations and seeds
+      - name: Run database migrations and local-only demo seeds
+        env:
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
         run: |
           pnpm db:migrate
           pnpm db:seed

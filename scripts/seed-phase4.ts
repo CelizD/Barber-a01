@@ -1,11 +1,16 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, pool } from "../src/db";
+import { requireDemoSeedDatabase, DEMO_TENANT_SLUGS } from "./demo-seed-safety";
 import { saasInvoices, saasPlans, saasSubscriptions, tenants } from "../src/db/schema";
 
 async function seedPhase4() {
+  await requireDemoSeedDatabase(pool);
   console.log("[db:seed:phase4] Seeding SaaS subscriptions and billing invoices...");
 
-  const allTenants = await db.select().from(tenants);
+  const allTenants = await db
+    .select()
+    .from(tenants)
+    .where(inArray(tenants.slug, [...DEMO_TENANT_SLUGS]));
   const allPlans = await db.select().from(saasPlans);
   const defaultPlan = allPlans.find((p) => p.code === "pro") ?? allPlans[0];
   if (!defaultPlan) return;

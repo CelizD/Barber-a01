@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, pool } from "../src/db";
+import { requireDemoSeedDatabase } from "./demo-seed-safety";
 import {
   clientMemberships,
   clients,
@@ -10,6 +11,7 @@ import {
 } from "../src/db/schema";
 
 async function seedMemberships() {
+  await requireDemoSeedDatabase(pool);
   console.log("[db:seed:memberships] Seeding VIP client membership plans...");
 
   const [tenant] = await db
