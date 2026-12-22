@@ -1,19 +1,20 @@
+import { createSessionProtection } from "@/lib/auth/session-protection";
 import { openTotpSecret, sealTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { db } from "@/db";
-import { users } from "@/db/schema";
-import { requireRole, revokeAllUserSessions } from "@/lib/auth/session";
+import { auditLogs, users, userSessions } from "@/db/schema";
+import { requireRole, attachSessionCookie, issuePrimarySessionInTx, lockPrimarySessionInTx, revokeUserSessionsInTx } from "@/lib/auth/session";
 import { buildTotpUri, generateTotpSecret, verifyTotpCode } from "@/lib/auth/totp";
 import { verifyPassword } from "@/lib/auth/password";
 import {
-  consumeRecoveryCode,
+  consumeRecoveryCodeInTx,
   countRemainingRecoveryCodes,
-  generateRecoveryCodesForUser,
+  generateRecoveryCodesInTx,
 } from "@/lib/auth/recovery-codes";
-import { recordAuditLog } from "@/lib/audit";
+import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
 
 import { reserveAuthAttempt, clearLoginFailures } from "@/lib/auth/rate-limit";
 
@@ -64,105 +65,46 @@ export async function POST(request: Request) {
   const auth = await requireRole(["SUPER_ADMIN"]);
   if ("error" in auth) return auth.error;
 
-  const body = await request.json();
-  const parsed = actionSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Se requiere contraseña actual y código 2FA vigente para esta acción." },
-      { status: 400 },
-    );
-  }
+  const parsed = actionSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "Se requiere contraseña actual y código 2FA vigente." }, { status: 400 });
 
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, auth.session.sub))
-    .limit(1);
-
-  if (!user) {
-    return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
-  }
-
-  const rateKey = "mfa-settings:" + user.id;
+  const rateKey = "mfa-settings:" + auth.session.sub;
   if (!(await reserveAuthAttempt(rateKey))) return NextResponse.json({ error: "Demasiados intentos" }, { status: 429 });
-  if (parsed.data.action === "verify_test") {
-    const valid = user.totpSecret
-      ? verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, parsed.data.code)
-      : false;
-    if (valid) await clearLoginFailures(rateKey);
-    return NextResponse.json({ valid });
-  }
-
-  // Both rotate and regenerate_recovery_codes require password + current 2FA/recovery code
-  const passwordOk = verifyPassword(parsed.data.currentPassword, user.passwordHash);
-  if (!passwordOk) {
-    return NextResponse.json({ error: "Contraseña actual incorrecta." }, { status: 401 });
-  }
-
-  let secondFactorOk = false;
-  if (user.totpSecret && verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, parsed.data.currentTotpCode)) {
-    secondFactorOk = true;
-  } else if (await consumeRecoveryCode(user.id, parsed.data.currentTotpCode)) {
-    secondFactorOk = true;
-  }
-
-  if (!secondFactorOk) {
-    return NextResponse.json(
-      { error: "Código 2FA (o código de recuperación) incorrecto." },
-      { status: 401 },
-    );
-  }
-
-  await clearLoginFailures(rateKey);
-  if (parsed.data.action === "regenerate_recovery_codes") {
-    const recoveryCodes = await generateRecoveryCodesForUser(user.id, 8);
-    await recordAuditLog({
-      actorUserId: user.id,
-      action: "ADMIN_2FA_RECOVERY_CODES_REGENERATED",
-      entityType: "user",
-      entityId: user.id,
-    });
-    return NextResponse.json({
-      ok: true,
-      recoveryCodes,
-      recoveryCodesRemaining: recoveryCodes.length,
-    });
-  }
-
-  // Rotate 2FA secret + regenerate recovery codes + revoke all other active sessions
-  const newSecret = generateTotpSecret();
-  await db
-    .update(users)
-    .set({ totpSecret: sealTotpSecret(newSecret, user.id), totpEnabled: true, updatedAt: new Date() })
-    .where(eq(users.id, user.id));
-
-  const recoveryCodes = await generateRecoveryCodesForUser(user.id, 8);
-  const revokedCount = await revokeAllUserSessions(user.id, auth.session.jti);
-
-  await recordAuditLog({
-    actorUserId: user.id,
-    action: "ADMIN_2FA_SECRET_ROTATED",
-    entityType: "user",
-    entityId: user.id,
-    metadata: { revokedOtherSessions: revokedCount },
+  const input = parsed.data;
+  // Prepare outputs before modifying credentials; QR generation failure cannot
+  // leave an operator with an undisclosed secret.
+  const newSecret = input.action === "rotate" ? generateTotpSecret() : null;
+  const uri = newSecret ? buildTotpUri(newSecret, auth.session.email) : null;
+  const qrDataUrl = uri ? await QRCode.toDataURL(uri, { margin: 1, width: 220, color: { dark: "#09090b", light: "#f4f1ea" } }) : null;
+  const protection = createSessionProtection(request);
+  const token = newSecret ? await signSessionToken({ ...auth.session, jti: undefined }, auth.session.exp) : null;
+  const next = token ? await verifySessionToken(token) : null;
+  const result = await db.transaction(async tx => {
+    const user = await lockPrimarySessionInTx(tx, auth.session);
+    if (!user || !user.totpEnabled || !user.totpSecret) return { error: "Sesión vencida", status: 401 };
+    if (input.action === "verify_test") return { valid: verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, input.code) };
+    if (!verifyPassword(input.currentPassword, user.passwordHash)) return { error: "Contraseña actual incorrecta.", status: 401 };
+    const valid = verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, input.currentTotpCode);
+    if (!valid && !(await consumeRecoveryCodeInTx(tx, user.id, input.currentTotpCode))) return { error: "Código 2FA incorrecto.", status: 401 };
+    const recoveryCodes = await generateRecoveryCodesInTx(tx, user.id, 8);
+    if (input.action === "regenerate_recovery_codes") {
+      await tx.insert(auditLogs).values({ actorUserId: user.id, action: "ADMIN_2FA_RECOVERY_CODES_REGENERATED", entityType: "user", entityId: user.id });
+      return { ok: true, recoveryCodes, recoveryCodesRemaining: recoveryCodes.length };
+    }
+    if (!newSecret || !next?.jti || !next.exp) throw new Error("Session rotation unavailable");
+    await tx.update(users).set({ totpSecret: sealTotpSecret(newSecret, user.id), updatedAt: new Date() }).where(eq(users.id, user.id));
+    const revokedCount = await revokeUserSessionsInTx(tx, user.id, auth.session.jti);
+    await tx.update(userSessions).set({ deviceHash: null }).where(eq(userSessions.userId, user.id));
+    protection.candidate = undefined;
+    await issuePrimarySessionInTx(tx, { userId: user.id, jti: next.jti, expiresAt: new Date(next.exp * 1000), request, protection });
+    await tx.insert(auditLogs).values({ actorUserId: user.id, action: "ADMIN_2FA_SECRET_ROTATED", entityType: "user", entityId: user.id,
+      metadataJson: { revokedOtherSessions: revokedCount, rotatedCurrent: true } });
+    return { email: user.email, totpEnabled: true, locked: false, secret: newSecret, otpauthUri: uri, qrDataUrl,
+      recoveryCodes, recoveryCodesRemaining: recoveryCodes.length, revokedOtherSessions: revokedCount };
   });
-
-  const otpauthUri = buildTotpUri(newSecret, user.email);
-  const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
-    margin: 1,
-    width: 220,
-    color: { dark: "#09090b", light: "#f4f1ea" },
-  });
-
-  return NextResponse.json({
-    email: user.email,
-    totpEnabled: true,
-    locked: false,
-    secret: newSecret,
-    otpauthUri,
-    qrDataUrl,
-    recoveryCodes,
-    recoveryCodesRemaining: recoveryCodes.length,
-    revokedOtherSessions: revokedCount,
-  });
+  if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+  if (!("valid" in result) || result.valid) await clearLoginFailures(rateKey);
+  const response = NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+  if (token && next?.exp) attachSessionCookie(response, token, Math.max(0, next.exp - Math.floor(Date.now()/1000)), protection);
+  return response;
 }

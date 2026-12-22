@@ -1,3 +1,4 @@
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import { redirect } from "next/navigation";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -60,6 +61,7 @@ export default async function BarberDashboardPage() {
 
   return (
     <DashboardShell
+      expectedSessionScope={sessionScopeKey(session)}
       title={tenant.name}
       roleLabel="Barbero"
       userName={barber.displayName}

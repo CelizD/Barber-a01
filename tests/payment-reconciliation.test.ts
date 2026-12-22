@@ -2035,7 +2035,7 @@ describe("B2/B3 local payment lifecycle", () => {
       const other = randomUUID();
       await db
         .insert(userSessions)
-        .values({ userId: a.owner.id, jti: other, expiresAt: new Date(Date.now() + 600000) });
+        .values({ userId: a.owner.id, jti: other, expiresAt: new Date(Date.now() + 600000), revokedAt: new Date() });
       const start = await maintainOwnerFinancialMfa(i, {
         action: "recover_start",
         password: i.password,
@@ -2067,7 +2067,7 @@ describe("B2/B3 local payment lifecycle", () => {
           { ...i, sessionJti: other },
           { action: "rotate_confirm", password: i.password, code: nextCode },
         ),
-      ).rejects.toMatchObject({ status: 409 });
+      ).rejects.toMatchObject({ status: 401 });
       const confirmed = await maintainOwnerFinancialMfa(i, {
         action: "rotate_confirm",
         password: i.password,

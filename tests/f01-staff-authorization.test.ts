@@ -23,8 +23,8 @@ import { PATCH as replyOwner, POST as createOwnerTicket } from "@/app/api/suppor
 import { POST as replyStaff } from "@/app/api/admin/tickets/[id]/messages/route";
 import { GET as getOwnerMessages } from "@/app/api/support/tickets/[id]/messages/route";
 
-const cookie = vi.hoisted(() => ({ value: "" }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "vorantheus_session" && cookie.value ? { value: cookie.value } : undefined }) }));
+const cookie = vi.hoisted(() => ({ value: "", proof: "" }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "vorantheus_session" && cookie.value ? { value: cookie.value } : name === "vorantheus_session_proof" && cookie.proof ? { value: cookie.proof } : undefined }) }));
 
 const userIds: string[] = [];
 const tenantIds: string[] = [];
@@ -57,7 +57,7 @@ const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
 const startRequest = (tenantId: string) => supportRequest(staffOrigin, staffOrigin, { tenantId, codeChallenge });
 const exchangeRequest = (grant: string, proof = verifier) => supportRequest(saasOrigin, staffOrigin, { grant, verifier: proof });
 beforeEach(() => {
-  cookie.value = "";
+  cookie.value = ""; cookie.proof = "";
   vi.stubEnv("STAFF_APP_HOST", "staff.example.test");
   vi.stubEnv("SAAS_APP_HOST", "saas.example.test");
 });
@@ -155,7 +155,7 @@ describe("F01.02 explicit Staff permissions and tenant isolation", () => {
     const { grant, exchangeUrl } = await result.json();
     expect(exchangeUrl).toBe(saasOrigin + "/api/auth/support/handoff");
     expect(await verifySessionToken(grant)).toBeNull();
-    cookie.value = "";
+    cookie.value = ""; cookie.proof = "";
     expect((await exchangeSupport(exchangeRequest(grant, randomBytes(32).toString("base64url")))).status).toBe(403);
     const [first, second] = await Promise.all([exchangeSupport(exchangeRequest(grant)), exchangeSupport(exchangeRequest(grant))]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
@@ -180,7 +180,7 @@ describe("F01.02 explicit Staff permissions and tenant isolation", () => {
     expect(isSupportMutationBlocked(issued!, "POST", "/api/auth/support/exit")).toBe(false);
     expect(isSupportMutationBlocked(issued!, "GET", "/dashboard/owner")).toBe(false);
     expect(isSupportMutationBlocked(support.token, "POST", "/api/admin/tickets")).toBe(false);
-    cookie.value = issued!;
+    cookie.value = issued!; cookie.proof = exchanged.cookies.get("vorantheus_session_proof")!.value;
     expect((await endSupport(supportRequest(saasOrigin, staffOrigin))).status).toBe(403);
     const end = await endSupport(supportRequest(saasOrigin, saasOrigin));
     expect(end.status).toBe(200);
@@ -223,7 +223,7 @@ describe("F01.02 explicit Staff permissions and tenant isolation", () => {
     expect(conflict.cookies.get("vorantheus_session")).toBeUndefined();
     expect((await endSupport(supportRequest(saasOrigin, saasOrigin))).status).toBe(400);
     expect(await isSessionRevoked(owner.session.jti!)).toBe(false);
-    cookie.value = "";
+    cookie.value = ""; cookie.proof = "";
     const expired = await issueHandoff({ sub: support.session.sub, ownerId: owner.session.sub, tenantId,
       parentJti: support.session.jti!, parentExp: support.session.exp!, codeChallenge,
     }, supportOrigins()!, Math.floor(Date.now() / 1000) - 10);

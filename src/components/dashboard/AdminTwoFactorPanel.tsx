@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { KeyRound, Lock, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
+import { SessionDevicesPanel } from "./SessionDevicesPanel";
+import { KeyRound, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 
 interface SetupData {
   email: string;
@@ -13,20 +14,8 @@ interface SetupData {
   recoveryCodesRemaining: number;
 }
 
-interface SessionItem {
-  id: string;
-  jti: string;
-  ipAddress: string | null;
-  userAgent: string | null;
-  isTrusted: boolean;
-  isCurrent: boolean;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
 export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2fa" | "sessions" }) {
   const [data, setData] = useState<SetupData | null>(null);
-  const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [currentPassword, setCurrentPassword] = useState("");
   const [currentTotpCode, setCurrentTotpCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -37,10 +26,7 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
   const [oneTimeCodes, setOneTimeCodes] = useState<string[] | null>(null);
 
   async function loadAll() {
-    const [r2fa, rSess] = await Promise.all([
-      fetch("/api/auth/2fa/setup").then((r) => r.json()).catch(() => null),
-      fetch("/api/admin/sessions").then((r) => r.json()).catch(() => null),
-    ]);
+    const r2fa = await fetch("/api/auth/2fa/setup", { cache: "no-store" }).then(r => r.json()).catch(() => null);
     if (r2fa && r2fa.email) {
       setData(r2fa);
       if (r2fa.qrDataUrl && r2fa.secret) {
@@ -49,9 +35,6 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
       if (Array.isArray(r2fa.recoveryCodes)) {
         setOneTimeCodes(r2fa.recoveryCodes);
       }
-    }
-    if (rSess && Array.isArray(rSess.sessions)) {
-      setSessions(rSess.sessions);
     }
   }
 
@@ -115,53 +98,6 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
       setMessage(
         `Contraseña actualizada. Sesiones adicionales cerradas: ${out.revokedOtherSessions ?? 0}.`,
       );
-      await loadAll();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRevokeAllOthers() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await fetch("/api/admin/sessions", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "all_others" }),
-      });
-      const out = await res.json();
-      if (res.ok) {
-        setMessage(`Se cerraron ${out.revokedCount ?? 0} sesiones adicionales.`);
-        await loadAll();
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRevokeSingle(jti: string) {
-    setBusy(true);
-    try {
-      await fetch("/api/admin/sessions", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "single", jti }),
-      });
-      await loadAll();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleToggleTrust(id: string, isTrusted: boolean) {
-    setBusy(true);
-    try {
-      await fetch("/api/admin/sessions", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, isTrusted }),
-      });
       await loadAll();
     } finally {
       setBusy(false);
@@ -309,85 +245,7 @@ export function AdminTwoFactorPanel({ initialView = "2fa" }: { initialView?: "2f
         </section>
       )}
 
-      {/* Sessions History & Bulk Revocation */}
-      <section className="space-y-4">
-        <div className="pb-4 border-b border-white/[0.1] flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold tracking-[-0.02em]">
-              Historial de sesiones y dispositivos
-            </h2>
-            <p className="text-xs text-[#86868b] mt-0.5">
-              Consulta IP, navegador y revoca accesos sospechosos al instante.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleRevokeAllOthers}
-            className="btn-ghost px-4 py-2 rounded-full text-xs text-red-300 border-red-500/30 flex items-center gap-1.5"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Cerrar todas las demás sesiones
-          </button>
-        </div>
-
-        <div className="border-b border-white/[0.1] divide-y divide-white/[0.08]">
-          {sessions.length === 0 ? (
-            <p className="py-6 text-xs text-[#86868b]">Sin sesiones registradas aún.</p>
-          ) : (
-            sessions.map((s) => (
-              <div
-                key={s.id}
-                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[#f5f5f7]">{s.ipAddress ?? "IP local"}</span>
-                    {s.isCurrent && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
-                        Sesión actual
-                      </span>
-                    )}
-                    {s.isTrusted && !s.revokedAt && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d4b06a]/15 text-[#e6c88a]">
-                        Confiable
-                      </span>
-                    )}
-                    {s.revokedAt && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-300">
-                        Revocada
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[#86868b] truncate mt-0.5 max-w-xl">
-                    {s.userAgent ?? "Navegador"} · {new Date(s.createdAt).toLocaleString("es-MX")}
-                  </p>
-                </div>
-                {!s.revokedAt && (
-                  <div className="flex items-center gap-2 self-start sm:self-center">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTrust(s.id, !s.isTrusted)}
-                      className="btn-ghost px-3 py-1 rounded-full text-[11px]"
-                    >
-                      {s.isTrusted ? "Quitar confianza" : "Marcar confiable"}
-                    </button>
-                    {!s.isCurrent && (
-                      <button
-                        type="button"
-                        onClick={() => handleRevokeSingle(s.jti)}
-                        className="btn-ghost px-3 py-1 rounded-full text-[11px] text-red-300"
-                      >
-                        Revocar
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-      </section>
+      <SessionDevicesPanel />
     </div>
   );
 }

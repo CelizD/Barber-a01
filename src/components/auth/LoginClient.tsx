@@ -6,7 +6,7 @@ import Link from "next/link";
 import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
 import { Check, Copy, KeyRound, ShieldCheck } from "lucide-react";
 
-export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) {
+export function LoginClient({ isStaffHost = false, sessionEnded = false }: { isStaffHost?: boolean; sessionEnded?: boolean }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -105,6 +105,7 @@ export function LoginClient({ isStaffHost = false }: { isStaffHost?: boolean }) 
       </Link>
 
       <div className="surface-card rounded-3xl p-8 sm:p-9 w-full max-w-[420px]">
+        {sessionEnded && <p role="status" className="mb-4 text-sm text-amber-200">Tu sesión terminó o fue reemplazada. Inicia sesión nuevamente.</p>}
         {step === "credentials" ? (
           <form onSubmit={handleLogin} className="space-y-5">
             <div className="text-center">

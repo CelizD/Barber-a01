@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, gt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { userSessions } from "@/db/schema";
+import { auditLogs, userSessions } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
-import { revokeAllUserSessions, revokeSessionToken } from "@/lib/auth/session";
-import { recordAuditLog } from "@/lib/audit";
+import { clearSessionCookies, lockPrimarySessionInTx, revokeOwnSessions } from "@/lib/auth/session";
+import { hasStaffPermission, resolveStaffRole } from "@/lib/security/staff-permissions";
 
 const deleteSchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("single"), jti: z.string().min(6) }),
+  z.object({ mode: z.literal("single"), id: z.string().uuid().optional(), jti: z.string().min(6).max(96).optional() }),
   z.object({ mode: z.literal("all_others") }),
 ]);
 
@@ -24,57 +24,35 @@ export async function GET() {
     .limit(30);
 
   return NextResponse.json({
-    currentJti: auth.session.jti ?? null,
     sessions: rows.map((s) => ({
       id: s.id,
-      jti: s.jti,
-      ipAddress: s.ipAddress,
-      userAgent: s.userAgent,
+      ipAddress: s.sessionKind === "PRIMARY" ? s.ipAddress : null,
+      userAgent: s.sessionKind === "PRIMARY" ? s.userAgent : null,
       isTrusted: s.isTrusted,
       isCurrent: Boolean(auth.session.jti && s.jti === auth.session.jti),
       revokedAt: s.revokedAt ? s.revokedAt.toISOString() : null,
+      expiresAt: s.expiresAt.toISOString(),
       lastSeenAt: s.lastSeenAt.toISOString(),
       createdAt: s.createdAt.toISOString(),
     })),
-  });
+  }, { headers: { "Cache-Control": "no-store, private" } });
 }
 
 export async function DELETE(request: Request) {
   const auth = await requireStaffPermission("security:sessions");
   if ("error" in auth) return auth.error;
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = deleteSchema.safeParse(body);
-  if (!parsed.success) {
+  if (!parsed.success || (parsed.data.mode === "single" && (!!parsed.data.id === !!parsed.data.jti))) {
     return NextResponse.json({ error: "Acción de sesión inválida" }, { status: 400 });
   }
 
-  if (parsed.data.mode === "all_others") {
-    const count = await revokeAllUserSessions(auth.session.sub, auth.session.jti);
-    await recordAuditLog({
-      actorUserId: auth.session.sub,
-      action: "STAFF_SESSIONS_REVOKED_ALL_OTHERS",
-      entityType: "user",
-      entityId: auth.session.sub,
-      metadata: { revokedCount: count },
-    });
-    return NextResponse.json({ ok: true, revokedCount: count });
-  }
-
-  const [owned] = await db.select({ jti: userSessions.jti, expiresAt: userSessions.expiresAt })
-    .from(userSessions)
-    .where(and(eq(userSessions.jti, parsed.data.jti), eq(userSessions.userId, auth.session.sub)))
-    .limit(1);
-  if (!owned) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
-  await revokeSessionToken({ jti: owned.jti, userId: auth.session.sub, exp: Math.floor(owned.expiresAt.getTime() / 1000) });
-  await recordAuditLog({
-    actorUserId: auth.session.sub,
-    action: "STAFF_SESSION_REVOKED",
-    entityType: "user",
-    entityId: auth.session.sub,
-    metadata: { jti: parsed.data.jti },
-  });
-  return NextResponse.json({ ok: true, revokedCount: 1 });
+  const result = await revokeOwnSessions(auth.session, parsed.data.mode === "all_others" ? { allOthers: true } : { id: parsed.data.id, jti: parsed.data.jti });
+  if (result.status !== 200) return NextResponse.json({ error: result.status === 404 ? "Sesión no encontrada" : "Sesión vencida" }, { status: result.status });
+  const res = NextResponse.json({ ok: true, revokedCount: result.count, currentRevoked: result.current }, { headers: { "Cache-Control": "no-store" } });
+  if (result.current) clearSessionCookies(res);
+  return res;
 }
 
 const trustSchema = z.object({
@@ -86,25 +64,26 @@ export async function PATCH(request: Request) {
   const auth = await requireStaffPermission("security:sessions");
   if ("error" in auth) return auth.error;
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = trustSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
-  const [updated] = await db
-    .update(userSessions)
-    .set({ isTrusted: parsed.data.isTrusted })
-    .where(and(eq(userSessions.id, parsed.data.id), eq(userSessions.userId, auth.session.sub)))
-    .returning({ id: userSessions.id });
-  if (!updated) return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
-
-  await recordAuditLog({
-    actorUserId: auth.session.sub,
-    action: parsed.data.isTrusted ? "STAFF_DEVICE_TRUSTED" : "STAFF_DEVICE_UNTRUSTED",
-    entityType: "user_session",
-    entityId: parsed.data.id,
+  const result = await db.transaction(async tx => {
+    const user = await lockPrimarySessionInTx(tx, auth.session);
+    const role = resolveStaffRole(user?.staffRole);
+    if (!user || !role || !hasStaffPermission(role, "security:sessions")) return 401;
+    const [updated] = await tx.update(userSessions).set({ isTrusted: parsed.data.isTrusted })
+      .where(and(eq(userSessions.id, parsed.data.id), eq(userSessions.userId, user.id),
+        eq(userSessions.sessionKind, "PRIMARY"), isNull(userSessions.revokedAt), gt(userSessions.expiresAt, new Date())))
+      .returning({ id: userSessions.id });
+    if (!updated) return 404;
+    // This legacy annotation never authorizes, bypasses MFA, or prolongs a session.
+    await tx.insert(auditLogs).values({ actorUserId: user.id,
+      action: parsed.data.isTrusted ? "STAFF_DEVICE_TRUSTED" : "STAFF_DEVICE_UNTRUSTED",
+      entityType: "user_session", entityId: updated.id });
+    return 200;
   });
-
-  return NextResponse.json({ ok: true });
+  return NextResponse.json(result === 200 ? { ok: true } : { error: "Sesión no disponible" }, { status: result, headers: { "Cache-Control": "no-store" } });
 }

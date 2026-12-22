@@ -1,10 +1,18 @@
 "use client";
 
 import type { TenantPermission } from "@/lib/security/tenant-permissions";
-import { useState } from "react";
-import { CalendarOff, Star } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CalendarDays, CalendarOff, Star, Wallet } from "lucide-react";
+import { useDashboardMobileNav } from "./DashboardShell";
+import { permittedNavigation } from "@/lib/dashboard-navigation";
 import { formatCurrency } from "@/lib/format";
 import type { BarberRankingRow } from "@/modules/reviews/service";
+
+const BARBER_MODULES = [{ title: "Mi trabajo", items: [
+    { id: "agenda", label: "Agenda personal", icon: <CalendarDays className="size-4" /> },
+    { id: "earnings", label: "Comisiones y rendimiento", icon: <Wallet className="size-4" /> },
+    { id: "blocks", label: "Disponibilidad", icon: <CalendarOff className="size-4" /> },
+  ] }];
 
 interface Props {
   permissions: TenantPermission[];
@@ -39,6 +47,18 @@ export function BarberDashboardClient({
   ranking,
   rankPosition,
 }: Props) {
+  const { setMobileNav } = useDashboardMobileNav();
+  const [selected, setSelected] = useState<TenantPermission>("agenda");
+  const groups = permittedNavigation(BARBER_MODULES, id => permissions.includes(id as TenantPermission));
+  const tab = groups.flatMap(group => group.items).some(item => item.id === selected)
+    ? selected : groups[0]?.items[0]?.id;
+  useEffect(() => {
+    const authorized = permittedNavigation(BARBER_MODULES, id => permissions.includes(id as TenantPermission));
+    setMobileNav({ groups: authorized, activeId: tab ?? "", onSelect: id => {
+      if (authorized.some(group => group.items.some(item => item.id === id))) setSelected(id as TenantPermission);
+    } });
+    return () => setMobileNav(null);
+  }, [permissions, tab, setMobileNav]);
   const [appointments, setAppointments] = useState(initialAppointments);
   const [blockDate, setBlockDate] = useState("");
   const [blockReason, setBlockReason] = useState("Día libre personal");
@@ -74,7 +94,7 @@ export function BarberDashboardClient({
 
   return (
     <div className="space-y-6">
-      {permissions.includes("earnings") && <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      {tab === "earnings" && <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="surface-card rounded-lg p-5">
           <p className="text-xs text-[#a19d94]">Posición en Ranking</p>
           <p className="font-serif text-3xl font-semibold text-[#c9a45c] mt-1">
@@ -108,13 +128,13 @@ export function BarberDashboardClient({
       {!permissions.some(p => ["agenda", "earnings", "blocks"].includes(p)) && <p className="surface-card rounded-xl p-5">No tienes módulos del panel habilitados. Consulta al propietario.</p>}
 
       {message && (
-        <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a]">
+        <div role="status" className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a]">
           {message}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {permissions.includes("agenda") && <section className="lg:col-span-8 surface-card rounded-xl overflow-hidden">
+        {tab === "agenda" && <section className="lg:col-span-12 surface-card rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-white/[0.08]">
             <h2 className="font-serif text-xl font-semibold">Mi Agenda Personal</h2>
           </div>
@@ -151,14 +171,15 @@ export function BarberDashboardClient({
           </div>
         </section>}
 
-        {permissions.includes("blocks") && <form onSubmit={createAllDayBlock} className="lg:col-span-4 surface-card rounded-xl p-6 space-y-4 h-fit">
+        {tab === "blocks" && <form onSubmit={createAllDayBlock} className="lg:col-span-6 surface-card rounded-xl p-6 space-y-4 h-fit">
           <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
             <CalendarOff className="h-4 w-4 text-[#c9a45c]" />
             Bloquear día libre
           </h3>
           <div>
-            <label className="block text-xs text-[#a19d94] mb-1">Fecha</label>
+            <label htmlFor="block-date" className="block text-xs text-[#a19d94] mb-1">Fecha</label>
             <input
+              id="block-date"
               type="date"
               required
               value={blockDate}
@@ -168,8 +189,9 @@ export function BarberDashboardClient({
             />
           </div>
           <div>
-            <label className="block text-xs text-[#a19d94] mb-1">Motivo</label>
+            <label htmlFor="block-reason" className="block text-xs text-[#a19d94] mb-1">Motivo</label>
             <input
+              id="block-reason"
               required
               value={blockReason}
               onChange={(e) => setBlockReason(e.target.value)}

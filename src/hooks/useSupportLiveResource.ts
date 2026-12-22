@@ -19,6 +19,7 @@ export function useSupportLiveResource<T>(
   url: string | null,
   interval = 10000,
   incremental = false,
+  expectedScope?: string,
 ) {
   const [snapshot, setSnapshot] = useState<Snapshot<T> | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
@@ -83,6 +84,11 @@ export function useSupportLiveResource<T>(
         const data = (await response.json()) as T;
         if (stopped || controller !== active) return;
         if (active.signal.aborted) throw new Error("Support sync timeout");
+        if (expectedScope && (data as {scope?: string}).scope !== expectedScope) {
+          unauthorized = true;
+          setSnapshot({ url: url!, data: null, status: "unauthorized" });
+          return;
+        }
         if (incremental) {
           const page = data as ActivityPage;
           if (
@@ -131,6 +137,7 @@ export function useSupportLiveResource<T>(
     refreshRef.current = restart;
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", restart);
+    window.addEventListener("focus", visible);
     window.addEventListener("offline", restart);
     void run();
     return () => {
@@ -140,12 +147,14 @@ export function useSupportLiveResource<T>(
       refreshRef.current = () => undefined;
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("online", restart);
+      window.removeEventListener("focus", visible);
       window.removeEventListener("offline", restart);
     };
-  }, [url, interval, incremental]);
+  }, [url, interval, incremental, expectedScope]);
 
+  const sameScope = !expectedScope || !snapshot?.data || (snapshot.data as {scope?:string}).scope === expectedScope;
   return {
-    data: snapshot?.url === url ? snapshot.data : null,
+    data: snapshot?.url === url && sameScope ? snapshot.data : null,
     status: snapshot?.url === url ? snapshot.status : "loading",
     refresh,
   };

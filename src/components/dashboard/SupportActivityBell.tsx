@@ -2,15 +2,30 @@
 
 import { Bell } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useSupportLiveResource, type ActivitySummary } from "@/hooks/useSupportLiveResource";
+import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
+import type { DashboardNotificationSnapshot } from "@/lib/notifications/dashboard";
+import { useDashboardMobileNav } from "./DashboardShell";
 
 export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen: () => void }) {
-  const live = useSupportLiveResource<ActivitySummary>(
-    staff ? "/api/admin/tickets/activity" : "/api/support/tickets/activity",
-    10000, true,
+  const {sessionScope} = useDashboardMobileNav();
+  const endpoint=staff?"/api/admin/notifications":"/api/dashboard/notifications";
+  const live = useSupportLiveResource<DashboardNotificationSnapshot>(
+    sessionScope ? endpoint+"?channel=support" : null, 10000, false, sessionScope
   );
-  const previous = useRef<ActivitySummary>({ count: 0, urgentCount: 0 });
-  const [read, setRead] = useState<ActivitySummary>({ count: 0, urgentCount: 0 });
+  const previous = useRef<{count:number;urgentCount:number}|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [readError,setReadError]=useState(false);
+  async function markRead(){
+    if(busy||!sessionScope||live.status!=="connected")return;
+    const ids=live.data?.events.filter(e=>!e.isRead).map(e=>e.id)??[];
+    if(!ids.length)return;
+    setBusy(true);setReadError(false);
+    try{
+      const r=await fetch(endpoint,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({scope:sessionScope,channel:"support",ids})});
+      if(!r.ok)throw Error();
+      live.refresh();
+    }catch{setReadError(true);}finally{setBusy(false);}
+  }
   const [browserAlerts, setBrowserAlerts] = useState(false);
   const [sound, setSound] = useState(false);
   const audio = useRef<AudioContext | null>(null);
@@ -22,14 +37,15 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
   );
   useEffect(() => {
     if (live.status === "unauthorized") {
-      setRead({ count: 0, urgentCount: 0 });
-      previous.current = { count: 0, urgentCount: 0 };
+      previous.current = null;
       return;
     }
     if (!live.data) return;
-    const fresh = live.data.count - previous.current.count;
-    const urgent = live.data.urgentCount > previous.current.urgentCount;
-    previous.current = live.data;
+    const old=previous.current;
+    previous.current={count:live.data.unreadCount,urgentCount:live.data.urgentCount};
+    if(!old)return;
+    const fresh = live.data.unreadCount - old.count;
+    const urgent = live.data.urgentCount > old.urgentCount;
     if (fresh <= 0) return;
     if (
       browserAlerts &&
@@ -61,8 +77,8 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
       }
     }
   }, [live.data, live.status, browserAlerts, sound]);
-  const unread = Math.max(0, (live.data?.count ?? 0) - read.count);
-  const urgentCount = Math.max(0, (live.data?.urgentCount ?? 0) - read.urgentCount);
+  const unread = live.data?.unreadCount ?? 0;
+  const urgentCount = live.data?.urgentCount ?? 0;
 
   async function toggleSound() {
     if (sound) {
@@ -96,8 +112,8 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
         </span>
       </button>
       {unread > 0 && (
-        <button type="button" className="underline" onClick={() => setRead(live.data ?? { count: 0, urgentCount: 0 })}>
-          Marcar avisos como leídos
+        <button type="button" className="underline" disabled={busy||live.status!=="connected"} onClick={()=>void markRead()}>
+          Marcar avisos como leídos (máx. 40)
         </button>
       )}
       <button
@@ -126,6 +142,7 @@ export function SupportActivityBell({ staff, onOpen }: { staff: boolean; onOpen:
       >
         Avisos del navegador: {browserAlerts ? "sí" : "no"}
       </button>
+      {readError && <span role="alert">No se confirmó la lectura.</span>}
       {live.status === "retrying" && <span role="status">Reconectando avisos…</span>}
       {live.status === "unauthorized" && <span role="status">Sesión o permiso vencido.</span>}
     </div>

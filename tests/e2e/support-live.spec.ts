@@ -44,7 +44,7 @@ test("support ticket, incoming messages and alerts sync between two authenticate
     {
       id: staffId,
       role: "SUPER_ADMIN",
-      staffRole: "SUPER_ADMIN",
+      staffRole: "SUPPORT",
       tenantId: null,
       email: staffEmail,
       fullName: "Support test agent",
@@ -82,11 +82,18 @@ test("support ticket, incoming messages and alerts sync between two authenticate
 
     const staffPage = await staff.newPage();
     const initial = staffPage.waitForResponse(
-      (r) => r.url().endsWith("/api/admin/tickets/activity") && r.ok(),
+      (r) => r.url().endsWith("/api/admin/notifications?channel=support") && r.ok(),
     );
     await staffPage.goto("/dashboard/admin");
     // Wait for the first snapshot; no navigation/reload thereafter.
     await initial;
+    const staffNav = staffPage.getByRole("navigation", { name: "Módulos del panel" });
+    await staffNav.getByRole("searchbox").fill("conciliacion");
+    await expect(staffNav.getByRole("status")).toContainText("No encontramos módulos");
+    await expect(staffNav.getByRole("button", { name: "Pagos y conciliación" })).toHaveCount(0);
+    await staffNav.getByRole("button", { name: "Limpiar búsqueda" }).click();
+    expect((await staff.request.get("/api/admin/financial-alerts")).status()).toBe(403);
+    expect((await staff.request.get("/api/admin/reconciliation-report?lookup=true")).status()).toBe(403);
     const ownerPage = await owner.newPage();
     await ownerPage.goto("/dashboard/owner");
     await ownerPage.getByRole("button", { name: "Soporte Vorantheus" }).first().click();
@@ -226,9 +233,10 @@ test("support ticket, incoming messages and alerts sync between two authenticate
     ).toBeVisible({ timeout: 15000 });
     expect((await staff.request.post("/api/auth/logout", { headers })).status()).toBe(200);
     await staffPage.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(
-      staffPage.getByText("Sesión o permiso vencido. Vuelve a iniciar sesión.", { exact: true }),
-    ).toBeVisible({ timeout: 15000 });
+    await expect.poll(async () => {
+      return staffPage.url().includes("/login") ||
+        await staffPage.getByText("Sesión o permiso vencido. Vuelve a iniciar sesión.", { exact: true }).isVisible();
+    }, { timeout: 15000 }).toBe(true);
     await expect(staffPage.getByText("Respuesta pública " + unique, { exact: true })).toHaveCount(
       0,
     );

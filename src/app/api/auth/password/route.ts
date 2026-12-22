@@ -1,85 +1,66 @@
+import { createSessionProtection } from "@/lib/auth/session-protection";
 import { openTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { users } from "@/db/schema";
-import { getSession, revokeAllUserSessions } from "@/lib/auth/session";
+import { auditLogs, users, userSessions } from "@/db/schema";
+import { attachSessionCookie, getSession, issuePrimarySessionInTx, lockPrimarySessionInTx, revokeUserSessionsInTx } from "@/lib/auth/session";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { verifyTotpCode } from "@/lib/auth/totp";
-import { consumeRecoveryCode } from "@/lib/auth/recovery-codes";
+import { consumeRecoveryCodeInTx } from "@/lib/auth/recovery-codes";
 import { validateStrongPassword } from "@/lib/security/password-policy";
-import { recordAuditLog } from "@/lib/audit";
-
 import { reserveAuthAttempt, clearLoginFailures } from "@/lib/auth/rate-limit";
+import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
 
 const schema = z.object({
-  currentPassword: z.string().min(6),
+  currentPassword: z.string().min(6).max(1024),
   newPassword: z.string().min(10).max(128),
   currentTotpCode: z.string().min(6).max(16).optional(),
 });
+const reply = (body: object, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 export async function POST(request: Request) {
   const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-
-  if (session.impersonatedByAdminId) return NextResponse.json({ error: "No se puede cambiar la contraseña desde una sesión de soporte" }, { status: 403 });
-
-  const body = await request.json();
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Completa tu contraseña actual y una contraseña nueva de al menos 10 caracteres." },
-      { status: 400 },
-    );
-  }
-
+  if (!session) return reply({ error: "No autenticado" }, 401);
+  if (session.impersonatedByAdminId) return reply({ error: "No disponible durante acceso asistido" }, 403);
+  const parsed = schema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return reply({ error: "Completa la contraseña actual y la nueva." }, 400);
   const policy = validateStrongPassword(parsed.data.newPassword);
-  if (!policy.valid) {
-    return NextResponse.json({ error: policy.errors.join(" ") }, { status: 400 });
-  }
+  if (!policy.valid) return reply({ error: policy.errors.join(" ") }, 400);
 
-  const [user] = await db.select().from(users).where(eq(users.id, session.sub)).limit(1);
-  if (!user || !user.isActive) {
-    return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
-  }
-
-  const rateKey = "password-change:" + user.id;
-  if (!(await reserveAuthAttempt(rateKey))) return NextResponse.json({ error: "Demasiados intentos" }, { status: 429 });
-  if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
-    return NextResponse.json({ error: "Contraseña actual incorrecta." }, { status: 401 });
-  }
-
-  if (user.role === "SUPER_ADMIN" && user.totpEnabled && user.totpSecret) {
-    const code = parsed.data.currentTotpCode?.trim() ?? "";
-    const okTotp = verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, code);
-    const okRecovery = !okTotp && code.length >= 8 ? await consumeRecoveryCode(user.id, code) : false;
-    if (!okTotp && !okRecovery) {
-      return NextResponse.json(
-        { error: "Se requiere tu código 2FA vigente para cambiar la contraseña de Super Admin." },
-        { status: 401 },
-      );
+  const rateKey = "password-change:" + session.sub;
+  if (!(await reserveAuthAttempt(rateKey))) return reply({ error: "Demasiados intentos" }, 429);
+  // Do not extend the original absolute session lifetime during credential rotation.
+  const protection = createSessionProtection(request);
+    const token = await signSessionToken({ ...session, jti: undefined }, session.exp);
+  const next = await verifySessionToken(token);
+  if (!next?.jti || !next.exp) return reply({ error: "No se pudo renovar la sesión" }, 500);
+  const result = await db.transaction(async tx => {
+    const user = await lockPrimarySessionInTx(tx, session);
+    if (!user || !verifyPassword(parsed.data.currentPassword, user.passwordHash))
+      return { error: "Sesión vencida o contraseña actual incorrecta." };
+    if (user.role === "SUPER_ADMIN") {
+      const code = parsed.data.currentTotpCode?.trim() ?? "";
+      const valid = !!user.totpSecret && verifyTotpCode(openTotpSecret(user.totpSecret, user.id), user.email, code);
+      if (!user.totpEnabled || (!valid && !(await consumeRecoveryCodeInTx(tx, user.id, code))))
+        return { error: "Se requiere tu código 2FA vigente." };
     }
-  }
-
-  await db
-    .update(users)
-    .set({ passwordHash: hashPassword(parsed.data.newPassword), updatedAt: new Date() })
-    .where(eq(users.id, user.id));
-
-  await clearLoginFailures(rateKey);
-  const revokedOtherSessions = await revokeAllUserSessions(user.id, session.jti);
-
-  await recordAuditLog({
-    tenantId: user.tenantId,
-    actorUserId: user.id,
-    action: "AUTH_PASSWORD_CHANGED",
-    entityType: "user",
-    entityId: user.id,
-    metadata: { revokedOtherSessions },
+    await tx.update(users).set({ passwordHash: hashPassword(parsed.data.newPassword), updatedAt: new Date() }).where(eq(users.id, user.id));
+    const revokedOtherSessions = await revokeUserSessionsInTx(tx, user.id, session.jti);
+    // Replaces the current JTI as well; copied old tokens cannot survive rotation.
+    await tx.update(userSessions).set({ deviceHash: null }).where(eq(userSessions.userId, user.id));
+    protection.candidate = undefined;
+    await issuePrimarySessionInTx(tx, { userId: user.id, jti: next.jti!, expiresAt: new Date(next.exp! * 1000), request, protection });
+    await tx.insert(auditLogs).values({
+      tenantId: user.tenantId, actorUserId: user.id, action: "AUTH_PASSWORD_CHANGED",
+      entityType: "user", entityId: user.id, metadataJson: { revokedOtherSessions, rotatedCurrent: true },
+    });
+    return { revokedOtherSessions };
   });
-
-  return NextResponse.json({ ok: true, revokedOtherSessions });
+  if ("error" in result) return reply({ error: result.error }, 401);
+  await clearLoginFailures(rateKey);
+  const response = reply({ ok: true, revokedOtherSessions: result.revokedOtherSessions });
+  attachSessionCookie(response, token, Math.max(0, next.exp - Math.floor(Date.now()/1000)), protection);
+  return response;
 }

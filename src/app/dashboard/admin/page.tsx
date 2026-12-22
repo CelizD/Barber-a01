@@ -1,4 +1,4 @@
-import { FinancialReconciliationReport } from "@/components/dashboard/FinancialReconciliationReport";
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import { redirect } from "next/navigation";
 import { desc, eq, inArray, count } from "drizzle-orm";
 import { db } from "@/db";
@@ -11,7 +11,6 @@ import {
   listBillingOverview,
 } from "@/modules/admin/service";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
-import { StaffFinancialAlertsPanel } from "@/components/dashboard/StaffFinancialAlertsPanel";
 import { AdminDashboardClient } from "@/components/dashboard/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -56,35 +55,14 @@ export default async function AdminDashboardPage() {
 
   return (
     <DashboardShell
+      expectedSessionScope={sessionScopeKey(session)}
       title="Vorantheus SaaS Control"
       roleLabel={`Staff · ${staffRole} (2FA)`}
       userName={session.fullName}
     >
-      {canReadBilling && (
-        <section className="surface-card rounded-xl p-4 mb-4" aria-label="Alertas financieras">
-          <h2 className="font-semibold">Alertas de pagos y conciliación</h2>
-          {paymentAlerts.length ? (
-            <ul className="divide-y divide-white/10">
-              {paymentAlerts.map((a) => (
-                <li key={a.tenantId} className="flex justify-between py-2 text-sm">
-                  <span>{a.name}</span>
-                  <span className="text-amber-300">{a.open} expedientes abiertos</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-[#a19d94]">Sin expedientes abiertos.</p>
-          )}
-        </section>
-      )}
-      {canReadBilling && (
-        <>
-          <StaffFinancialAlertsPanel canResolve={permissions.includes("billing:write")} />
-          <FinancialReconciliationReport staff />
-        </>
-      )}
       <AdminDashboardClient
         staffPermissions={permissions}
+        paymentAlerts={paymentAlerts}
         billingSchemaReady={billing.schemaReady}
         metrics={
           canReadBilling

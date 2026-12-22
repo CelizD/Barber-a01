@@ -1,5 +1,6 @@
 "use client";
 
+import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -78,10 +79,12 @@ export function ClientPortalClient({
   activeMembership,
 }: Props) {
   const [tab, setTab] = useState<ClientTab>("citas");
-  const { setMobileNav } = useDashboardMobileNav();
+  const { setMobileNav,sessionScope } = useDashboardMobileNav();
   const [followedShops, setFollowedShops] = useState<FollowedShopItem[]>(initialFollowedShops);
-  const [notifications, setNotifications] =
-    useState<ClientNotificationItem[]>(initialNotifications);
+  const liveNotifications=useSupportLiveResource<{scope:string;notifications:ClientNotificationItem[];unreadCount:number}>(sessionScope?"/api/client/notifications":null,10000,false,sessionScope);
+  const notifications=liveNotifications.status==="unauthorized"?[]:(liveNotifications.data?.notifications??initialNotifications);
+  const [notificationBusy,setNotificationBusy]=useState(false);
+  const [notificationError,setNotificationError]=useState(false);
   const [expandedQrId, setExpandedQrId] = useState<string | null>(null);
 
   const [wallets, setWallets] = useState(initialWallets);
@@ -138,7 +141,7 @@ export function ClientPortalClient({
       setEnrolling(false);
     }
   }
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const unreadCount = liveNotifications.data?.unreadCount??notifications.filter((n) => !n.isRead).length;
   const upcoming = appointments.filter(
     (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
   );
@@ -150,8 +153,7 @@ export function ClientPortalClient({
     setMobileNav({
       activeId: tab,
       onSelect: (id) => {
-        setTab(id as ClientTab);
-        if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+        if (["citas", "ofertas", "seguidas", "beneficios"].includes(id)) setTab(id as ClientTab);
       },
       groups: [
         {
@@ -178,8 +180,7 @@ export function ClientPortalClient({
       ],
     });
     return () => setMobileNav(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, unreadCount, followedShops.length, appointments.length]);
+  }, [tab, unreadCount, followedShops.length, appointments.length, setMobileNav]);
 
   async function handleUnfollow(tenantId: string) {
     const res = await fetch("/api/client/follows", {
@@ -193,14 +194,14 @@ export function ClientPortalClient({
   }
 
   async function handleMarkAllRead() {
-    const res = await fetch("/api/client/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    if (res.ok) {
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    }
+    const ids=notifications.filter(n=>!n.isRead).map(n=>n.id);
+    if(notificationBusy||!sessionScope||!ids.length||liveNotifications.status!=="connected")return;
+    setNotificationBusy(true);setNotificationError(false);
+    try {
+      const res=await fetch("/api/client/notifications",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids,scope:sessionScope})});
+      if(!res.ok)throw Error();
+      liveNotifications.refresh();
+    }catch{setNotificationError(true);}finally{setNotificationBusy(false);}
   }
 
   return (
@@ -211,9 +212,9 @@ export function ClientPortalClient({
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#d4b06a] font-medium">
             Portal Exclusivo de Clientes
           </p>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] mt-1">
+          <h2 className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] mt-1">
             Hola, {userName}
-          </h1>
+          </h2>
           <p className="text-xs text-[#86868b] mt-1">
             Consulta tus folios y QR, califica a tus barberos y revisa ofertas de tus barberías
             favoritas.
@@ -445,14 +446,17 @@ export function ClientPortalClient({
                 <button
                   type="button"
                   onClick={handleMarkAllRead}
+                  disabled={notificationBusy||liveNotifications.status!=="connected"}
                   className="btn-ghost px-3 py-1 rounded-full text-xs inline-flex items-center gap-1"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Marcar todas leídas
+                  Marcar visibles leídas
                 </button>
               )}
             </div>
 
+            {liveNotifications.status==="retrying" && <p role="status" className="text-xs text-[#b6b6bf]">Reconectando avisos…</p>}
+            {notificationError && <p role="alert" className="text-xs text-red-300">No se confirmó la lectura. Reintenta.</p>}
             {notifications.length === 0 ? (
               <p className="py-8 border-y border-white/[0.09] text-xs text-[#86868b]">
                 Aún no tienes notificaciones. Sigue a tus barberías favoritas para recibir alertas
@@ -480,7 +484,7 @@ export function ClientPortalClient({
                       <p className="text-sm font-medium text-[#f5f5f7] mt-1">{n.title}</p>
                       <p className="text-xs text-[#86868b] mt-0.5">{n.body}</p>
                     </div>
-                    {n.actionUrl && (
+                    {n.actionUrl && /^\/(?![\/\\])/.test(n.actionUrl) && !/[\u0000-\u001f\u007f\\]/.test(n.actionUrl) && (
                       <Link
                         href={n.actionUrl}
                         className="btn-ghost px-3.5 py-1.5 rounded-full text-xs shrink-0"

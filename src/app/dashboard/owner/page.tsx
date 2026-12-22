@@ -1,3 +1,4 @@
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import { getCommercialEntitlements, getCommercialUsage } from "@/modules/billing/commercial-access";
 import { ClientHistoryReviewPanel } from "@/components/dashboard/ClientHistoryReviewPanel";
 import { redirect } from "next/navigation";
@@ -114,6 +115,7 @@ export default async function OwnerDashboardPage() {
 
   return (
     <DashboardShell
+      expectedSessionScope={sessionScopeKey(session)}
       title={tenant.name}
       roleLabel="Dueño de Barbería"
       userName={session.fullName}
