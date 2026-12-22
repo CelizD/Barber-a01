@@ -18,10 +18,7 @@ export function getStaffGateConfig(): { user: string; pass: string } | null {
 }
 
 export function isStaffGateEnabled(): boolean {
-  if (process.env.STAFF_GATE_ENABLED?.trim().toLowerCase() !== "true") {
-    return false;
-  }
-  return getStaffGateConfig() !== null;
+  return process.env.STAFF_GATE_ENABLED?.trim().toLowerCase() === "true";
 }
 
 export function verifyStaffGateCredentials(
@@ -30,7 +27,7 @@ export function verifyStaffGateCredentials(
   override?: { user: string; pass: string } | null,
 ): boolean {
   const cfg = override !== undefined ? override : getStaffGateConfig();
-  if (!cfg) return true;
+  if (!cfg) return false;
   const uMatch = constantTimeEquals(providedUser.trim(), cfg.user.trim());
   const pMatch = constantTimeEquals(providedPass.trim(), cfg.pass.trim());
   return uMatch && pMatch;
@@ -72,7 +69,7 @@ export async function verifyStaffGateToken(
   override?: { user: string; pass: string } | null,
 ): Promise<boolean> {
   const cfg = override !== undefined ? override : getStaffGateConfig();
-  if (!cfg) return true;
+  if (!cfg) return false;
   if (!token) return false;
 
   const parts = token.split(".");

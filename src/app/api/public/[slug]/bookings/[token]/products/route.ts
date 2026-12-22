@@ -1,3 +1,4 @@
+import { readBoundedText, RequestBodyError } from "@/lib/security/bounded-body";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { createBookingProductPurchase, getBookingProductOrder } from "@/modules/booking/product-checkout";
@@ -15,11 +16,11 @@ export async function POST(req: Request, context: Context) {
     return NextResponse.json({ error: "Origen no permitido" }, { status: 403, headers });
   try {
     const { slug, token } = await context.params;
-    const body = await req.text();
-    if (body.length > 4096) return NextResponse.json({ error: "Solicitud demasiado grande" }, { status: 413, headers });
+    const body = await readBoundedText(req, 4096);
     const order = await createBookingProductPurchase(slug, token, JSON.parse(body));
     return NextResponse.json({ order }, { headers });
   } catch (e) {
+    if (e instanceof RequestBodyError) return NextResponse.json({ error: e.message }, { status: e.status, headers });
     if (e instanceof SyntaxError) return NextResponse.json({ error: "Solicitud inválida" }, { status: 400, headers });
     if (e instanceof ProductQuoteError || e instanceof PaymentReconciliationError)
       return NextResponse.json({ error: e.message }, { status: e.status, headers });

@@ -18,30 +18,11 @@ const DEFAULT_OPENING_HOURS: OpeningDayRow[] = Array.from({ length: 7 }, (_, day
 
 const SHORT_DAYS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
-let ensuredTable = false;
-
-async function ensureOpeningHoursTable(): Promise<void> {
-  if (ensuredTable) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS tenant_opening_hours (
-      tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-      day_of_week smallint NOT NULL,
-      open_time varchar(5) NOT NULL DEFAULT '09:00',
-      close_time varchar(5) NOT NULL DEFAULT '20:00',
-      is_open boolean NOT NULL DEFAULT true,
-      updated_at timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY (tenant_id, day_of_week)
-    )
-  `);
-  ensuredTable = true;
-}
-
 export async function getTenantOpeningHours(tenantId: string): Promise<OpeningDayRow[]> {
   try {
-    await ensureOpeningHoursTable();
     const res = await db.execute(sql`
       SELECT day_of_week, open_time, close_time, is_open
-      FROM tenant_opening_hours
+      FROM public.tenant_opening_hours
       WHERE tenant_id = ${tenantId}::uuid
       ORDER BY day_of_week ASC
     `);
@@ -102,13 +83,11 @@ export async function saveTenantOpeningHours(params: {
   days: OpeningDayRow[];
   applyToBarbers: boolean;
 }): Promise<{ days: OpeningDayRow[]; syncedBarbersCount: number }> {
-  await ensureOpeningHoursTable();
-
   const sorted = [...params.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
 
   for (const d of sorted) {
     await db.execute(sql`
-      INSERT INTO tenant_opening_hours (tenant_id, day_of_week, open_time, close_time, is_open, updated_at)
+      INSERT INTO public.tenant_opening_hours (tenant_id, day_of_week, open_time, close_time, is_open, updated_at)
       VALUES (${params.tenantId}::uuid, ${d.dayOfWeek}, ${d.openTime}, ${d.closeTime}, ${d.isOpen}, now())
       ON CONFLICT (tenant_id, day_of_week) DO UPDATE SET
         open_time = EXCLUDED.open_time,

@@ -1,12 +1,17 @@
+import { readBoundedText, RequestBodyError } from "@/lib/security/bounded-body";
 import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
 import { handleStripeBillingEvent, isStripeBillingEnabled } from "@/modules/billing/stripe-billing";
 async function handlePOST(request: Request) {
   if (!isStripeBillingEnabled()) return NextResponse.json({ error: "disabled" }, { status: 503 });
-  const raw = await request.text();
-  if (raw.length > 1000000)
-    return NextResponse.json({ error: "payload demasiado grande" }, { status: 413 });
+  let raw: string;
+  try { raw = await readBoundedText(request, 1000000); }
+  catch (error) {
+    if (error instanceof RequestBodyError)
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
   if (
     !verifyStripeWebhookSignature(
       raw,
