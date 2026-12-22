@@ -27,7 +27,8 @@
     "audit:production-env": "tsx scripts/audit-production-env.ts",
     "validate:release": "tsx scripts/release-validation.ts",
     "perf:baseline": "node --import tsx scripts/performance-baseline.ts",
-    "perf:baseline:http": "node --import tsx scripts/performance-http-baseline.ts"
+    "perf:baseline:http": "node --import tsx scripts/performance-http-baseline.ts",
+    "perf:postgres:scale": "node --import tsx scripts/performance-postgres-scale.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.44.0",
