@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useSupportReplyDrafts } from "@/hooks/useSupportReplyDrafts";
+import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
 import { Headphones, MessageSquare, Send } from "lucide-react";
 
 type Ticket = {
@@ -19,9 +21,7 @@ async function readJson<T extends object>(response: Response): Promise<T & { err
 }
 
 export function SupportCenterPanel() {
-  const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selected, setSelected] = useState<string>("");
-  const [messages, setMessages] = useState<Message[]>([]);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [category, setCategory] = useState("TECHNICAL");
@@ -31,21 +31,20 @@ export function SupportCenterPanel() {
   const [steps, setSteps] = useState("");
   const [expected, setExpected] = useState("");
   const [actual, setActual] = useState("");
-  const [reply, setReply] = useState("");
+  const replies = useSupportReplyDrafts(selected || null);
+  const reply = replies.draft.body;
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
 
-  const loadTickets = useCallback(async () => {
-    const data = await readJson<{ tickets: Ticket[] }>(await fetch("/api/support/tickets", { cache: "no-store" }));
-    setTickets(data.tickets ?? []);
-    setSelected(current => current || data.tickets?.[0]?.id || "");
-  }, []);
-  async function loadMessages(id: string) {
-    const data = await readJson<{ messages: Message[] }>(await fetch(`/api/support/tickets/${id}/messages`, { cache: "no-store" }));
-    setMessages(data.messages ?? []);
-  }
-  useEffect(() => { void loadTickets().catch(e => setFeedback(e.message)); }, [loadTickets]);
-  useEffect(() => { if (selected) void loadMessages(selected).catch(e => setFeedback(e.message)); }, [selected]);
+  const ticketLive = useSupportLiveResource<{ tickets: Ticket[] }>("/api/support/tickets", 10000);
+  const tickets = ticketLive.data?.tickets ?? [];
+  const messageLive = useSupportLiveResource<{ messages: Message[] }>(
+    selected && tickets.some(t => t.id === selected) ? `/api/support/tickets/${selected}/messages` : null, 5000,
+  );
+  const messages = messageLive.data?.messages ?? [];
+  useEffect(() => {
+    if (ticketLive.data) setSelected(current => current || ticketLive.data!.tickets[0]?.id || "");
+  }, [ticketLive.data]);
 
   async function createTicket(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setFeedback("");
@@ -63,27 +62,30 @@ export function SupportCenterPanel() {
           errorCode, stepsToReproduce: steps, expectedBehavior: expected, actualBehavior: actual, diagnostics }),
       }));
       setSubject(""); setMessage(""); setErrorCode(""); setSteps(""); setExpected(""); setActual("");
-      await loadTickets(); setSelected(data.ticket.id); setFeedback("Ticket enviado al equipo de soporte Vorantheus.");
+      ticketLive.refresh(); setSelected(data.ticket.id); setFeedback("Ticket enviado al equipo de soporte Vorantheus.");
     } catch (e) { setFeedback(e instanceof Error ? e.message : "No se pudo crear el ticket."); }
     finally { setBusy(false); }
   }
   async function sendReply(e: React.FormEvent) {
-    e.preventDefault(); if (!selected || !reply.trim()) return;
-    setBusy(true); setFeedback("");
+    e.preventDefault();
+    if (busy || !selected || !tickets.some(t => t.id === selected) || messageLive.status === "unauthorized") return;
+    setFeedback("");
     try {
-      await readJson<{ ok: boolean }>(await fetch("/api/support/tickets", { method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reply", ticketId: selected, body: reply }) }));
-      setReply(""); await loadMessages(selected); await loadTickets();
-    } catch (e) { setFeedback(e instanceof Error ? e.message : "No se pudo enviar la respuesta."); }
-    finally { setBusy(false); }
+      if (await replies.send(async (id, payload) => {
+        await readJson<{ ok: boolean }>(await fetch("/api/support/tickets", { method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reply", ticketId: id, body: payload.body, messageId: payload.messageId }) }));
+      })) { messageLive.refresh(); ticketLive.refresh(); }
+    } catch { setFeedback("No se pudo confirmar el envío. Reintenta sin cambiar el mensaje."); }
   }
+
   const current = tickets.find(t => t.id === selected);
   return <div className="space-y-5">
     <header className="flex items-center gap-3">
       <div className="rounded-xl border border-[#c9a45c]/30 bg-[#c9a45c]/10 p-3"><Headphones className="h-5 w-5 text-[#dfbe7a]" /></div>
       <div><h2 className="text-xl font-semibold">Soporte Vorantheus</h2><p className="text-xs text-[#a19d94]">Comunicación directa con el equipo de soporte de Barbertheus.</p></div>
     </header>
+    <p role="status" className="text-xs text-[#a19d94]">{ticketLive.status === "unauthorized" || messageLive.status === "unauthorized" ? "Sesión o permiso vencido. Vuelve a iniciar sesión." : ticketLive.status === "retrying" || messageLive.status === "retrying" ? "Reconectando soporte…" : ticketLive.status === "connected" ? "Actualización automática activa" : "Conectando con soporte…"}</p>
     {feedback && <p role="status" className="rounded-lg border border-white/10 p-3 text-sm">{feedback}</p>}
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <form onSubmit={createTicket} className="surface-card rounded-xl p-5 space-y-3">
@@ -119,7 +121,7 @@ export function SupportCenterPanel() {
           <h3 className="font-semibold flex items-center gap-2"><MessageSquare className="h-4 w-4"/> Conversación</h3>
           {current ? <><p className="text-xs text-[#a19d94]">{current.subject} · {current.status}</p>
             <div className="max-h-72 overflow-auto space-y-2">{messages.map(m=><div key={m.id} className="rounded-lg border border-white/10 p-3"><p className="text-[10px] text-[#c9a45c]">{m.senderRole} · {new Date(m.createdAt).toLocaleString("es-MX",{timeZone:"America/Tijuana"})}</p><p className="text-sm whitespace-pre-wrap">{m.body}</p></div>)}</div>
-            {current.status!=="CLOSED" && <form onSubmit={sendReply} className="flex gap-2"><input value={reply} onChange={e=>setReply(e.target.value)} placeholder="Escribe una respuesta..." className="input-dark min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"/><button disabled={busy||!reply.trim()} className="btn-gold rounded-lg px-3"><Send className="h-4 w-4"/></button></form>}
+            {current.status!=="CLOSED" && <form onSubmit={sendReply} className="flex gap-2"><input value={reply} disabled={replies.busy} maxLength={4000} onChange={e=>replies.edit({body:e.target.value})} placeholder="Escribe una respuesta..." className="input-dark min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"/><button disabled={busy||replies.busy||!reply.trim()||messageLive.status==="unauthorized"} className="btn-gold rounded-lg px-3"><Send className="h-4 w-4"/></button></form>}
           </> : <p className="text-sm text-[#a19d94]">Selecciona un ticket para consultar la conversación.</p>}
         </div>
       </section>

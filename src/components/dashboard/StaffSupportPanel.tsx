@@ -2,11 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { BookOpen, MessageSquare, Send } from "lucide-react";
+import { useSupportReplyDrafts } from "@/hooks/useSupportReplyDrafts";
+import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
 
 interface TicketRow {
   id: string;
   tenantId: string;
   tenantName: string;
+  assignedStaffUserId: string | null;
   category: string;
   priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   status: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
@@ -55,17 +58,15 @@ export function StaffSupportPanel({
   initialSubTab?: "tickets" | "kb";
 }) {
   const [subTab, setSubTab] = useState<"tickets" | "kb">(initialSubTab);
-  const [tickets, setTickets] = useState<TicketRow[]>([]);
-  const [sla, setSla] = useState<{
+  type Sla = {
     openCount: number;
     resolvedCount: number;
     avgFirstResponseMinutes: number;
     avgSatisfaction: number | null;
-  } | null>(null);
+  };
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<MessageRow[]>([]);
-  const [replyBody, setReplyBody] = useState("");
-  const [isInternalNote, setIsInternalNote] = useState(false);
+  const replies = useSupportReplyDrafts(selectedTicketId);
+  const { body: replyBody, isInternalNote } = replies.draft;
 
   // Create ticket
   const [newTenantId, setNewTenantId] = useState(tenants[0]?.id ?? "");
@@ -80,25 +81,18 @@ export function StaffSupportPanel({
   const [kbContent, setKbContent] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  async function loadTickets() {
-    const res = await fetch("/api/admin/tickets");
-    if (res.ok) {
-      const d = await res.json();
-      setTickets(d.tickets ?? []);
-      setSla(d.sla ?? null);
-      if (!selectedTicketId && d.tickets?.[0]) {
-        setSelectedTicketId(d.tickets[0].id);
-      }
-    }
-  }
-
-  async function loadMessages(ticketId: string) {
-    const res = await fetch(`/api/admin/tickets/${ticketId}/messages`);
-    if (res.ok) {
-      const d = await res.json();
-      setMessages(d.messages ?? []);
-    }
-  }
+  const ticketsLive = useSupportLiveResource<{ tickets: TicketRow[]; sla: Sla; agents: { id: string; name: string }[] }>(subTab === "tickets" ? "/api/admin/tickets" : null, 10000);
+  const tickets = ticketsLive.data?.tickets ?? [];
+  const sla = ticketsLive.data?.sla ?? null;
+  const messageLive = useSupportLiveResource<{ messages: MessageRow[] }>(
+    subTab === "tickets" && selectedTicketId && tickets.some(t => t.id === selectedTicketId) ? `/api/admin/tickets/${selectedTicketId}/messages` : null,
+    5000,
+  );
+  const messages = messageLive.data?.messages ?? [];
+  useEffect(() => {
+    if (ticketsLive.data) setSelectedTicketId(current =>
+      current ?? ticketsLive.data!.tickets[0]?.id ?? null);
+  }, [ticketsLive.data]);
 
   async function loadKb() {
     const res = await fetch("/api/admin/kb");
@@ -109,16 +103,9 @@ export function StaffSupportPanel({
   }
 
   useEffect(() => {
-    void loadTickets();
     void loadKb();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (selectedTicketId) {
-      void loadMessages(selectedTicketId);
-    }
-  }, [selectedTicketId]);
 
   async function handleCreateTicket(e: React.FormEvent) {
     e.preventDefault();
@@ -137,24 +124,29 @@ export function StaffSupportPanel({
       setNewSubject("");
       setNewMessage("");
       setFeedback("Ticket creado correctamente.");
-      await loadTickets();
+      ticketsLive.refresh();
     }
   }
 
   async function handleReply(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedTicketId || !replyBody.trim()) return;
-    const res = await fetch(`/api/admin/tickets/${selectedTicketId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: replyBody, isInternalNote }),
-    });
-    if (res.ok) {
-      setReplyBody("");
-      setIsInternalNote(false);
-      await loadMessages(selectedTicketId);
-      await loadTickets();
-    }
+    if (!selectedTicketId || !tickets.some(t => t.id === selectedTicketId) || messageLive.status === "unauthorized") return;
+    setFeedback(null);
+    try {
+      if (await replies.send(async (id, payload) => {
+        const res = await fetch(`/api/admin/tickets/${id}/messages`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error("No se pudo confirmar el envío. Reintenta sin cambiar el mensaje.");
+      })) { messageLive.refresh(); ticketsLive.refresh(); }
+    } catch { setFeedback("No se pudo confirmar el envío. Reintenta sin cambiar el mensaje."); }
+  }
+
+  async function assignTicket(id: string, assignedStaffUserId: string | null) {
+    const response = await fetch("/api/admin/tickets", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, assignedStaffUserId }) });
+    if (!response.ok) setFeedback("No se pudo asignar el ticket.");
+    else { setFeedback("Asignación actualizada."); ticketsLive.refresh(); }
   }
 
   async function handleStatusChange(id: string, status: TicketRow["status"]) {
@@ -163,7 +155,7 @@ export function StaffSupportPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, status }),
     });
-    await loadTickets();
+    ticketsLive.refresh();
   }
 
   async function handleCreateKb(e: React.FormEvent) {
@@ -225,6 +217,7 @@ export function StaffSupportPanel({
         </div>
       </div>
 
+      {subTab === "tickets" && <p role="status" className="text-xs text-[#86868b]">{ticketsLive.status === "unauthorized" || messageLive.status === "unauthorized" ? "Sesión o permiso vencido. Vuelve a iniciar sesión." : ticketsLive.status === "retrying" || messageLive.status === "retrying" ? "Reconectando soporte…" : ticketsLive.status === "connected" ? "Actualización automática activa" : "Conectando con soporte…"}</p>}
       {feedback && (
         <div className="border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-2.5 text-xs text-[#e6c88a]">
           {feedback}
@@ -340,6 +333,13 @@ export function StaffSupportPanel({
                       <p className="text-sm font-semibold">{selectedTicket.subject}</p>
                       <p className="text-xs text-[#86868b]">{selectedTicket.tenantName}</p>
                     </div>
+                    <label className="text-xs text-[#86868b]">Agente asignado
+                      <select aria-label="Agente asignado" className="input-dark rounded-lg px-2 py-1 ml-2" value={selectedTicket.assignedStaffUserId ?? ""} onChange={e => void assignTicket(selectedTicket.id, e.target.value || null)}>
+                        <option value="">Sin asignar</option>
+                        {selectedTicket.assignedStaffUserId && !ticketsLive.data?.agents.some(a => a.id === selectedTicket.assignedStaffUserId) && <option value={selectedTicket.assignedStaffUserId}>Agente no disponible</option>}
+                        {ticketsLive.data?.agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label>
                     <select
                       value={selectedTicket.status}
                       onChange={(e) =>
@@ -400,7 +400,8 @@ export function StaffSupportPanel({
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => setReplyBody(txt)}
+                        disabled={replies.busy}
+                        onClick={() => replies.edit({ body: txt })}
                         className="btn-ghost px-2.5 py-1 rounded-full text-[11px] text-[#86868b]"
                       >
                         Respuesta rápida #{idx + 1}
@@ -413,7 +414,9 @@ export function StaffSupportPanel({
                       required
                       rows={2}
                       value={replyBody}
-                      onChange={(e) => setReplyBody(e.target.value)}
+                      disabled={replies.busy}
+                      maxLength={4000}
+                      onChange={(e) => replies.edit({ body: e.target.value })}
                       placeholder="Escribe tu respuesta..."
                       className="input-dark w-full rounded-xl px-3.5 py-2.5 text-xs"
                     />
@@ -422,13 +425,15 @@ export function StaffSupportPanel({
                         <input
                           type="checkbox"
                           checked={isInternalNote}
-                          onChange={(e) => setIsInternalNote(e.target.checked)}
+                          disabled={replies.busy}
+                          onChange={(e) => replies.edit({ isInternalNote: e.target.checked })}
                           className="accent-[#d4b06a]"
                         />
                         Nota interna (no visible para el cliente)
                       </label>
                       <button
                         type="submit"
+                        disabled={replies.busy || !replyBody.trim() || messageLive.status === "unauthorized"}
                         className="btn-gold px-4 py-2 rounded-full text-xs flex items-center gap-1.5"
                       >
                         <Send className="h-3.5 w-3.5" />

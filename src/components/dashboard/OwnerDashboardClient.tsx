@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { useDashboardMobileNav } from "./DashboardShell";
+import { SupportActivityBell } from "./SupportActivityBell";
 import type { BarberRankingRow, RankingPeriod, RankingSortBy } from "@/modules/reviews/service";
 import type { DailyCashSummary } from "@/modules/pos/service";
 import type { BarberPayrollRow } from "@/modules/payroll/service";
@@ -481,6 +482,7 @@ export function OwnerDashboardClient({
 
   return (
     <div className="space-y-6">
+      {!isReception && <SupportActivityBell staff={false} onOpen={() => setTab("support")} />}
       {!tab && <p className="surface-card rounded-xl p-5">No tienes módulos operativos habilitados. Consulta al propietario.</p>}
       {/* KPI summary — clean hairline bar (no cards) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">

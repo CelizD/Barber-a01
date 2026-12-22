@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { tenants, users, userSessions, revokedSessions, saasSupportTickets, saasTicketMessages, type StaffRole } from "@/db/schema";
+import { tenants, users, userSessions, revokedSessions, saasSupportTickets, saasTicketMessages, auditLogs, type StaffRole } from "@/db/schema";
 import { signSessionToken, verifySessionToken, type SessionPayload } from "@/lib/auth/jwt";
 import { recordUserSession, isSessionRevoked, isImpersonationCurrent, revokeSessionToken } from "@/lib/auth/session";
 import { hasStaffPermission, permissionForStaffReport, resolveStaffRole } from "@/lib/security/staff-permissions";
@@ -17,6 +17,10 @@ import { POST as exchangeSupport, OPTIONS as preflightSupport } from "@/app/api/
 import { POST as endSupport } from "@/app/api/auth/support/exit/route";
 import { isSupportMutationBlocked } from "@/lib/security/support-policy";
 import { issueHandoff, supportOrigins } from "@/lib/security/support-handoff";
+import { GET as getOwnerActivity } from "@/app/api/support/tickets/activity/route";
+import { GET as getStaffActivity } from "@/app/api/admin/tickets/activity/route";
+import { PATCH as replyOwner, POST as createOwnerTicket } from "@/app/api/support/tickets/route";
+import { POST as replyStaff } from "@/app/api/admin/tickets/[id]/messages/route";
 import { GET as getOwnerMessages } from "@/app/api/support/tickets/[id]/messages/route";
 
 const cookie = vi.hoisted(() => ({ value: "" }));
@@ -242,5 +246,90 @@ describe("F01.02 explicit Staff permissions and tenant isolation", () => {
     await revokeSessionToken({ jti: support.session.jti!, userId: support.session.sub, exp: support.session.exp });
     expect(await isImpersonationCurrent(child)).toBe(false);
     expect(await isImpersonationCurrent({ ...child, impersonatedByAdminJti: null })).toBe(false);
+  });
+});
+
+describe("F03.01 support live hardening", () => {
+  const feed = (cursor?: string) => new Request("https://example.test/api/activity" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""));
+  it("isolates activity, pages beyond 100, rejects foreign replies and revoked sessions", async () => {
+    const tenantA = await makeTenant(), tenantB = await makeTenant();
+    const a = await makeUser(null, tenantA, "OWNER"), b = await makeUser(null, tenantB, "OWNER");
+    const staff = await makeUser("SUPPORT", null, "SUPER_ADMIN"), billing = await makeUser("BILLING", null, "SUPER_ADMIN");
+    cookie.value = a.token;
+    const created = await createOwnerTicket(request("POST", { subject: "Cursor fixture A", message: "Initial request" }));
+    expect(created.status).toBe(201);
+    const ticketA = (await created.json()).ticket.id;
+    const baseline = await (await getOwnerActivity(feed())).json();
+    expect(baseline.events).toEqual([]);
+    cookie.value = b.token;
+    const ticketB = (await (await createOwnerTicket(request("POST", { subject: "Cursor fixture B", message: "Initial request" }))).json()).ticket.id;
+    expect((await replyOwner(request("PATCH", { action: "reply", ticketId: ticketA, body: "Denied" }))).status).toBe(404);
+    expect((await getOwnerMessages(request("GET"), context(ticketA))).status).toBe(404);
+    cookie.value = billing.token;
+    expect((await getStaffActivity(feed())).status).toBe(403);
+    cookie.value = staff.token;
+    const staffBaseline = await (await getStaffActivity(feed())).json();
+    const ids = Array.from({ length: 135 }, () => randomUUID());
+    // Parallel API calls exercise transactional ordering and cursor boundaries.
+    for (let i = 0; i < ids.length; i += 8) {
+      const page = ids.slice(i, i + 8);
+      const results = await Promise.all(page.map(messageId => replyStaff(request("POST", { body: "Incoming", messageId }), context(ticketA))));
+      expect(results.every(r => r.status === 201)).toBe(true);
+    }
+    expect((await replyStaff(request("POST", { body: "Private", isInternalNote: true }), context(ticketA))).status).toBe(201);
+    expect((await replyStaff(request("POST", { body: "Other tenant" }), context(ticketB))).status).toBe(201);
+    cookie.value = a.token;
+    const first = await (await getOwnerActivity(feed(baseline.cursor))).json();
+    expect(first.events).toHaveLength(100);
+    expect(first.hasMore).toBe(true);
+    const second = await (await getOwnerActivity(feed(first.cursor))).json();
+    expect(second.events).toHaveLength(35);
+    expect(second.hasMore).toBe(false);
+    expect(new Set([...first.events, ...second.events].map(e => e.id))).toEqual(new Set(ids));
+    const idle = await Promise.all(Array.from({length: 8}, () => getOwnerActivity(feed(second.cursor))));
+    for (const response of idle) {
+      expect(response.status).toBe(200);
+      expect((await response.json()).events).toEqual([]);
+    }
+    expect((await getOwnerActivity(feed("bad cursor"))).status).toBe(400);
+    expect((await replyOwner(request("PATCH", { action: "reply", ticketId: ticketA, body: "Owner response" }))).status).toBe(200);
+    cookie.value = staff.token;
+    const incoming = await (await getStaffActivity(feed(staffBaseline.cursor))).json();
+    expect(incoming.events.some((e: { ticketId: string }) => e.ticketId === ticketA)).toBe(true);
+    await revokeSessionToken({jti: staff.session.jti!, userId: staff.session.sub, exp: staff.session.exp});
+    expect((await getStaffActivity(feed(incoming.cursor))).status).toBe(401);
+  });
+
+  it("makes concurrent reply retries idempotent and audit assignments transactional", async () => {
+    const tenant = await makeTenant();
+    const owner = await makeUser(null, tenant, "OWNER");
+    const staff = await makeUser("SUPPORT", null, "SUPER_ADMIN");
+    const inactive = await makeUser("SUPPORT", null, "SUPER_ADMIN");
+    const billing = await makeUser("BILLING", null, "SUPER_ADMIN");
+    await db.update(users).set({ isActive: false }).where(eq(users.id, inactive.session.sub));
+    cookie.value = owner.token;
+    const created = await (await createOwnerTicket(request("POST", {subject:"Reply fixture", message:"Initial request"}))).json();
+    const ticketId = created.ticket.id;
+    const ownerId = randomUUID();
+    const body = { action:"reply", ticketId, body:"Owner retry", messageId:ownerId };
+    const responses = await Promise.all([replyOwner(request("PATCH", body)), replyOwner(request("PATCH", body))]);
+    expect(responses.map(r => r.status)).toEqual([200,200]);
+    expect((await replyOwner(request("PATCH", {...body, body:"Changed"}))).status).toBe(409);
+    cookie.value = staff.token;
+    const messageId = randomUUID();
+    const responseBody = { messageId, body:"Staff retry" };
+    const results = await Promise.all([replyStaff(request("POST", responseBody), context(ticketId)), replyStaff(request("POST", responseBody), context(ticketId))]);
+    expect(results.map(r=>r.status).sort()).toEqual([200,201]);
+    expect((await replyStaff(request("POST", {...responseBody, isInternalNote:true}), context(ticketId))).status).toBe(409);
+    const messages = await db.select().from(saasTicketMessages).where(eq(saasTicketMessages.ticketId,ticketId));
+    expect(messages).toHaveLength(3);
+    for (const agent of [owner, inactive, billing]) expect((await patchAdminTicket(request("PATCH",{id:ticketId, assignedStaffUserId:agent.session.sub}))).status).toBe(400);
+    expect((await patchAdminTicket(request("PATCH",{id:ticketId, assignedStaffUserId:staff.session.sub}))).status).toBe(200);
+    expect((await patchAdminTicket(request("PATCH",{id:ticketId, assignedStaffUserId:null}))).status).toBe(200);
+    const logs = await db.select().from(auditLogs).where(eq(auditLogs.entityId,ticketId));
+    expect(logs.map(log=>log.metadataJson)).toEqual(expect.arrayContaining([
+      {previousStaffUserId:null,assignedStaffUserId:staff.session.sub},
+      {previousStaffUserId:staff.session.sub,assignedStaffUserId:null},
+    ]));
   });
 });
