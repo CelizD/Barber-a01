@@ -174,35 +174,36 @@ export async function revokeOwnSessions(session: SessionPayload, target: { id?: 
 }
 
 // A signed JWT is not a guarantee that its permissions are still current.
-export async function isSessionIdentityCurrent(session: SessionPayload): Promise<boolean> {
-  if (!z.string().uuid().safeParse(session.sub).success) return false;
-
-  const [current] = await db
-    .select({
-      role: users.role,
-      email: users.email,
-      tenantId: users.tenantId,
-      isActive: users.isActive,
-      totpEnabled: users.totpEnabled,
-      tenantStatus: tenants.status,
-    })
-    .from(users)
-    .leftJoin(tenants, eq(users.tenantId, tenants.id))
-    .where(eq(users.id, session.sub))
-    .limit(1);
-
+const identityFields = {
+  role: users.role,
+  email: users.email,
+  tenantId: users.tenantId,
+  isActive: users.isActive,
+  totpEnabled: users.totpEnabled,
+  tenantStatus: tenants.status,
+};
+type CurrentIdentity = Pick<typeof users.$inferSelect, "role" | "email" | "tenantId" | "isActive" | "totpEnabled"> & {
+  tenantStatus: (typeof tenants.$inferSelect)["status"] | null;
+};
+function identityMatches(session: SessionPayload, current: CurrentIdentity | undefined): boolean {
   if (!current || !current.isActive ||
       current.role !== session.role || current.tenantId !== session.tenantId || current.email !== session.email) {
     return false;
   }
-
   if (session.role === "SUPER_ADMIN") {
     return current.tenantId === null && current.totpEnabled && session.twoFactorVerified === true;
   }
   // Marketplace clients may hold a global account with no barbería.
   if (session.role === "CLIENT" && current.tenantId === null) return true;
-
   return current.tenantId !== null && current.tenantStatus === "ACTIVE";
+}
+
+export async function isSessionIdentityCurrent(session: SessionPayload): Promise<boolean> {
+  if (!z.string().uuid().safeParse(session.sub).success) return false;
+  const [current] = await db.select(identityFields).from(users)
+    .leftJoin(tenants, eq(users.tenantId, tenants.id))
+    .where(eq(users.id, session.sub)).limit(1);
+  return identityMatches(session, current);
 }
 
 // Support access is bounded by a live, MFA-enrolled operator and their original session.
@@ -211,15 +212,15 @@ export async function getActiveImpersonationParent(adminId: string, jti: string)
   const [parent] = await db.select({
     expiresAt: userSessions.expiresAt, staffRole: users.staffRole,
   }).from(userSessions).innerJoin(users, eq(userSessions.userId, users.id))
+    .leftJoin(revokedSessions, eq(revokedSessions.jti, userSessions.jti))
     .where(and(
-      eq(userSessions.jti, jti), eq(userSessions.userId, adminId), eq(userSessions.sessionKind, "PRIMARY"),
+      isNull(revokedSessions.jti), eq(userSessions.jti, jti), eq(userSessions.userId, adminId), eq(userSessions.sessionKind, "PRIMARY"),
       isNull(userSessions.revokedAt), gt(userSessions.expiresAt, new Date()),
       eq(users.role, "SUPER_ADMIN"), eq(users.isActive, true),
       eq(users.totpEnabled, true), isNull(users.tenantId),
     )).limit(1);
   const staffRole = resolveStaffRole(parent?.staffRole);
-  if (!parent || !staffRole || !hasStaffPermission(staffRole, "tenants:impersonate") ||
-      await isSessionRevoked(jti)) return null;
+  if (!parent || !staffRole || !hasStaffPermission(staffRole, "tenants:impersonate")) return null;
   return parent.expiresAt;
 }
 
@@ -234,8 +235,14 @@ export async function isImpersonationCurrent(session: SessionPayload): Promise<b
 
 async function findActiveRecordedSession(session: SessionPayload) {
   if (!session.jti || !session.exp || !z.string().uuid().safeParse(session.sub).success) return null;
+  // Read the recorded session, account, tenant and revocation from one SQL snapshot.
+  // All checks remain live on every request; no shared authentication cache.
   const [row] = await db.select({ expiresAt: userSessions.expiresAt, sessionKind: userSessions.sessionKind,
-    parentJti: userSessions.parentJti, lastSeenAt: userSessions.lastSeenAt, proofHash: userSessions.proofHash }).from(userSessions)
+    parentJti: userSessions.parentJti, lastSeenAt: userSessions.lastSeenAt, proofHash: userSessions.proofHash,
+    revokedJti: revokedSessions.jti, ...identityFields }).from(userSessions)
+    .innerJoin(users, eq(userSessions.userId, users.id))
+    .leftJoin(tenants, eq(users.tenantId, tenants.id))
+    .leftJoin(revokedSessions, eq(revokedSessions.jti, userSessions.jti))
     .where(and(eq(userSessions.jti, session.jti), eq(userSessions.userId, session.sub),
       isNull(userSessions.revokedAt), gt(userSessions.expiresAt, new Date()))).limit(1);
   if (!row || session.exp > Math.floor(row.expiresAt.getTime()/1000)) return null;
@@ -257,10 +264,7 @@ export async function getSession(): Promise<SessionPayload | null> {
   const session = await verifySessionToken(token);
   if (!session) return null;
   const recorded = await findActiveRecordedSession(session);
-  if (!recorded || (await isSessionRevoked(session.jti!))) {
-    return null;
-  }
-  if (!(await isSessionIdentityCurrent(session))) return null;
+  if (!recorded || recorded.revokedJti !== null || !identityMatches(session, recorded)) return null;
   if (!matchesSessionProof(recorded.proofHash, cookieStore.get(SESSION_PROOF_COOKIE)?.value)) {
     // Do not let a copied bearer token remotely sign out its legitimate owner.
     // Deduplicate the signal per session and never log the proof/token.

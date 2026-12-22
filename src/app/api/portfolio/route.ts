@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import { barbers } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import {
   createPortfolioItem,
   listTenantPortfolio,
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
     barberId,
   });
 
-  return NextResponse.json({ items });
+  return NextResponse.json({ items, scope: sessionScopeKey(auth.session) }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {

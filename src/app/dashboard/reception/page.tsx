@@ -162,7 +162,6 @@ export default async function ReceptionDashboardPage() {
         initialWalkInQueue={{ ...walkInQueue, ...walkInQr }}
         initialWaitlist={waitlistRows}
         initialGiftCardsOverview={giftCardsOverview}
-        initialPortfolioItems={[]}
         initialFiscalProfile={fiscalProfile}
         initialReceipts={saleReceipts}
       />

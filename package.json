@@ -29,7 +29,9 @@
     "perf:baseline": "node --import tsx scripts/performance-baseline.ts",
     "perf:baseline:http": "node --import tsx scripts/performance-http-baseline.ts",
     "perf:postgres:scale": "node --import tsx scripts/performance-postgres-scale.ts",
-    "perf:crm:pagination": "node --import tsx scripts/performance-crm-pagination.ts"
+    "perf:crm:pagination": "node --import tsx scripts/performance-crm-pagination.ts",
+    "perf:password:runtime": "node --import tsx scripts/performance-password-runtime.ts",
+    "perf:runtime:db": "node --import tsx scripts/performance-runtime-db.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.44.0",

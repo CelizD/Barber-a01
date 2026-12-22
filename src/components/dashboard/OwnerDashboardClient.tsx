@@ -55,7 +55,6 @@ import type {
   GiftCardRedemptionItem,
   PackagePlanItem,
 } from "@/modules/giftcards/service";
-import type { PortfolioItemView } from "@/modules/portfolio/service";
 import type { FiscalProfileView, ReceiptListItem } from "@/modules/receipts/service";
 const PosPanel = dynamic(() => import("./PosPanel").then(m => m.PosPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
 const PaymentOperationsPanel = dynamic(() => import("./PaymentOperationsPanel").then(m => m.PaymentOperationsPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
@@ -231,7 +230,6 @@ interface Props {
     cards: GiftCardItem[];
     recentRedemptions: GiftCardRedemptionItem[];
   };
-  initialPortfolioItems: PortfolioItemView[];
   initialFiscalProfile: FiscalProfileView | null;
   initialReceipts: ReceiptListItem[];
   roleMode?: "OWNER" | "RECEPTIONIST";
@@ -283,7 +281,6 @@ export function OwnerDashboardClient({
   initialWalkInQueue,
   initialWaitlist,
   initialGiftCardsOverview,
-  initialPortfolioItems,
   initialFiscalProfile,
   initialReceipts,
   roleMode = "OWNER",
@@ -1044,9 +1041,9 @@ export function OwnerDashboardClient({
       {/* TAB: BARBER PORTFOLIO */}
       {tab === "portfolio" && (
         <PortfolioPanel
+          key={tenant.id}
           barbers={barbers}
           services={initialServices}
-          initialItems={initialPortfolioItems}
         />
       )}
 
