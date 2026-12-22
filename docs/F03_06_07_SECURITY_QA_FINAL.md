@@ -165,3 +165,26 @@ las verificaciones externas y de infraestructura pendientes.**
 - Estado de las 7 subfases F03.06: trabajo local realizado; no aprobación
   de producción ni publicación. Los pendientes de seguridad externa,
   browser, backup y preparación de producción no se consideran aprobados.
+
+### Remediación de dependencias previa a la publicación (22 de diciembre de 2026)
+
+La auditoría ejecutada posteriormente con acceso al registro reportó cuatro
+avisos altos y dos críticos. Se actualizó Drizzle ORM a 0.45.4, Zod a 4.6.7,
+Vitest a 4.1.12 y la dependencia PostCSS de Next mediante un override acotado.
+Se ajustó el valor por defecto de paginación de fidelización al tipo de salida
+numérico requerido por Zod 4, preservando el comportamiento anterior.
+
+- `pnpm audit --prod --audit-level high --json`: 0 vulnerabilidades de
+  cualquier severidad reportadas en dependencias de producción.
+- `pnpm audit --audit-level high --json`: 0 altas, 0 críticas; permanece un
+  aviso moderado en esbuild transitivo de drizzle-kit (herramienta de
+  desarrollo). No usar su servidor de desarrollo expuesto a redes no confiables.
+- El CI incorpora la auditoría de avisos altos/críticos como control repetible.
+- No se modificaron las migraciones ni la configuración de Stripe real.
+
+Los resultados corresponden al feed de avisos consultado y no certifican
+la ausencia de vulnerabilidades desconocidas ni la seguridad de producción.
+
+Regresión local con las dependencias actualizadas: 335 pruebas aprobadas,
+1 omitida (restore de backup); 55 migraciones aplicadas en una base nueva,
+TypeScript y ESLint aprobados. El restore y E2E se vuelven a verificar en CI.

@@ -54,6 +54,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Audit dependency advisories (high and critical)
+        run: pnpm audit --audit-level high
+
       - name: Run database migrations and seeds
         run: |
           pnpm db:migrate
