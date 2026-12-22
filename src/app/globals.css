@@ -178,3 +178,45 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.24);
 }
+
+/* F03.02: consistent navigation, keyboard focus and reduced motion.
+   Scope these styles to authenticated dashboards. */
+.dashboard-shell .dashboard-nav-active {
+  background: #29251f;
+  border-color: #524530;
+  color: #f5e5bd;
+}
+.dashboard-shell :is(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid #e9c782;
+  outline-offset: 3px;
+}
+.dashboard-shell #dashboard-main:focus {
+  outline: none;
+}
+.dashboard-shell .dashboard-mobile-dialog:not([open]) {
+  display: none;
+}
+.dashboard-shell main :is(input, select, textarea) {
+  max-width: 100%;
+}
+@media (max-width: 639px) {
+  .dashboard-shell main :is(input, select, textarea) {
+    font-size: max(16px, 1em);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:has(.dashboard-shell) { scroll-behavior: auto; }
+  .dashboard-shell *, .dashboard-shell *::before, .dashboard-shell *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+.dashboard-kpi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid #272931;
+  border-radius: 12px;
+  background: #111217;
+  padding: 16px;
+}

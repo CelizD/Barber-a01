@@ -1,3 +1,4 @@
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import { getCommercialEntitlements } from "@/modules/billing/commercial-access";
 import { redirect } from "next/navigation";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -101,6 +102,7 @@ export default async function ReceptionDashboardPage() {
 
   return (
     <DashboardShell
+      expectedSessionScope={sessionScopeKey(session)}
       title={tenant.name}
       roleLabel="Recepción"
       userName={session.fullName}

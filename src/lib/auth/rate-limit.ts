@@ -1,3 +1,6 @@
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
+import { getJwtSecretString } from "./jwt";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { authLoginAttempts } from "@/db/schema";
@@ -6,13 +9,14 @@ const MAX_ATTEMPTS = 8;
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 
+export function loginAccountKey(email: string): string {
+  return "login-account:v2:" + createHmac("sha256", getJwtSecretString()).update(email.trim().toLowerCase()).digest("hex");
+}
+
 export function buildLoginRateLimitKey(request: Request, email: string): string {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  const ip =
-    forwardedFor?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "unknown-ip";
-  return `${ip}:${email.trim().toLowerCase()}`.slice(0, 240);
+  const candidate = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "";
+  const ip = isIP(candidate) ? candidate.toLowerCase() : "unknown-ip";
+  return "login-pair:v2:" + createHmac("sha256", getJwtSecretString()).update(JSON.stringify([ip, email.trim().toLowerCase()])).digest("hex");
 }
 
 export async function checkLoginRateLimit(identifier: string): Promise<{
@@ -48,7 +52,7 @@ export async function recordLoginFailure(identifier: string, maxAttempts = MAX_A
   const now = new Date();
   const cutoff = new Date(now.getTime() - WINDOW_MS);
   const lockUntil = new Date(now.getTime() + LOCKOUT_MS);
-  const count = sql<number>`CASE WHEN ${authLoginAttempts.lockedUntil} > ${now.toISOString()}::timestamptz THEN ${authLoginAttempts.failedCount} + 1
+  const count = sql<number>`CASE WHEN ${authLoginAttempts.lockedUntil} > ${now.toISOString()}::timestamptz THEN LEAST(${authLoginAttempts.failedCount} + 1, 1000000)
     WHEN ${authLoginAttempts.windowStartedAt} <= ${cutoff.toISOString()}::timestamptz THEN 1 ELSE ${authLoginAttempts.failedCount} + 1 END`;
   const [row] = await db.insert(authLoginAttempts).values({
     identifier, failedCount: 1, windowStartedAt: now, lockedUntil: null, updatedAt: now,

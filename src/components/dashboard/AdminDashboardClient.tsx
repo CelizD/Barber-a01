@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
+import { permittedNavigation } from "@/lib/dashboard-navigation";
 import {
   Activity,
   BarChart3,
@@ -45,6 +47,8 @@ import { StaffApiKeysPanel } from "./StaffApiKeysPanel";
 import { StaffBackupsReleasesPanel } from "./StaffBackupsReleasesPanel";
 import { useDashboardMobileNav } from "./DashboardShell";
 import { SupportActivityBell } from "./SupportActivityBell";
+const StaffFinancialAlertsPanel = dynamic(() => import("./StaffFinancialAlertsPanel").then(m => m.StaffFinancialAlertsPanel), { loading: () => <p role="status">Cargando alertas financieras…</p> });
+const FinancialReconciliationReport = dynamic(() => import("./FinancialReconciliationReport").then(m => m.FinancialReconciliationReport), { loading: () => <p role="status">Cargando conciliación…</p> });
 
 interface TenantRow {
   id: string;
@@ -116,6 +120,7 @@ interface AuditRow {
 
 interface Props {
   staffPermissions: StaffPermission[];
+  paymentAlerts: { tenantId: string; name: string; open: number }[];
   billingSchemaReady: boolean;
   metrics: GlobalSaasMetrics;
   initialTenants: TenantRow[];
@@ -135,6 +140,7 @@ type AdminTab =
   | "overview"
   | "tenants"
   | "billing"
+  | "financial"
   | "loyalty"
   | "feature_flags"
   | "vouchers"
@@ -157,6 +163,7 @@ const TAB_PERMISSION: Record<AdminTab, StaffPermission> = {
   overview: "overview:read",
   tenants: "tenants:read",
   billing: "billing:read",
+  financial: "billing:read",
   feature_flags: "billing:read",
   loyalty:"loyalty:read",
   vouchers: "vouchers:read",
@@ -178,6 +185,7 @@ const TAB_PERMISSION: Record<AdminTab, StaffPermission> = {
 
 export function AdminDashboardClient({
   staffPermissions,
+  paymentAlerts,
   billingSchemaReady,
   metrics,
   initialTenants,
@@ -189,7 +197,8 @@ export function AdminDashboardClient({
   initialAuditLogs,
 }: Props) {
   const { setMobileNav } = useDashboardMobileNav();
-  const [tab, setTab] = useState<AdminTab>("overview");
+  const [selectedTab, setTab] = useState<AdminTab>("overview");
+  const tab = staffPermissions.includes(TAB_PERMISSION[selectedTab]) ? selectedTab : "overview";
   const canReadBilling = staffPermissions.includes("billing:read");
   const canWriteBilling = billingSchemaReady && staffPermissions.includes("billing:write");
   const [inspectedTenantId, setInspectedTenantId] = useState<string | null>(null);
@@ -207,21 +216,27 @@ export function AdminDashboardClient({
         if (!staffPermissions.includes(TAB_PERMISSION[target])) return;
         setTab(target);
         if (typeof window !== "undefined") {
-          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.scrollTo({ top: 0, behavior: "instant" });
         }
       },
-      groups: [
+      groups: permittedNavigation([
         {
-          title: "01. Operación SaaS",
+          title: "Operación SaaS",
           items: [
             { id: "overview", label: "Resumen ejecutivo", icon: <BarChart3 className="h-4 w-4" /> },
             { id: "tenants", label: "Barberías (Vista 360°)", icon: <Building2 className="h-4 w-4" /> },
+          ],
+        },
+        {
+          title: "Finanzas y control",
+          items: [
             { id: "billing", label: "Planes y Facturación", icon: <CreditCard className="h-4 w-4" /> },
+            { id: "financial", label: "Pagos y conciliación", icon: <Activity className="h-4 w-4" /> },
             { id: "feature_flags", label: "Feature Flags", icon: <Sliders className="h-4 w-4" /> },
           ],
         },
         {
-          title: "02. Crecimiento Comercial",
+          title: "Comercial y fidelización",
           items: [
             { id: "vouchers", label: "Vouchers y Tarjetas 2.0", icon: <Gift className="h-4 w-4" /> },
             { id: "affiliates", label: "Referidos y Afiliados", icon: <Handshake className="h-4 w-4" /> },
@@ -230,7 +245,7 @@ export function AdminDashboardClient({
           ],
         },
         {
-          title: "03. Atención y Soporte",
+          title: "Soporte y comunicación",
           items: [
             { id: "support", label: "Tickets y Chat", icon: <MessageSquare className="h-4 w-4" /> },
             { id: "kb", label: "Base de Conocimientos", icon: <BookOpen className="h-4 w-4" /> },
@@ -238,7 +253,7 @@ export function AdminDashboardClient({
           ],
         },
         {
-          title: "04. Seguridad y Control",
+          title: "Seguridad y acceso",
           items: [
             { id: "users", label: "Usuarios y Operadores", icon: <Users className="h-4 w-4" /> },
             { id: "security_2fa", label: "Seguridad 2FA y Clave", icon: <ShieldCheck className="h-4 w-4" /> },
@@ -247,7 +262,7 @@ export function AdminDashboardClient({
           ],
         },
         {
-          title: "05. Infraestructura",
+          title: "Infraestructura",
           items: [
             { id: "observability", label: "Monitoreo y Churn", icon: <Activity className="h-4 w-4" /> },
             { id: "backups", label: "Backups y Versiones", icon: <Database className="h-4 w-4" /> },
@@ -255,13 +270,13 @@ export function AdminDashboardClient({
           ],
         },
         {
-          title: "06. Configuración",
+          title: "Configuración",
           items: [
             { id: "api_keys", label: "API Keys", icon: <KeyRound className="h-4 w-4" /> },
             { id: "settings", label: "Configuración Global", icon: <Globe className="h-4 w-4" /> },
           ],
         },
-      ].map(group => ({ ...group, items: group.items.filter(item => staffPermissions.includes(TAB_PERMISSION[item.id as AdminTab])) })).filter(group => group.items.length > 0),
+      ], id => staffPermissions.includes(TAB_PERMISSION[id as AdminTab])),
     });
     return () => setMobileNav(null);
   }, [tab, setMobileNav, staffPermissions]);
@@ -553,15 +568,15 @@ export function AdminDashboardClient({
   return (
     <div className="space-y-6">
       {staffPermissions.includes("support:read") && <SupportActivityBell staff onOpen={() => setTab("support")} />}
-      {/* Global SaaS Metrics Strip — clean hairline bar (no cards) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
-        <div className="py-4 lg:px-4 first:lg:pl-0">
+      {/* Global SaaS metrics are visible on the overview only. */}
+      {tab === "overview" && <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">MRR SaaS</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
             {canReadBilling ? formatCurrency(metrics.mrrCents, settings.defaultCurrency, settings.defaultLocale) : "—"}
           </p>
         </div>
-        <div className="py-4 lg:px-4">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Barberías Activas</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {metrics.activeTenantsCount}{" "}
@@ -570,26 +585,32 @@ export function AdminDashboardClient({
             </span>
           </p>
         </div>
-        <div className="py-4 lg:px-4">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Usuarios Globales</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {metrics.totalUsersCount}
           </p>
         </div>
-        <div className="py-4 lg:px-4">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Citas Procesadas</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {metrics.totalAppointmentsCount}
           </p>
         </div>
-        <div className="py-4 lg:px-4 last:lg:pr-0">
+        <div className="dashboard-kpi col-span-2 xl:col-span-1">
           <p className="text-xs font-medium text-[#86868b]">GMV POS Global</p>
           <p className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-[#e6c88a] tabular-nums mt-1">
             {canReadBilling ? formatCurrency(metrics.globalPosVolumeCents, settings.defaultCurrency, settings.defaultLocale) : "—"}
           </p>
         </div>
-      </div>
+      </div>}
 
+      {tab === "overview" && canReadBilling && paymentAlerts.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4">
+          <p className="text-sm text-amber-200">Hay expedientes financieros abiertos que requieren revisión.</p>
+          <button type="button" className="btn-ghost min-h-10 rounded-lg px-3 text-sm" onClick={() => setTab("financial")}>Revisar alertas financieras</button>
+        </div>
+      )}
       {canReadBilling && !billingSchemaReady && (
         <p role="alert" className="border border-amber-500/40 rounded-lg p-3 text-amber-300 text-sm">
           Facturación SaaS en mantenimiento. Se muestran datos históricos; la gestión de ciclos, cambios de plan y facturas está bloqueada hasta verificar las migraciones.
@@ -605,7 +626,7 @@ export function AdminDashboardClient({
       {/* TAB: EXECUTIVE OVERVIEW */}
       {tab === "overview" && (
         <section className="space-y-6">
-          <div className="pb-4 border-b border-white/[0.1] flex items-center justify-between">
+          <div className="pb-4 border-b border-white/[0.1] flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold tracking-[-0.025em] flex items-center gap-2">
                 <Activity className="h-5 w-5 text-[#d4b06a]" />
@@ -678,6 +699,14 @@ export function AdminDashboardClient({
         </section>
       )}
 
+      {tab === "financial" && canReadBilling && <div className="space-y-5">
+        <section className="surface-card rounded-xl p-4" aria-label="Alertas financieras">
+          <h2 className="font-semibold">Alertas de pagos y conciliación</h2>
+          {paymentAlerts.length ? <ul className="divide-y divide-white/10">{paymentAlerts.map(alert => <li key={alert.tenantId} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{alert.name}</span><span className="text-amber-300">{alert.open} expedientes abiertos</span></li>)}</ul> : <p className="mt-2 text-sm text-[#a19d94]">Sin expedientes abiertos.</p>}
+        </section>
+        <StaffFinancialAlertsPanel canResolve={staffPermissions.includes("billing:write")} />
+        <FinancialReconciliationReport staff />
+      </div>}
       {tab === "vouchers" && <StaffVouchersPanel />}
       {tab === "affiliates" && (
         <StaffAffiliatesPanel

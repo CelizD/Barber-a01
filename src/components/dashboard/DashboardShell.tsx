@@ -1,37 +1,34 @@
 "use client";
 
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { BrandMark } from "@/components/brand/BarbertheusBrand";
 import { useRouter } from "next/navigation";
-import { ExternalLink, LogOut, Menu, QrCode, ShieldAlert, X } from "lucide-react";
+import { ExternalLink, LogOut, Menu, QrCode, ShieldAlert, X, ChevronRight, Monitor } from "lucide-react";
 import { PwaControls } from "@/components/pwa/PwaControls";
+import { DashboardNavigation } from "./DashboardNavigation";
+import { LiveNotificationsBell } from "./LiveNotificationsBell";
+import { SessionDevicesPanel } from "./SessionDevicesPanel";
 
 export interface MobileNavItem {
   id: string;
   label: string;
   icon: React.ReactNode;
 }
-
 export interface MobileNavGroup {
   title: string;
   items: MobileNavItem[];
 }
-
 export interface RegisteredMobileNav {
   groups: MobileNavGroup[];
   activeId: string;
   onSelect: (id: string) => void;
 }
-
 interface MobileNavContextValue {
   setMobileNav: (nav: RegisteredMobileNav | null) => void;
+  sessionScope?: string;
 }
-
-const DashboardMobileNavContext = createContext<MobileNavContextValue>({
-  setMobileNav: () => undefined,
-});
-
+const DashboardMobileNavContext = createContext<MobileNavContextValue>({ setMobileNav: () => undefined });
 export function useDashboardMobileNav() {
   return useContext(DashboardMobileNavContext);
 }
@@ -41,29 +38,109 @@ interface Props {
   roleLabel: string;
   userName: string;
   publicSlug?: string | null;
+  expectedSessionScope?: string;
   impersonatedByAdminEmail?: string | null;
   children: React.ReactNode;
 }
-
-export function DashboardShell({
-  title,
-  roleLabel,
-  userName,
-  publicSlug,
-  impersonatedByAdminEmail,
-  children,
-}: Props) {
+export function DashboardShell({ title, roleLabel, userName, publicSlug, expectedSessionScope, impersonatedByAdminEmail, children }: Props) {
   const router = useRouter();
   const [supportExitError, setSupportExitError] = useState<string | null>(null);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [sessionEnded, setSessionEnded] = useState(false);
+  const devicesDialog = useRef<HTMLDialogElement>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState<RegisteredMobileNav | null>(null);
+  const context = useMemo(() => ({ setMobileNav, sessionScope: expectedSessionScope }), [expectedSessionScope]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const activeGroup = mobileNav?.groups.find(group => group.items.some(item => item.id === mobileNav.activeId));
+  const activeItem = activeGroup?.items.find(item => item.id === mobileNav?.activeId);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element || !mobileMenuOpen) return;
+    if (!element.open) element.showModal();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const closeOnDesktop = () => { if (desktop.matches) setMobileMenuOpen(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    closeOnDesktop();
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      document.body.style.overflow = previous;
+      if (element.open) element.close();
+    };
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    if (!expectedSessionScope) return;
+    let stopped = false;
+    let active: AbortController | undefined;
+    async function check() {
+      if (stopped || active || document.visibilityState === "hidden") return;
+      const controller = new AbortController(); active = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await fetch("/api/auth/me", { cache: "no-store", signal: controller.signal });
+        // A temporary outage or offline connection is not revocation.
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!stopped && (data.authenticated === false || (data.authenticated === true && data.sessionScope !== expectedSessionScope))) {
+          stopped = true;
+          if (impersonatedByAdminEmail && data.authenticated === false) setSessionEnded(true);
+          else window.location.replace("/login?reason=session-ended");
+        }
+      } catch { /* retry on visibility, reconnect or next interval */ }
+      finally { window.clearTimeout(timeout); active = undefined; }
+    }
+    const timer = window.setInterval(check, 30000);
+    window.addEventListener("focus", check);
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+    void check();
+    return () => { stopped = true; active?.abort(); window.clearInterval(timer); window.removeEventListener("focus", check); window.removeEventListener("online", check); document.removeEventListener("visibilitychange", check); };
+  }, [expectedSessionScope, impersonatedByAdminEmail]);
+
+  useEffect(() => {
+    const element = devicesDialog.current;
+    if (!devicesOpen || !element) return;
+    if (!element.open) element.showModal();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { if (element.open) element.close(); document.body.style.overflow = previous; };
+  }, [devicesOpen]);
+
+  function closeMenu(restoreFocus = true) {
+    setMobileMenuOpen(false);
+    if (dialog.current?.open) dialog.current.close();
+    if (restoreFocus) menuButton.current?.focus();
+  }
+
+  function navigate(id: string, fromDrawer = false) {
+    if (!mobileNav?.groups.some(group => group.items.some(item => item.id === id))) return;
+    mobileNav.onSelect(id);
+    if (fromDrawer) closeMenu(false);
+    requestAnimationFrame(() => {
+      main.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: "instant" });
+    });
+  }
 
   async function handleLogout() {
-    setMobileMenuOpen(false);
+    closeMenu();
     if (impersonatedByAdminEmail) return handleExitSupport();
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
+    setLogoutError(null);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("No se pudo cerrar la sesión. Intenta nuevamente.");
+      router.push("/login");
+      router.refresh();
+    } catch {
+      setLogoutError("No se pudo cerrar la sesión. Intenta nuevamente.");
+    }
   }
 
   async function handleExitSupport() {
@@ -80,255 +157,95 @@ export function DashboardShell({
     }
   }
 
-  return (
-    <DashboardMobileNavContext.Provider value={{ setMobileNav }}>
-      <div className="min-h-screen flex flex-col">
-        {impersonatedByAdminEmail && (
-          <div className="bg-amber-500/15 border-b border-amber-500/35 px-4 sm:px-6 py-2">
-            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-amber-200">
-              <span className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
-                Modo Soporte Asistido — cambios bloqueados — consultando como <strong>{userName}</strong> (Admin:{" "}
-                {impersonatedByAdminEmail})
-              </span>
-              <button
-                type="button"
-                onClick={handleExitSupport}
-                className="px-3 py-1 rounded bg-amber-400 text-[#09090b] font-semibold hover:bg-amber-300"
-              >
-                Salir de soporte
-              </button>
-              {supportExitError && <span role="alert">{supportExitError}</span>}
-            </div>
-          </div>
-        )}
+  if (sessionEnded) return <main className="mx-auto max-w-lg p-8 space-y-4">
+    <h1 className="text-xl font-semibold">El acceso asistido ha terminado</h1>
+    <p role="alert">La sesión Staff ya no está activa. No se muestran datos de la barbería.</p>
+    <button type="button" onClick={handleExitSupport} className="btn-gold rounded-lg px-4 py-2">Salir de soporte</button>
+    {supportExitError && <p role="alert">{supportExitError}</p>}
+    <Link href="/login" className="block text-sm underline">Volver al inicio de sesión</Link>
+  </main>;
 
-        <header className="apple-nav sticky top-0 z-30">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <Link
-                href="/"
-                className="h-9 w-9 rounded-xl bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[#d4b06a] shrink-0 transition-transform duration-200 hover:scale-105"
-              >
-                <BrandMark staff={roleLabel.startsWith("Staff")} className="h-9 w-9" />
+  return (
+    <DashboardMobileNavContext.Provider value={context}>
+      <div className="dashboard-shell min-h-screen bg-[#08090c] text-[#f5f5f7]">
+        <a href="#dashboard-main" className="sr-only focus:not-sr-only focus:fixed focus:z-[70] focus:top-2 focus:left-2 focus:rounded-lg focus:bg-[#e9c782] focus:p-3 focus:text-black">Saltar al contenido</a>
+        {impersonatedByAdminEmail && <div className="border-b border-amber-500/35 bg-amber-500/15 px-4 py-2 text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="flex min-w-0 items-center gap-2 break-words"><ShieldAlert aria-hidden="true" className="size-4 shrink-0" /> Modo Soporte Asistido — cambios bloqueados — consultando como <strong>{userName}</strong> (Admin: {impersonatedByAdminEmail})</span>
+            <button type="button" onClick={handleExitSupport} className="rounded bg-amber-400 px-3 py-2 font-semibold text-black">Salir de soporte</button>
+            {supportExitError && <span role="alert">{supportExitError}</span>}
+          </div>
+        </div>}
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#101116]">
+          <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <Link href="/" aria-label="Inicio Barbertheus" className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-[#18191f]">
+                <BrandMark staff={roleLabel.startsWith("Staff")} className="size-10" />
               </Link>
-              <div className="truncate">
-                <p className="text-[15px] font-semibold tracking-[-0.02em] leading-none text-[#f5f5f7] truncate">
-                  {title}
-                </p>
-                <p className="text-[11px] text-[#86868b] mt-1 truncate">
-                  <span className="text-[#d4b06a] font-medium">{roleLabel}</span> · {userName}
-                </p>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold sm:text-base">{title}</p>
+                <p className="truncate text-xs text-[#b1b1bd]"><span className="font-medium text-[#e9c782]">{roleLabel}</span> · {userName}</p>
               </div>
             </div>
-
-            {/* Desktop actions */}
-            <div className="hidden lg:flex items-center gap-2 shrink-0">
+            {expectedSessionScope && !impersonatedByAdminEmail && <LiveNotificationsBell scope={expectedSessionScope} staff={roleLabel.startsWith("Staff")} />}
+            <div className="hidden shrink-0 items-center gap-3 lg:flex">
               <PwaControls tenantSlug={publicSlug} compact />
-              {publicSlug && (
-                <Link
-                  href={`/b/${publicSlug}`}
-                  className="btn-ghost px-3.5 py-1.5 rounded-full text-xs flex items-center gap-1.5"
-                >
-                  Portal público
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </Link>
-              )}
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="btn-ghost px-3.5 py-1.5 rounded-full text-xs flex items-center gap-1.5 text-[#86868b] hover:text-[#f5f5f7]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Salir
-              </button>
+              {expectedSessionScope && !impersonatedByAdminEmail && <button type="button" onClick={() => setDevicesOpen(true)} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs"><Monitor aria-hidden="true" className="size-4" /> Dispositivos</button>}
+              {publicSlug && <Link href={`/b/${publicSlug}`} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs">Portal público <ExternalLink aria-hidden="true" className="size-4" /></Link>}
+              <button type="button" onClick={handleLogout} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs"><LogOut aria-hidden="true" className="size-4" /> Salir</button>
             </div>
-
-            {/* Single Unified Mobile PWA Hamburger Button */}
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Abrir menú"
-              className="lg:hidden h-9 w-9 rounded-full border border-white/[0.14] bg-white/[0.06] flex items-center justify-center text-[#f5f5f7] hover:bg-white/[0.12] transition-colors"
-            >
-              <Menu className="h-4 w-4" />
+            <button ref={menuButton} type="button" onClick={() => setMobileMenuOpen(true)} aria-label="Abrir menú" aria-expanded={mobileMenuOpen} aria-controls="dashboard-mobile-menu"
+              className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/15 bg-white/5 text-white lg:hidden">
+              <Menu aria-hidden="true" className="size-5" />
             </button>
           </div>
         </header>
 
-        {/* Single Unified Mobile Drawer (Modules + PWA + Account) */}
-        {mobileMenuOpen && (
-          <div
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md lg:hidden flex justify-end"
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <div
-              className="w-80 max-w-[85vw] h-full bg-[#111113]/95 backdrop-blur-2xl border-l border-white/[0.1] flex flex-col shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
-                <div className="min-w-0">
-                  <p className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f7] truncate">
-                    {title}
-                  </p>
-                  <p className="text-[11px] text-[#86868b] mt-0.5 truncate">
-                    <span className="text-[#d4b06a] font-medium">{roleLabel}</span> · {userName}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  aria-label="Cerrar menú"
-                  className="h-8 w-8 rounded-full border border-white/[0.14] bg-white/[0.06] flex items-center justify-center text-[#86868b] hover:text-[#f5f5f7]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+        <dialog ref={dialog} id="dashboard-mobile-menu" aria-labelledby="dashboard-menu-title" onCancel={event => { event.preventDefault(); closeMenu(); }}
+          onClose={() => setMobileMenuOpen(false)}
+          onClick={event => { if (event.target === event.currentTarget) closeMenu(); }}
+          className="dashboard-mobile-dialog fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(360px,94vw)] max-w-none overflow-hidden border-l border-white/10 bg-[#111217] text-[#f5f5f7] backdrop:bg-black/70">
+          <div className="flex h-full flex-col">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 p-4">
+              <div className="min-w-0">
+                <h2 id="dashboard-menu-title" className="truncate text-base font-semibold">{title}</h2>
+                <p className="truncate text-xs text-[#b1b1bd]">{roleLabel} · {userName}</p>
               </div>
-
-              <div className="flex-1 overflow-y-auto p-4 space-y-5">
-                {/* Dashboard Module Navigation (when provided by Owner/Admin dashboard) */}
-                {mobileNav &&
-                  mobileNav.groups.map((group) => (
-                    <div key={group.title} className="space-y-1">
-                      <p className="px-3 text-[11px] font-medium text-[#86868b]">
-                        {group.title}
-                      </p>
-                      {group.items.map((item) => {
-                        const active = mobileNav.activeId === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              mobileNav.onSelect(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2.5 transition-all text-left ${
-                              active
-                                ? "bg-[#f5f5f7] text-black font-semibold shadow-sm"
-                                : "text-[#f5f5f7]/90 hover:bg-white/[0.07]"
-                            }`}
-                          >
-                            <span className={active ? "text-black" : "text-[#d4b06a]"}>
-                              {item.icon}
-                            </span>
-                            <span className="truncate">{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
-
-                {/* PWA & Public Links */}
-                <div className="space-y-2.5 pt-3 border-t border-white/[0.08]">
-                  <p className="px-1 text-[11px] font-medium text-[#86868b]">
-                    App Móvil & Alertas
-                  </p>
-                  <PwaControls tenantSlug={publicSlug} />
-                </div>
-
-                {publicSlug && (
-                  <div className="space-y-2 pt-3 border-t border-white/[0.08]">
-                    <p className="px-1 text-[11px] font-medium text-[#86868b]">
-                      Accesos Públicos
-                    </p>
-                    <Link
-                      href={`/b/${publicSlug}`}
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="btn-ghost w-full px-4 py-2.5 rounded-full text-xs flex items-center justify-between text-[#f5f5f7]"
-                    >
-                      <span>Portal público de reservas</span>
-                      <ExternalLink className="h-3.5 w-3.5 text-[#d4b06a]" />
-                    </Link>
-                    <Link
-                      href={`/b/${publicSlug}/walkin`}
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="btn-ghost w-full px-4 py-2.5 rounded-full text-xs flex items-center justify-between text-[#f5f5f7]"
-                    >
-                      <span>Pantalla Fila Walk-in</span>
-                      <QrCode className="h-3.5 w-3.5 text-[#d4b06a]" />
-                    </Link>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-4 border-t border-white/[0.08] shrink-0">
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="w-full py-2.5 px-4 rounded-full border border-red-500/25 bg-red-500/10 text-red-300 text-xs font-medium flex items-center justify-center gap-2 hover:bg-red-500/20 transition-colors"
-                >
-                  <LogOut className="h-4 w-4" />
-                  Cerrar sesión
-                </button>
-              </div>
+              <button type="button" onClick={() => closeMenu()} aria-label="Cerrar menú" className="grid size-11 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/5"><X aria-hidden="true" className="size-5" /></button>
+            </div>
+            {mobileNav && <DashboardNavigation nav={mobileNav} mobile onNavigate={id => navigate(id, true)} />}
+            <div className="shrink-0 space-y-2 overflow-y-auto border-t border-white/10 p-4 max-h-[35dvh]">
+              <PwaControls tenantSlug={publicSlug} />
+              {expectedSessionScope && !impersonatedByAdminEmail && <button type="button" onClick={() => { closeMenu(); setDevicesOpen(true); }} className="btn-ghost flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-sm">Dispositivos <Monitor aria-hidden="true" className="size-4" /></button>}
+              {publicSlug && <>
+                <Link href={`/b/${publicSlug}`} onClick={() => closeMenu()} className="btn-ghost flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm">Portal público <ExternalLink aria-hidden="true" className="size-4" /></Link>
+                <Link href={`/b/${publicSlug}/walkin`} onClick={() => closeMenu()} className="btn-ghost flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm">Fila Walk-in <QrCode aria-hidden="true" className="size-4" /></Link>
+              </>}
+              <button type="button" onClick={handleLogout} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-red-400/25 bg-red-500/10 text-sm font-medium text-red-200"><LogOut aria-hidden="true" className="size-4" /> Cerrar sesión</button>
             </div>
           </div>
-        )}
+        </dialog>
 
-        <div className="flex-1 flex w-full">
-          {/* Desktop Left SaaS Sidebar */}
-          {mobileNav && (
-            <aside className="hidden lg:flex lg:flex-col w-60 xl:w-64 shrink-0 border-r border-white/[0.08] bg-[#050507] sticky top-15 h-[calc(100vh-3.75rem)]">
-              <nav
-                aria-label="Módulos del panel"
-                className="flex-1 overflow-y-auto px-3 py-4 divide-y divide-white/[0.06]"
-              >
-                {mobileNav.groups.map((group) => (
-                  <div key={group.title} className="py-3 first:pt-0 last:pb-0 space-y-0.5">
-                    <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[#86868b]">
-                      {group.title}
-                    </p>
-                    {group.items.map((item) => {
-                      const active = mobileNav.activeId === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => mobileNav.onSelect(item.id)}
-                          className={`w-full px-2.5 py-2 rounded-lg text-[13px] flex items-center gap-2.5 transition-colors text-left ${
-                            active
-                              ? "bg-white/[0.09] text-[#f5f5f7] font-medium"
-                              : "text-[#86868b] hover:text-[#f5f5f7] hover:bg-white/[0.04]"
-                          }`}
-                        >
-                          <span className={active ? "text-[#d4b06a]" : "text-[#6e6e73]"}>
-                            {item.icon}
-                          </span>
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </nav>
+        <dialog ref={devicesDialog} aria-labelledby="devices-title" onCancel={event => { event.preventDefault(); setDevicesOpen(false); }} onClose={() => setDevicesOpen(false)}
+          className="fixed inset-0 m-auto max-h-[85dvh] w-[min(94vw,680px)] max-w-none overflow-y-auto rounded-2xl border border-white/15 bg-[#111217] p-4 text-[#f5f5f7] backdrop:bg-black/70 sm:p-6">
+          {devicesOpen && <><div className="mb-5 flex items-center justify-between gap-3"><h2 id="devices-title" className="text-xl font-semibold">Sesiones y dispositivos</h2><button type="button" aria-label="Cerrar dispositivos" onClick={() => setDevicesOpen(false)} className="grid size-11 place-items-center rounded-lg border border-white/15"><X aria-hidden="true" className="size-5" /></button></div><SessionDevicesPanel /></>}
+        </dialog>
 
-              {publicSlug && (
-                <div className="p-3 border-t border-white/[0.08] space-y-1 shrink-0">
-                  <Link
-                    href={`/b/${publicSlug}`}
-                    className="w-full px-2.5 py-2 rounded-lg text-xs text-[#86868b] hover:text-[#f5f5f7] hover:bg-white/[0.04] flex items-center justify-between transition-colors"
-                  >
-                    <span>Portal público</span>
-                    <ExternalLink className="h-3.5 w-3.5 text-[#d4b06a]" />
-                  </Link>
-                  <Link
-                    href={`/b/${publicSlug}/walkin`}
-                    className="w-full px-2.5 py-2 rounded-lg text-xs text-[#86868b] hover:text-[#f5f5f7] hover:bg-white/[0.04] flex items-center justify-between transition-colors"
-                  >
-                    <span>Fila Walk-in</span>
-                    <QrCode className="h-3.5 w-3.5 text-[#d4b06a]" />
-                  </Link>
-                </div>
-              )}
-            </aside>
-          )}
-
-          <main
-            className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 ${
-              mobileNav ? "max-w-6xl" : "max-w-7xl mx-auto w-full"
-            }`}
-          >
+        <div className="mx-auto flex w-full max-w-[1800px]">
+          {mobileNav && <aside className="sticky top-16 hidden h-[calc(100dvh-4rem)] w-[250px] shrink-0 flex-col border-r border-white/10 bg-[#0e0f13] lg:flex xl:w-[272px]">
+            <DashboardNavigation nav={mobileNav} onNavigate={navigate} />
+            {publicSlug && <div className="space-y-1 border-t border-white/10 p-3 text-sm">
+              <Link href={`/b/${publicSlug}`} className="flex items-center justify-between rounded-lg px-3 py-2 text-[#b9b9c2] hover:bg-white/5 hover:text-white">Portal público <ExternalLink aria-hidden="true" className="size-4 text-[#e9c782]" /></Link>
+              <Link href={`/b/${publicSlug}/walkin`} className="flex items-center justify-between rounded-lg px-3 py-2 text-[#b9b9c2] hover:bg-white/5 hover:text-white">Fila Walk-in <QrCode aria-hidden="true" className="size-4 text-[#e9c782]" /></Link>
+            </div>}
+          </aside>}
+          <main id="dashboard-main" ref={main} tabIndex={-1} className={`min-w-0 flex-1 px-4 pb-10 pt-6 sm:px-6 xl:px-9 ${mobileNav ? "" : "mx-auto max-w-7xl"}`}>
+            {activeItem && <div className="mb-6 min-w-0 border-b border-white/10 pb-4">
+              <p className="flex items-center gap-1.5 text-xs text-[#a5a5af]"><span>{activeGroup?.title}</span><ChevronRight aria-hidden="true" className="size-3.5" /></p>
+              <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight sm:text-[28px]">{activeItem.label}</h1>
+            </div>}
+            {!activeItem && <h1 className="mb-4 break-words text-2xl font-semibold">{title}</h1>}
+            {logoutError && <p role="alert" className="mb-4 text-sm text-red-200">{logoutError}</p>}
             {children}
           </main>
         </div>

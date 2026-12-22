@@ -80,6 +80,9 @@ jobs:
           for file in src/db/migrations/00{01..45}_*.sql; do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$file" >/dev/null
           done
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f src/db/migrations/0050_*.sql >/dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f src/db/migrations/0051_*.sql >/dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f src/db/migrations/0052_*.sql >/dev/null
           STAFF_BILLING_EXPECT_INCOMPLETE=true pnpm exec vitest run tests/staff-billing-schema.integration.test.ts
           for file in src/db/migrations/00{46..48}_*.sql; do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$file" >/dev/null

@@ -42,6 +42,13 @@ test("owner creates restricted reception account; five roles operate with scoped
     const receptionPage = await reception.newPage();
     await panel(receptionPage,"/dashboard/reception","Agenda Interna");
     await expect(receptionPage.getByRole("button",{name:/Caja y Pagos/i})).toHaveCount(0);
+    await receptionPage.setViewportSize({width: 375, height: 812});
+    await receptionPage.getByRole("button", {name: "Abrir menú"}).click();
+    const restrictedMenu = receptionPage.getByRole("dialog");
+    await restrictedMenu.getByRole("searchbox").fill("facturacion");
+    await expect(restrictedMenu.getByRole("status")).toContainText("No encontramos módulos");
+    await expect(restrictedMenu.getByRole("button",{name:/Caja y Pagos/i})).toHaveCount(0);
+    await receptionPage.keyboard.press("Escape");
     expect((await reception.request.get("/api/appointments")).status()).toBe(200);
     expect((await reception.request.get("/api/clients")).status()).toBe(403);
     expect((await reception.request.get("/api/team/permissions")).status()).toBe(403);
@@ -54,7 +61,14 @@ test("owner creates restricted reception account; five roles operate with scoped
     expect((await barber.request.get("/api/team/permissions")).status()).toBe(403);
 
     await login(client,"cliente@vorantheus.com","Client123!");
-    await panel(await client.newPage(),"/dashboard/client","Próximas citas");
+    const clientPage = await client.newPage();
+    await panel(clientPage,"/dashboard/client","Próximas citas");
+    await clientPage.setViewportSize({width:375,height:812});
+    await clientPage.getByRole("button", { name: "Abrir menú" }).click();
+    await clientPage.getByRole("dialog").getByRole("button", { name: "Puntos y Club VIP" }).click();
+    await expect(clientPage.getByRole("heading", {level:1})).toHaveText("Puntos y Club VIP");
+    expect(await clientPage.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
     expect((await client.request.get("/api/appointments")).status()).toBe(403);
     expect((await client.request.get("/api/admin/users")).status()).toBe(403);
 
@@ -73,6 +87,10 @@ test("owner creates restricted reception account; five roles operate with scoped
     const permissions = await owner.request.patch("/api/team/permissions",{headers:{Origin:origin},data:{id:employeeId,permissions:[]}});
     expect(permissions.status()).toBe(200);
     expect((await reception.request.get("/api/appointments")).status()).toBe(403);
+    await receptionPage.reload();
+    await expect(receptionPage.getByText("No tienes módulos operativos habilitados.", { exact: false })).toBeVisible();
+    await receptionPage.getByRole("button", { name: "Abrir menú" }).click();
+    await expect(receptionPage.getByRole("dialog").getByText("No tienes módulos habilitados.")).toBeVisible();
   } finally {
     if (employeeId) await owner.request.patch("/api/team/receptionists",{headers:{Origin:origin},data:{id:employeeId,isActive:false}});
     await Promise.all([owner,reception,barber,client,staff].map(c=>c.close()));

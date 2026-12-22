@@ -1,11 +1,13 @@
+import { attachProtectionCookies, createSessionProtection, hashSessionProof } from "@/lib/auth/session-protection";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, gt } from "drizzle-orm";
 import { z } from "zod";
+import { hasStaffPermission, resolveStaffRole } from "@/lib/security/staff-permissions";
 import { db } from "@/db";
 import { auditLogs, revokedSessions, tenants, users, userSessions } from "@/db/schema";
 import { signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
-import { CHALLENGE_COOKIE_NAME, SESSION_COOKIE_NAME, getActiveImpersonationParent } from "@/lib/auth/session";
+import { CHALLENGE_COOKIE_NAME, SESSION_COOKIE_NAME, getActiveImpersonationParent, retireSessionsInTx, sessionRequestMetadata } from "@/lib/auth/session";
 import { SUPPORT_SECONDS, isJson, proofSchema, requestMatches, supportOrigins, verifyHandoff } from "@/lib/security/support-handoff";
 
 const bodySchema = z.object({ grant: z.string().min(1).max(4096), verifier: proofSchema });
@@ -58,6 +60,7 @@ export async function POST(request: Request) {
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = Math.min(grant.parentExp, Math.floor(parent.getTime() / 1000), now + SUPPORT_SECONDS);
   if (expiresAt <= now || grant.exp <= now) return respond({ error: "Transferencia expirada" }, 403);
+  const protection = createSessionProtection(request, true);
   const token = await signSessionToken({
     sub: owner.id, email: owner.email, fullName: owner.fullName, role: "OWNER",
     tenantId: owner.tenantId, twoFactorVerified: true,
@@ -69,23 +72,44 @@ export async function POST(request: Request) {
   const childJti = child.jti;
   // The unique marker is consumed atomically with the child session and its audit entry.
   const consumed = await db.transaction(async (tx) => {
+    // Lock original operator before touching the child. Re-login/logout and
+    // administrative revocation serialize with this exchange.
+    const [currentOperator] = await tx.select().from(users).where(eq(users.id, grant.sub)).for("update");
+    const role = resolveStaffRole(currentOperator?.staffRole);
+    if (!currentOperator?.isActive || currentOperator.role !== "SUPER_ADMIN" || currentOperator.tenantId !== null ||
+        !currentOperator.totpEnabled || !role || !hasStaffPermission(role, "tenants:impersonate")) return "denied";
+    const [currentParent] = await tx.select().from(userSessions)
+      .where(and(eq(userSessions.jti, grant.parentJti), eq(userSessions.userId, grant.sub),
+        eq(userSessions.sessionKind, "PRIMARY"), isNull(userSessions.revokedAt), gt(userSessions.expiresAt, new Date()))).for("update");
+    const [revoked] = await tx.select({ jti: revokedSessions.jti }).from(revokedSessions).where(eq(revokedSessions.jti, grant.parentJti));
+    if (!currentParent || revoked || expiresAt > Math.floor(currentParent.expiresAt.getTime()/1000) ||
+        Math.min(expiresAt, grant.exp) <= Date.now()/1000) return "denied";
+    const [currentTenant] = await tx.select({ status: tenants.status }).from(tenants).where(eq(tenants.id, grant.tenantId)).for("share");
+    const [currentOwner] = await tx.select().from(users).where(eq(users.id, owner.id)).for("update");
+    if (currentTenant?.status !== "ACTIVE" || !currentOwner?.isActive || currentOwner.role !== "OWNER" ||
+        currentOwner.tenantId !== grant.tenantId || currentOwner.email !== owner.email) return "denied";
     const [marker] = await tx.insert(revokedSessions).values({
       jti: "support-handoff:" + grant.jti, userId: grant.sub, expiresAt: new Date(grant.exp * 1000),
     }).onConflictDoNothing().returning({ jti: revokedSessions.jti });
-    if (!marker) return false;
-    const ipAddress = request.headers.get("x-forwarded-for")?.split(",")[0].trim().slice(0, 64) || null;
+    if (!marker) return "replayed";
+    const previous = await tx.update(userSessions).set({ revokedAt: new Date() })
+      .where(and(eq(userSessions.parentJti, grant.parentJti), eq(userSessions.sessionKind, "SUPPORT"), isNull(userSessions.revokedAt)))
+      .returning({ jti: userSessions.jti, userId: userSessions.userId, expiresAt: userSessions.expiresAt });
+    await retireSessionsInTx(tx, previous);
     await tx.insert(userSessions).values({
       jti: childJti, userId: owner.id, expiresAt: new Date(expiresAt * 1000),
-      ipAddress, userAgent: request.headers.get("user-agent")?.slice(0, 400) ?? null,
+      sessionKind: "SUPPORT", parentJti: grant.parentJti, proofHash: hashSessionProof(protection.proof), ...sessionRequestMetadata(request),
     });
     await tx.insert(auditLogs).values({
       tenantId: owner.tenantId, actorUserId: grant.sub, action: "SUPPORT_IMPERSONATION_STARTED",
       entityType: "user", entityId: owner.id, metadataJson: { expiresAt: new Date(expiresAt * 1000).toISOString() },
     });
-    return true;
+    return "issued";
   });
-  if (!consumed) return respond({ error: "Transferencia ya utilizada" }, 409);
+  if (consumed === "denied") return respond({ error: "Acceso asistido ya no autorizado" }, 403);
+  if (consumed !== "issued") return respond({ error: "Transferencia ya utilizada" }, 409);
   const response = respond({ ok: true, expiresAt }, 200);
   response.cookies.set(SESSION_COOKIE_NAME, token, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: expiresAt - now });
+  attachProtectionCookies(response, protection, expiresAt - now, true);
   return response;
 }

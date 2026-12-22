@@ -1,3 +1,4 @@
+import { createSessionProtection } from "@/lib/auth/session-protection";
 import { NextResponse } from "next/server";
 import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { and, eq, sql } from "drizzle-orm";
@@ -193,6 +194,7 @@ export async function POST(request: Request) {
       return { tenant, owner };
     });
 
+    const protection = createSessionProtection(request);
     const token = await signSessionToken({
       sub: created.owner.id,
       email: created.owner.email,
@@ -203,12 +205,14 @@ export async function POST(request: Request) {
     });
 
     const decoded = await verifySessionToken(token);
-    if (decoded?.jti) {
-      await recordUserSession({
+    if (!decoded?.jti || !decoded.exp) throw new Error("Invalid session");
+    {
+      await recordUserSession({ protection,
         jti: decoded.jti,
         userId: created.owner.id,
         request,
         exp: decoded.exp,
+        expected: created.owner,
       });
     }
 
@@ -235,7 +239,7 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
-    attachSessionCookie(res, token);
+    attachSessionCookie(res, token, undefined, protection);
     return res;
   } catch (err) {
     console.error("[public/signup] error:", err);

@@ -141,7 +141,7 @@ export async function listClientNotifications(userId: string): Promise<ClientNot
     FROM client_notifications n
     LEFT JOIN tenants t ON t.id = n.tenant_id
     WHERE n.user_id = ${userId}::uuid
-    ORDER BY n.created_at DESC
+    ORDER BY n.is_read ASC, n.created_at DESC, n.id DESC
     LIMIT 60
   `);
   return ((res.rows ?? []) as Record<string, unknown>[]).map((r) => ({
@@ -158,23 +158,16 @@ export async function listClientNotifications(userId: string): Promise<ClientNot
   }));
 }
 
-export async function markClientNotificationsRead(
-  userId: string,
-  notificationId?: string,
-): Promise<void> {
-  if (notificationId) {
-    await db.execute(sql`
-      UPDATE client_notifications
-      SET is_read = true
-      WHERE id = ${notificationId}::uuid AND user_id = ${userId}::uuid
-    `);
-  } else {
-    await db.execute(sql`
-      UPDATE client_notifications
-      SET is_read = true
-      WHERE user_id = ${userId}::uuid AND is_read = false
-    `);
-  }
+export async function countUnreadClientNotifications(userId:string):Promise<number> {
+  const result=await db.execute(sql`SELECT count(*)::int AS count FROM public.client_notifications WHERE user_id=${userId}::uuid AND NOT is_read`);
+  return Number(result.rows[0].count);
+}
+export async function markClientNotificationsRead(userId: string, ids: string[]): Promise<void> {
+  if(!ids.length)return;
+  await db.execute(sql`
+    UPDATE public.client_notifications SET is_read = true
+    WHERE user_id = ${userId}::uuid AND id IN (${sql.join(ids.map(id=>sql`${id}::uuid`),sql`,`)})
+  `);
 }
 
 export async function listAllTenantLocations(): Promise<Map<string, TenantLocationRow>> {

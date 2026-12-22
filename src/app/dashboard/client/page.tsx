@@ -1,3 +1,4 @@
+import { sessionScopeKey } from "@/lib/auth/jwt";
 import { redirect } from "next/navigation";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
@@ -178,6 +179,7 @@ export default async function ClientDashboardPage() {
 
   return (
     <DashboardShell
+      expectedSessionScope={sessionScopeKey(session)}
       title="Vorantheus Clientes"
       roleLabel="Cuenta de Cliente"
       userName={session.fullName}

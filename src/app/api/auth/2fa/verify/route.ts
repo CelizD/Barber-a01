@@ -1,21 +1,22 @@
+import { createSessionProtection } from "@/lib/auth/session-protection";
 import { openTotpSecret, sealTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { users, revokedSessions, userSessions } from "@/db/schema";
+import { users, revokedSessions, auditLogs } from "@/db/schema";
 import {
   attachSessionCookie,
   CHALLENGE_COOKIE_NAME,
   getTwoFactorChallenge,
   isSessionRevoked,
+  issuePrimarySessionInTx,
 } from "@/lib/auth/session";
 import { verifyTotpCode } from "@/lib/auth/totp";
-import { consumeRecoveryCode } from "@/lib/auth/recovery-codes";
+import { consumeRecoveryCodeInTx } from "@/lib/auth/recovery-codes";
 import { bindTwoFactorCredentials, signSessionToken, verifySessionToken } from "@/lib/auth/jwt";
-import { recordAuditLog } from "@/lib/audit";
 
-import { reserveAuthAttempt, clearLoginFailures } from "@/lib/auth/rate-limit";
+import { recordLoginFailure, clearLoginFailures } from "@/lib/auth/rate-limit";
 import { getConfiguredStaffHost, isStaffHostname } from "@/lib/security/hosts";
 
 const verifySchema = z.object({
@@ -44,27 +45,19 @@ export async function POST(request: Request) {
     }
 
     const rateKey = "mfa-account:" + user.id;
-    if (!(await reserveAuthAttempt(rateKey))) return NextResponse.json({ error: "Demasiados intentos 2FA; intenta más tarde" }, { status: 429 });
+    const attempt = await recordLoginFailure(rateKey);
+    if (attempt.failedCount > 8) {
+      if (attempt.failedCount === 9) await db.insert(auditLogs).values({ actorUserId: user.id,
+        action: "AUTH_MFA_THROTTLED", entityType: "user", entityId: user.id });
+      return NextResponse.json({ error: "Demasiados intentos 2FA; intenta más tarde" }, { status: 429, headers: { "Cache-Control": "no-store" } });
+    }
     let usedRecoveryCode = false;
     const opened = openTotpSecret(user.totpSecret, user.id);
     const validTotp = verifyTotpCode(opened, user.email, parsed.data.code);
-    if (!validTotp) {
-      if (user.totpEnabled) {
-        usedRecoveryCode = await consumeRecoveryCode(user.id, parsed.data.code);
-      }
-      if (!usedRecoveryCode) {
-        return NextResponse.json(
-          {
-            error: user.totpEnabled
-              ? "Código TOTP o de recuperación incorrecto"
-              : "Código TOTP de 6 dígitos incorrecto. Escanea el QR e intenta de nuevo.",
-          },
-          { status: 401 },
-        );
-      }
-    }
+    if (!validTotp && !user.totpEnabled) return NextResponse.json({ error: "Código TOTP incorrecto." }, { status: 401 });
 
     const justEnrolled2FA = !user.totpEnabled;
+    const protection = createSessionProtection(request);
     const token = await signSessionToken({
       sub: user.id, email: user.email, fullName: user.fullName,
       role: user.role, tenantId: user.tenantId, twoFactorVerified: true,
@@ -78,6 +71,12 @@ export async function POST(request: Request) {
       if (!current?.isActive || current.role !== "SUPER_ADMIN" || current.tenantId !== null ||
           current.email !== challenge.email || challenge.exp <= Date.now() / 1000 ||
           bindTwoFactorCredentials(current.passwordHash, current.totpSecret) !== challenge.credentialBinding) return false;
+      const [used] = await tx.select({ jti: revokedSessions.jti }).from(revokedSessions).where(eq(revokedSessions.jti, "mfa:" + challenge.jti));
+      if (used) return false;
+      if (!validTotp) {
+        if (!current.totpEnabled || !(await consumeRecoveryCodeInTx(tx, current.id, parsed.data.code))) return false;
+        usedRecoveryCode = true;
+      }
       const [marker] = await tx.insert(revokedSessions).values({
         jti: "mfa:" + challenge.jti, userId: user.id, expiresAt: new Date(challenge.exp * 1000),
       }).onConflictDoNothing().returning({ jti: revokedSessions.jti });
@@ -87,26 +86,15 @@ export async function POST(request: Request) {
         ...(validTotp && !current.totpSecret?.startsWith("mfa:v1:") ? { totpSecret: sealTotpSecret(opened, user.id) } : {}),
         lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date(),
       }).where(eq(users.id, user.id));
-      await tx.insert(userSessions).values({
-        jti: decoded.jti!, userId: user.id, expiresAt: new Date(decoded.exp! * 1000),
-        ipAddress: ip, userAgent: request.headers.get("user-agent")?.slice(0, 400) || null,
-      });
+      const replaced = await issuePrimarySessionInTx(tx, { jti: decoded.jti!, userId: user.id,
+        expiresAt: new Date(decoded.exp! * 1000), request, protection });
+      await tx.insert(auditLogs).values({ actorUserId: user.id,
+        action: justEnrolled2FA ? "AUTH_2FA_ENROLLED_AND_LOCKED" : usedRecoveryCode ? "AUTH_2FA_RECOVERY_CODE_USED" : "AUTH_2FA_VERIFIED",
+        entityType: "user", entityId: user.id, metadataJson: { role: user.role, replaced } });
       return true;
     });
     if (!saved) return NextResponse.json({ error: "Desafío 2FA ya utilizado o vencido" }, { status: 401 });
     await clearLoginFailures(rateKey);
-
-    await recordAuditLog({
-      actorUserId: user.id,
-      action: justEnrolled2FA
-        ? "AUTH_2FA_ENROLLED_AND_LOCKED"
-        : usedRecoveryCode
-          ? "AUTH_2FA_RECOVERY_CODE_USED"
-          : "AUTH_2FA_VERIFIED",
-      entityType: "user",
-      entityId: user.id,
-      metadata: { role: user.role, ip },
-    });
 
     const res = NextResponse.json({
       status: "AUTHENTICATED",
@@ -118,8 +106,8 @@ export async function POST(request: Request) {
         role: user.role,
         tenantId: user.tenantId,
       },
-    });
-    attachSessionCookie(res, token);
+    }, { headers: { "Cache-Control": "no-store" } });
+    attachSessionCookie(res, token, undefined, protection);
     res.cookies.set(CHALLENGE_COOKIE_NAME, "", { httpOnly: true, path: "/", maxAge: 0 });
     return res;
   } catch (err) {

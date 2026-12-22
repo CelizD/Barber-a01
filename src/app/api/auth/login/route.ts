@@ -1,3 +1,4 @@
+import { createSessionProtection } from "@/lib/auth/session-protection";
 import { randomUUID } from "node:crypto";
 import { sealTotpSecret, openTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
@@ -5,21 +6,23 @@ import { eq } from "drizzle-orm";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { db } from "@/db";
-import { tenants, users, userSessions } from "@/db/schema";
+import { auditLogs, tenants, users } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { bindTwoFactorCredentials, signSessionToken, signTwoFactorChallenge, verifySessionToken } from "@/lib/auth/jwt";
-import { attachChallengeCookie, attachSessionCookie } from "@/lib/auth/session";
+import { attachChallengeCookie, attachSessionCookie, issuePrimarySessionInTx, CHALLENGE_COOKIE_NAME } from "@/lib/auth/session";
 import { buildTotpUri, generateTotpSecret } from "@/lib/auth/totp";
 import {
   buildLoginRateLimitKey,
   checkLoginRateLimit,
   clearLoginFailures,
   recordLoginFailure,
-  reserveAuthAttempt,
+  loginAccountKey,
 } from "@/lib/auth/rate-limit";
-import { recordAuditLog } from "@/lib/audit";
 import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { getConfiguredStaffHost, isStaffHostname } from "@/lib/security/hosts";
+
+// The same scrypt cost is paid for unknown, disabled and staff-host-denied accounts.
+const DUMMY_PASSWORD_HASH = "00000000000000000000000000000000:" + "00".repeat(64);
 
 const loginSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -51,7 +54,7 @@ export async function POST(request: Request) {
   try {
     const limited = await limitPublicMutation(request, "login", 80);
     if (limited) return limited;
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Credenciales inválidas" }, { status: 400 });
@@ -59,6 +62,20 @@ export async function POST(request: Request) {
 
     const email = parsed.data.email.trim().toLowerCase();
     const rateKey = buildLoginRateLimitKey(request, email);
+    let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+
+    const accountKey = loginAccountKey(email);
+    const accountAttempt = await recordLoginFailure(accountKey);
+    if (accountAttempt.failedCount > 8) {
+      if (accountAttempt.failedCount === 9 && user?.isActive) await db.insert(auditLogs).values({
+        tenantId: user.tenantId, actorUserId: user.id, entityType: "user", entityId: user.id,
+        action: "AUTH_LOGIN_THROTTLED",
+      });
+      return NextResponse.json({ error: "Demasiados intentos. Intenta nuevamente en unos minutos." }, {
+        status: 429, headers: { "Cache-Control": "no-store", "Retry-After": String(Math.max(1, Math.ceil(((accountAttempt.lockedUntil?.getTime() ?? Date.now()) - Date.now())/1000))) }
+      });
+    }
+
     const rate = await checkLoginRateLimit(rateKey);
     if (!rate.allowed) {
       return NextResponse.json(
@@ -71,13 +88,6 @@ export async function POST(request: Request) {
           headers: { "Retry-After": String(rate.retryAfterSeconds) },
         },
       );
-    }
-
-    let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-
-    const accountKey = "login-account:" + email.slice(0, 220);
-    if (!(await reserveAuthAttempt(accountKey))) {
-      return NextResponse.json({ error: "Demasiados intentos. Intenta nuevamente en unos minutos." }, { status: 429 });
     }
 
     const reqHost = request.headers.get("host") ?? new URL(request.url).host;
@@ -100,11 +110,12 @@ export async function POST(request: Request) {
     // error so credentials of other roles are never confirmed as valid.
     const staffHostDenied = isStaffHostname(reqHost) && user?.role !== "SUPER_ADMIN";
 
+    const passwordMatches = verifyPassword(parsed.data.password, user?.isActive && !staffHostDenied ? user.passwordHash : DUMMY_PASSWORD_HASH);
     if (
       !user ||
       !user.isActive ||
       staffHostDenied ||
-      !verifyPassword(parsed.data.password, user.passwordHash)
+      !passwordMatches
     ) {
       await recordLoginFailure(rateKey);
       return NextResponse.json({ error: "Correo o contraseña incorrectos" }, { status: 401 });
@@ -134,22 +145,34 @@ export async function POST(request: Request) {
         const res = NextResponse.json({
           status: "REQUIRES_2FA",
           email: user.email,
-        });
+        }, { headers: { "Cache-Control": "no-store" } });
         attachChallengeCookie(res, challenge);
         return res;
       }
 
-      // First-time 2FA enrollment for a SUPER_ADMIN whose 2FA has not yet been confirmed.
-      // Once verified in /api/auth/2fa/verify, totpEnabled becomes true and this QR is never shown again.
-      let secret = user.totpSecret ? openTotpSecret(user.totpSecret, user.id) : null;
-      if (!secret) {
-        secret = generateTotpSecret();
-        user.totpSecret = sealTotpSecret(secret, user.id);
-        await db
-          .update(users)
-          .set({ totpSecret: user.totpSecret, updatedAt: new Date() })
-          .where(eq(users.id, user.id));
+      // Serialize first-time enrollment; a stale credential request must never
+      // overwrite an already-enrolled secret.
+      const enrollment = await db.transaction(async tx => {
+        const [current] = await tx.select().from(users).where(eq(users.id, user.id)).for("update");
+        if (!current?.isActive || current.role !== "SUPER_ADMIN" || current.tenantId !== null ||
+            current.email !== user.email || current.passwordHash !== user.passwordHash) return null;
+        if (current.totpEnabled && current.totpSecret) return { current, secret: null };
+        const secret = current.totpSecret ? openTotpSecret(current.totpSecret, current.id) : generateTotpSecret();
+        if (!current.totpSecret) {
+          current.totpSecret = sealTotpSecret(secret, current.id);
+          await tx.update(users).set({ totpSecret: current.totpSecret, updatedAt: new Date() }).where(eq(users.id, current.id));
+        }
+        return { current, secret };
+      });
+      if (!enrollment) return NextResponse.json({ error: "Inicia sesión nuevamente" }, { status: 401 });
+      user = enrollment.current;
+      if (!enrollment.secret) {
+        const challenge = await signTwoFactorChallenge(user.id, user.email, bindTwoFactorCredentials(user.passwordHash, user.totpSecret));
+        const res = NextResponse.json({ status: "REQUIRES_2FA", email: user.email }, { headers: { "Cache-Control": "no-store" } });
+        attachChallengeCookie(res, challenge);
+        return res;
       }
+      const secret = enrollment.secret;
       const otpauthUri = buildTotpUri(secret, user.email);
       const qrDataUrl = await QRCode.toDataURL(otpauthUri, { width: 220, margin: 1 });
       const challenge = await signTwoFactorChallenge(user.id, user.email, bindTwoFactorCredentials(user.passwordHash, user.totpSecret));
@@ -158,11 +181,12 @@ export async function POST(request: Request) {
         email: user.email,
         secret,
         qrDataUrl,
-      });
+      }, { headers: { "Cache-Control": "no-store" } });
       attachChallengeCookie(res, challenge);
       return res;
     }
 
+    const protection = createSessionProtection(request);
     const token = await signSessionToken({
       sub: user.id,
       email: user.email,
@@ -186,23 +210,14 @@ export async function POST(request: Request) {
       const [current] = await tx.select().from(users).where(eq(users.id, user.id)).for("update");
       if (!current?.isActive || current.role !== user.role || current.tenantId !== user.tenantId ||
           current.email !== user.email || current.passwordHash !== user.passwordHash) return false;
-      await tx.insert(userSessions).values({
-        jti: decoded.jti!, userId: current.id, expiresAt: new Date(decoded.exp! * 1000),
-        ipAddress: ip, userAgent: request.headers.get("user-agent")?.slice(0,400) || null,
-      });
+      const replaced = await issuePrimarySessionInTx(tx, { jti: decoded.jti!, userId: current.id,
+        expiresAt: new Date(decoded.exp! * 1000), request, protection });
+      await tx.insert(auditLogs).values({ tenantId: current.tenantId, actorUserId: current.id,
+        action: "AUTH_LOGIN", entityType: "user", entityId: current.id, metadataJson: { role: current.role, replaced } });
       await tx.update(users).set({ lastLoginAt: new Date(), lastLoginIp: ip, updatedAt: new Date() }).where(eq(users.id, current.id));
       return true;
     });
     if (!saved) return NextResponse.json({ error: "Inicia sesión nuevamente" }, { status: 401 });
-
-    await recordAuditLog({
-      tenantId: user.tenantId,
-      actorUserId: user.id,
-      action: "AUTH_LOGIN",
-      entityType: "user",
-      entityId: user.id,
-      metadata: { role: user.role, ip },
-    });
 
     const res = NextResponse.json({
       status: "AUTHENTICATED",
@@ -213,8 +228,9 @@ export async function POST(request: Request) {
         role: user.role,
         tenantId: user.tenantId,
       },
-    });
-    attachSessionCookie(res, token);
+    }, { headers: { "Cache-Control": "no-store" } });
+    attachSessionCookie(res, token, undefined, protection);
+    res.cookies.set(CHALLENGE_COOKIE_NAME, "", { httpOnly: true, path: "/", maxAge: 0 });
     return res;
   } catch (err) {
     console.error("[auth/login] error:", err);

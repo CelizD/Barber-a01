@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull, gt, ne } from "drizzle-orm";
+import { and, eq, isNull, gt } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditLogs,
@@ -8,7 +8,9 @@ import {
   tenants,
   users,
   userSessions,
+  revokedSessions,
 } from "@/db/schema";
+import { revokeUserSessionsInTx } from "@/lib/auth/session";
 import { verifyPassword } from "@/lib/auth/password";
 import { buildTotp, buildTotpUri, generateTotpSecret } from "@/lib/auth/totp";
 import { PaymentReconciliationError } from "@/lib/integrations/payment-reconciliation";
@@ -43,12 +45,14 @@ export async function financialIdentity(tx: Tx, a: Actor) {
       and(
         eq(userSessions.userId, u.id),
         eq(userSessions.jti, a.sessionJti),
+        eq(userSessions.sessionKind, "PRIMARY"),
         isNull(userSessions.revokedAt),
         gt(userSessions.expiresAt, new Date()),
       ),
     )
     .for("update");
-  if (!session) throw err("Inicia sesión nuevamente", 401);
+  const [revoked] = await tx.select({ jti: revokedSessions.jti }).from(revokedSessions).where(eq(revokedSessions.jti, a.sessionJti));
+  if (!session || revoked) throw err("Inicia sesión nuevamente", 401);
   await tx.insert(financialMfaState).values({ userId: u.id }).onConflictDoNothing();
   const [m] = await tx
     .select()
@@ -236,16 +240,7 @@ export async function maintainOwnerFinancialMfa(a: Actor, input: MaintenanceInpu
         .set({ pendingRotationSecret: null, pendingSessionJti: null, pendingExpiresAt: null })
         .where(eq(financialMfaState.userId, i.u.id));
       // Invalidate previous sessions; do not reset the consumed TOTP window.
-      await tx
-        .update(userSessions)
-        .set({ revokedAt: new Date() })
-        .where(
-          and(
-            eq(userSessions.userId, i.u.id),
-            ne(userSessions.jti, a.sessionJti),
-            isNull(userSessions.revokedAt),
-          ),
-        );
+      await revokeUserSessionsInTx(tx, i.u.id, a.sessionJti);
       const recoveryCodes = await replaceRecoveryCodes(tx, i.u.id);
       await audit("FINANCIAL_MFA_ROTATED");
       return { ok: true, recoveryCodes };

@@ -16,6 +16,14 @@ export interface SessionPayload {
   impersonatedByAdminJti?: string | null;
 }
 
+/** Public, non-secret scope identifier used to discard stale dashboard data.
+ * No JTI, token, email or secret is exposed. Credential rotations in the same
+ * account/role/tenant do not interrupt tabs sharing the replacement cookie.
+ */
+export function sessionScopeKey(session: SessionPayload): string {
+  return JSON.stringify([session.sub, session.role, session.tenantId, !!session.impersonatedByAdminId]);
+}
+
 export interface TwoFactorChallengePayload {
   sub: string;
   email: string;

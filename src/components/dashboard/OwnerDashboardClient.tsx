@@ -10,6 +10,7 @@ import { TenantAuditPanel } from "./TenantAuditPanel";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   BarChart3,
   BellRing,
@@ -55,12 +56,12 @@ import type {
 } from "@/modules/giftcards/service";
 import type { PortfolioItemView } from "@/modules/portfolio/service";
 import type { FiscalProfileView, ReceiptListItem } from "@/modules/receipts/service";
-import { PosPanel } from "./PosPanel";
-import { PaymentOperationsPanel } from "./PaymentOperationsPanel";
-import { PayrollPanel } from "./PayrollPanel";
-import { InventoryPanel } from "./InventoryPanel";
-import { MarketingPanel } from "./MarketingPanel";
-import { ReportsPanel } from "./ReportsPanel";
+const PosPanel = dynamic(() => import("./PosPanel").then(m => m.PosPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
+const PaymentOperationsPanel = dynamic(() => import("./PaymentOperationsPanel").then(m => m.PaymentOperationsPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
+const PayrollPanel = dynamic(() => import("./PayrollPanel").then(m => m.PayrollPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
+const InventoryPanel = dynamic(() => import("./InventoryPanel").then(m => m.InventoryPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
+const MarketingPanel = dynamic(() => import("./MarketingPanel").then(m => m.MarketingPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
+const ReportsPanel = dynamic(() => import("./ReportsPanel").then(m => m.ReportsPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
 import { BranchesPanel } from "./BranchesPanel";
 import { ServicesPanel, type ServiceRow } from "./ServicesPanel";
 import { BarbersPanel, type BarberItem } from "./BarbersPanel";
@@ -68,8 +69,8 @@ import { MembershipsPanel } from "./MembershipsPanel";
 import { WalkInPanel } from "./WalkInPanel";
 import { WaitlistPanel } from "./WaitlistPanel";
 import { GiftCardsPanel } from "./GiftCardsPanel";
-import { PortfolioPanel } from "./PortfolioPanel";
-import { BillingReceiptsPanel } from "./BillingReceiptsPanel";
+const PortfolioPanel = dynamic(() => import("./PortfolioPanel").then(m => m.PortfolioPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
+const BillingReceiptsPanel = dynamic(() => import("./BillingReceiptsPanel").then(m => m.BillingReceiptsPanel), { loading: () => <p role="status" className="text-sm text-[#b6b6bf]">Cargando módulo…</p> });
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TenantLocationSettings } from "./TenantLocationSettings";
 import { SupportCenterPanel } from "./SupportCenterPanel";
@@ -443,28 +444,33 @@ export function OwnerDashboardClient({
   useEffect(() => {
     const mobileGroups: { title: string; ids: Tab[] }[] = isReception
       ? [
-          { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
-          { title: "Caja y Atención", ids: ["pos", "receipts", "clients", "memberships", "giftcards", "inventory", "services"] },
+          { title: "Operación diaria", ids: ["agenda", "walkin", "waitlist"] },
+          { title: "Caja y atención", ids: ["pos", "receipts", "clients", "memberships", "giftcards", "inventory", "services"] },
         ]
       : [
-          { title: "Operación Diaria", ids: ["agenda", "walkin", "waitlist"] },
-          { title: "Caja y Finanzas", ids: ["pos", "receipts", "payroll", "inventory"] },
+          { title: "Operación diaria", ids: ["agenda", "walkin", "waitlist"] },
+          { title: "Caja y finanzas", ids: ["pos", "receipts", "inventory"] },
           {
-            title: "Crecimiento y Clientes",
-            ids: ["memberships", "giftcards", "portfolio", "marketing", "clients", "rankings"],
+            title: "Clientes y crecimiento",
+            ids: ["clients", "memberships", "giftcards", "marketing", "portfolio", "rankings"],
           },
           {
-            title: "Negocio y Equipo",
-            ids: ["schedules", "barbers", "services", "branches", "reports", "settings", "plan", "permissions", "audit", "support"],
+            title: "Equipo y servicios",
+            ids: ["schedules", "barbers", "services", "payroll", "branches"],
+          },
+          {
+            title: "Administración",
+            ids: ["reports", "settings", "permissions", "audit", "plan", "support"],
           },
         ];
 
     setMobileNav({
       activeId: tab ?? "",
       onSelect: (id) => {
+        if (!isAllowedTab(id as Tab) || !tabs.some(t => t.id === id)) return;
         setTab(id as Tab);
         if (typeof window !== "undefined") {
-          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.scrollTo({ top: 0, behavior: "instant" });
         }
       },
       groups: mobileGroups.map((g) => ({
@@ -473,44 +479,44 @@ export function OwnerDashboardClient({
           .filter(isAllowedTab)
           .map((id) => tabs.find((t) => t.id === id))
           .filter((item): item is NonNullable<typeof item> => Boolean(item)),
-      })),
+      })).filter(g => g.items.length > 0),
     });
 
     return () => setMobileNav(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, lowStockCount, isReception, employeePermissions]);
+  }, [tab, lowStockCount, isReception, employeePermissions, commercialEntitlements.business_reports, setMobileNav]);
 
   return (
     <div className="space-y-6">
       {!isReception && <SupportActivityBell staff={false} onOpen={() => setTab("support")} />}
       {!tab && <p className="surface-card rounded-xl p-5">No tienes módulos operativos habilitados. Consulta al propietario.</p>}
-      {/* KPI summary — clean hairline bar (no cards) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.09] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.09]">
-        <div className="py-4 lg:px-5 first:lg:pl-0">
+      {/* Owner KPI summary is visible on the daily agenda only. */}
+      {!isReception && tab === "agenda" && <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Citas registradas</p>
           <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {appointments.length}
           </p>
         </div>
-        <div className="py-4 lg:px-5">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Barberos activos</p>
           <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {barbers.filter((b) => b.isActive).length}
           </p>
         </div>
-        <div className="py-4 lg:px-5">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Clientes frecuentes</p>
           <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#d4b06a] tabular-nums mt-1">
             {clients.filter((c) => c.isFrequent).length}
           </p>
         </div>
-        <div className="py-4 lg:px-5 last:lg:pr-0">
+        <div className="dashboard-kpi">
           <p className="text-xs font-medium text-[#86868b]">Reseñas publicadas</p>
           <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7] tabular-nums mt-1">
             {reviews.filter((r) => r.moderationStatus === "PUBLISHED").length}
           </p>
         </div>
-      </div>
+      </div>}
 
       {statusMessage && (
         <div className="border-y border-[#d4b06a]/30 bg-[#d4b06a]/[0.07] px-4 py-3 text-xs text-[#e6c88a] flex items-center justify-between">
@@ -528,22 +534,22 @@ export function OwnerDashboardClient({
       {/* TAB: AGENDA */}
       {tab === "agenda" && (
         <section className="surface-card rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
+          <div className="px-4 sm:px-6 py-4 border-b border-white/[0.08] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="font-serif text-xl font-semibold">Agenda Interna</h2>
             <span className="text-xs text-[#a19d94]">
               Al completar una cita, se actualiza el contador de visitas y se habilita el enlace de reseña
             </span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" role="region" aria-label="Citas de la agenda (desplazable)" tabIndex={0}>
             <table className="w-full text-left text-sm">
               <thead className="text-xs text-[#a19d94] border-b border-white/[0.08] bg-white/[0.02]">
                 <tr>
-                  <th className="py-3 px-4">Fecha / Hora</th>
-                  <th className="py-3 px-4">Cliente</th>
-                  <th className="py-3 px-4">Servicio & Barbero</th>
-                  <th className="py-3 px-4">Tarifa</th>
-                  <th className="py-3 px-4">Estado</th>
-                  <th className="py-3 px-4">Acciones</th>
+                  <th scope="col" className="py-3 px-4">Fecha / Hora</th>
+                  <th scope="col" className="py-3 px-4">Cliente</th>
+                  <th scope="col" className="py-3 px-4">Servicio & Barbero</th>
+                  <th scope="col" className="py-3 px-4">Tarifa</th>
+                  <th scope="col" className="py-3 px-4">Estado</th>
+                  <th scope="col" className="py-3 px-4">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">

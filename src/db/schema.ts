@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   primaryKey,
@@ -12,6 +13,7 @@ import {
   jsonb,
   uniqueIndex,
   index,
+  check,
 } from "drizzle-orm/pg-core";
 
 export type UserRole = "SUPER_ADMIN" | "OWNER" | "RECEPTIONIST" | "BARBER" | "CLIENT";
@@ -355,7 +357,7 @@ export const auditLogs = pgTable(
     ipAddress: varchar("ip_address", { length: 64 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("audit_logs_created_idx").on(t.createdAt), index("audit_logs_tenant_cursor_idx").on(t.tenantId, t.createdAt.desc(), t.id.desc())],
+  (t) => [index("audit_logs_created_idx").on(t.createdAt), index("audit_logs_tenant_cursor_idx").on(t.tenantId, t.createdAt.desc(), t.id.desc()), index("audit_logs_account_security_idx").on(t.actorUserId, t.createdAt.desc(), t.id.desc()).where(sql`${t.entityType} = 'user'`)],
 );
 
 // ============================================================================
@@ -1159,6 +1161,12 @@ export const userSessions = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    sessionKind: varchar("session_kind", { length: 16 }).$type<"PRIMARY" | "SUPPORT" | "LEGACY">().notNull().default("PRIMARY"),
+    parentJti: varchar("parent_jti", { length: 96 }),
+    proofHash: varchar("proof_hash", { length: 64 }),
+    deviceHash: varchar("device_hash", { length: 64 }),
+    deviceRecognized: boolean("device_recognized").notNull().default(false),
+    proofMismatchAt: timestamp("proof_mismatch_at", { withTimezone: true }),
     ipAddress: varchar("ip_address", { length: 64 }),
     userAgent: text("user_agent"),
     isTrusted: boolean("is_trusted").notNull().default(false),
@@ -1167,7 +1175,13 @@ export const userSessions = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("user_sessions_user_idx").on(t.userId, t.revokedAt)],
+  (t) => [
+    index("user_sessions_user_idx").on(t.userId, t.revokedAt),
+    index("user_sessions_device_idx").on(t.userId, t.deviceHash).where(sql`${t.deviceHash} IS NOT NULL`),
+    uniqueIndex("user_sessions_one_primary_idx").on(t.userId).where(sql`${t.revokedAt} IS NULL AND ${t.sessionKind} = 'PRIMARY'`),
+    uniqueIndex("user_sessions_one_support_idx").on(t.parentJti).where(sql`${t.revokedAt} IS NULL AND ${t.sessionKind} = 'SUPPORT'`),
+    check("user_sessions_kind_parent_check", sql`(${t.sessionKind} = 'PRIMARY' AND ${t.parentJti} IS NULL) OR (${t.sessionKind} = 'SUPPORT' AND ${t.parentJti} IS NOT NULL AND ${t.parentJti} <> ${t.jti}) OR (${t.sessionKind} = 'LEGACY' AND ${t.revokedAt} IS NOT NULL AND ${t.parentJti} IS NULL)`),
+  ],
 );
 
 export const saasVouchers = pgTable(
