@@ -1,9 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { RuntimeMetricsPanel } from "./RuntimeMetricsPanel";
+import { useDashboardMobileNav } from "./DashboardShell";
+import type { RuntimeSnapshot } from "@/lib/observability/runtime";
 import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
 interface ObservabilityPayload {
+  scope: string;
+  runtime: RuntimeSnapshot;
   metrics: {
     dbLatencyMs: number;
     openAlertsCount: number;
@@ -27,22 +32,42 @@ interface ObservabilityPayload {
 }
 
 export function StaffObservabilityPanel() {
+  const { sessionScope } = useDashboardMobileNav();
   const [data, setData] = useState<ObservabilityPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const active = useRef<AbortController | null>(null);
 
-  async function load() {
-    setBusy(true);
+  const load = useCallback(async () => {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true); setError("");
     try {
-      const res = await fetch("/api/admin/observability");
-      if (res.ok) setData(await res.json());
+      const res = await fetch("/api/admin/observability", { cache: "no-store", signal: controller.signal });
+      if (res.status === 401 || res.status === 403) {
+        if (!controller.signal.aborted) { setData(null); setError("Sesión o permiso vencido."); }
+        return;
+      }
+      if (!res.ok) throw new Error("Unavailable");
+      const next: ObservabilityPayload = await res.json();
+      if (controller.signal.aborted) return;
+      if (sessionScope && next.scope !== sessionScope) {
+        setData(null); setError("La sesión cambió. Vuelve a iniciar sesión.");
+        return;
+      }
+      setData(next);
+    } catch {
+      if (!controller.signal.aborted) setError("No se pudo consultar el monitoreo. Reintenta.");
     } finally {
-      setBusy(false);
+      if (active.current === controller) { active.current = null; setBusy(false); }
     }
-  }
+  }, [sessionScope]);
 
   useEffect(() => {
     void load();
-  }, []);
+    return () => { active.current?.abort(); active.current = null; };
+  }, [load]);
 
   async function resolveEvent(id: string) {
     await fetch("/api/admin/observability", {
@@ -76,8 +101,11 @@ export function StaffObservabilityPanel() {
         </button>
       </div>
 
+      {error && <p role="alert" className="text-sm text-red-300">{error} {data ? "Se muestra la captura anterior." : ""}</p>}
+      {busy && !data && <p role="status" className="text-sm text-[#a19d94]">Consultando el estado del servidor…</p>}
       {data && (
         <>
+          <RuntimeMetricsPanel snapshot={data.runtime} />
           <div className="grid grid-cols-2 lg:grid-cols-6 border-y border-white/[0.1] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.1] text-xs">
             <div className="py-4 lg:px-3 first:lg:pl-0">
               <p className="text-[#86868b]">Latencia DB</p>
@@ -98,7 +126,7 @@ export function StaffObservabilityPanel() {
               </p>
             </div>
             <div className="py-4 lg:px-3">
-              <p className="text-[#86868b]">IPs bloqueadas</p>
+              <p className="text-[#86868b]">Bloqueos de acceso</p>
               <p className="text-xl font-semibold text-amber-300 tabular-nums mt-1">
                 {data.metrics.activeLockoutsCount}
               </p>

@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -27,7 +28,7 @@ const cursorSchema = z.object({
   id: z.string().uuid(),
 });
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"], "clients");
   if ("error" in auth) {
     auth.error.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
@@ -77,7 +78,7 @@ export async function GET(request: Request) {
   }, { headers: privateHeaders });
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"], "clients");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -110,3 +111,7 @@ export async function PATCH(request: Request) {
 
   return NextResponse.json({ client: updated }, { headers: privateHeaders });
 }
+
+export const GET = observeRoute("GET /api/clients", handleGET);
+
+export const PATCH = observeRoute("PATCH /api/clients", handlePATCH);

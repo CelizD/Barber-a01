@@ -1,7 +1,8 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
 import { acceptTestCheckout } from "@/modules/billing/lifecycle";
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (process.env.NODE_ENV === "production" || process.env.SAAS_STRIPE_TEST_ENABLED !== "true")
     return NextResponse.json({ error: "disabled" }, { status: 503 });
   const raw = await request.text();
@@ -23,3 +24,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "SAAS_PAYMENT_REVIEW_REQUIRED" }, { status: 503 });
   }
 }
+
+export const POST = observeRoute("POST /api/webhooks/saas-billing", handlePOST);

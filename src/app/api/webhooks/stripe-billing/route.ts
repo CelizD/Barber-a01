@@ -1,7 +1,8 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/payments";
 import { handleStripeBillingEvent, isStripeBillingEnabled } from "@/modules/billing/stripe-billing";
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!isStripeBillingEnabled()) return NextResponse.json({ error: "disabled" }, { status: 503 });
   const raw = await request.text();
   if (raw.length > 1000000)
@@ -29,3 +30,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "STRIPE_BILLING_REVIEW_REQUIRED" }, { status: 503 });
   }
 }
+
+export const POST = observeRoute("POST /api/webhooks/stripe-billing", handlePOST);

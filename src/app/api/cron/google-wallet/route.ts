@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { withCronJob } from "@/lib/cron/store";
 import { NextResponse } from "next/server";
 import { verifyCronAuthorization, verifyLoyaltyScheduleEnabled } from "@/lib/security/cron";
@@ -14,5 +15,5 @@ async function handle(req: Request) {
     lock.acquired ? { ok: true, result: lock.result } : { ok: true, skipped: lock.reason },
   );
 }
-export const GET = handle;
-export const POST = handle;
+export const GET = observeRoute("GET /api/cron/google-wallet", handle);
+export const POST = observeRoute("POST /api/cron/google-wallet", handle);

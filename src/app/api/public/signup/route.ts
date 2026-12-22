@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { createSessionProtection } from "@/lib/auth/session-protection";
 import { NextResponse } from "next/server";
 import { limitPublicMutation } from "@/lib/security/public-rate-limit";
@@ -46,7 +47,7 @@ const signupSchema = z.object({
   referralCode: z.string().max(48).optional(),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
     const limited = await limitPublicMutation(request, "signup", 15);
     if (limited) return limited;
@@ -241,11 +242,12 @@ export async function POST(request: Request) {
     );
     attachSessionCookie(res, token, undefined, protection);
     return res;
-  } catch (err) {
-    console.error("[public/signup] error:", err);
+  } catch {
     return NextResponse.json(
       { error: "No fue posible crear tu barbería. Intenta nuevamente." },
       { status: 500 },
     );
   }
 }
+
+export const POST = observeRoute("POST /api/public/signup", handlePOST);

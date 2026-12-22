@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -9,7 +10,7 @@ const validateSchema = z.object({
   serviceId: z.string().uuid().optional().nullable(),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "giftcards");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -35,7 +36,9 @@ export async function POST(request: Request) {
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/giftcards/validate POST] error:", err);
+
     return NextResponse.json({ error: "No fue posible validar el código" }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/giftcards/validate", handlePOST);

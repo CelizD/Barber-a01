@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { withCronJob } from "@/lib/cron/store";
 import { NextResponse } from "next/server";
 import { verifyCronAuthorization } from "@/lib/security/cron";
@@ -17,5 +18,5 @@ async function run(req: Request) {
     { headers: { "Cache-Control": "no-store" } },
   );
 }
-export const GET = run;
-export const POST = run;
+export const GET = observeRoute("GET /api/cron/booking-products", run);
+export const POST = observeRoute("POST /api/cron/booking-products", run);

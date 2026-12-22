@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { z } from "zod";
@@ -9,7 +10,7 @@ const validateSchema = z.object({
   serviceId: z.string().uuid().optional().nullable(),
 });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
@@ -35,7 +36,9 @@ export async function POST(
     if (err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/public/giftcards/validate POST] error:", err);
+
     return NextResponse.json({ error: "No fue posible validar el código" }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/public/[slug]/giftcards/validate", handlePOST);

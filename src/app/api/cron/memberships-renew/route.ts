@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { withCronJob } from "@/lib/cron/store";
 import { NextResponse } from "next/server";
 import { processMembershipAutoRenewals } from "@/modules/memberships/service";
@@ -20,10 +21,14 @@ async function handleRenewals(request: Request) {
   return NextResponse.json({ ok: true, ...locked.result });
 }
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   return handleRenewals(request);
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   return handleRenewals(request);
 }
+
+export const GET = observeRoute("GET /api/cron/memberships-renew", handleGET);
+
+export const POST = observeRoute("POST /api/cron/memberships-renew", handlePOST);

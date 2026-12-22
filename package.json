@@ -31,7 +31,8 @@
     "perf:postgres:scale": "node --import tsx scripts/performance-postgres-scale.ts",
     "perf:crm:pagination": "node --import tsx scripts/performance-crm-pagination.ts",
     "perf:password:runtime": "node --import tsx scripts/performance-password-runtime.ts",
-    "perf:runtime:db": "node --import tsx scripts/performance-runtime-db.ts"
+    "perf:runtime:db": "node --import tsx scripts/performance-runtime-db.ts",
+    "obs:smoke:local": "node --import tsx scripts/observability-local-smoke.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.44.0",

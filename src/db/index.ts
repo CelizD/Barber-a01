@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
+import { reportInternalFailure } from "../lib/observability/internal";
 
 const connectionString =
   process.env.DATABASE_URL ??
@@ -27,6 +28,11 @@ export const pool =
     ssl: sslConfig,
   });
 
+if (!globalForDb.pgPool) {
+  // pg emits idle-client errors outside a request; do not dump the connection,
+  // SQL, or driver stack and do not register duplicate listeners on hot reload.
+  pool.on("error", () => reportInternalFailure("DB_IDLE_CLIENT_ERROR"));
+}
 globalForDb.pgPool = pool;
 
 export const db = drizzle(pool, { schema });

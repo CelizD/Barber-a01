@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -5,7 +6,7 @@ import { appointments, barbers, clients, services } from "@/db/schema";
 import { requireRole } from "@/lib/auth/session";
 import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER", "RECEPTIONIST", "BARBER"], "agenda");
   if ("error" in auth) return auth.error;
 
@@ -56,3 +57,5 @@ export async function GET() {
 
   return NextResponse.json({ appointments: rows });
 }
+
+export const GET = observeRoute("GET /api/appointments", handleGET);

@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { limitPublicMutation } from "@/lib/security/public-rate-limit";
 import { and, eq, isNull } from "drizzle-orm";
@@ -30,7 +31,7 @@ const bookingSchema = z.object({
   notes: z.string().max(400).optional(),
 });
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
@@ -120,7 +121,9 @@ export async function POST(
     if (err instanceof BookingValidationError || err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[public/bookings] error:", err);
+
     return NextResponse.json({ error: "No fue posible crear la reserva" }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/public/[slug]/bookings", handlePOST);

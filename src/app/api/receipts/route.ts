@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -21,7 +22,7 @@ const issueReceiptSchema = z.object({
   sendWhatsapp: z.boolean().optional(),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"], "receipts");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -32,7 +33,7 @@ export async function GET() {
   return NextResponse.json({ receipts });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"], "receipts");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -70,7 +71,11 @@ export async function POST(request: Request) {
     if (err instanceof ReceiptError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[api/receipts POST] error:", err);
+
     return NextResponse.json({ error: "No fue posible emitir el comprobante" }, { status: 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/receipts", handleGET);
+
+export const POST = observeRoute("POST /api/receipts", handlePOST);

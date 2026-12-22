@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { createSessionProtection } from "@/lib/auth/session-protection";
 import { openTotpSecret, sealTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
@@ -23,7 +24,7 @@ const verifySchema = z.object({
   code: z.string().min(6).max(16),
 });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
     const challenge = await getTwoFactorChallenge();
     if (!challenge) {
@@ -110,8 +111,9 @@ export async function POST(request: Request) {
     attachSessionCookie(res, token, undefined, protection);
     res.cookies.set(CHALLENGE_COOKIE_NAME, "", { httpOnly: true, path: "/", maxAge: 0 });
     return res;
-  } catch (err) {
-    console.error("[auth/2fa/verify] error:", err);
+  } catch {
     return NextResponse.json({ error: "Error verificando 2FA" }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/auth/2fa/verify", handlePOST);

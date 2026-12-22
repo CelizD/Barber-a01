@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -8,7 +9,7 @@ import { verifyMercadoPagoSignature } from "@/lib/integrations/mercadopago";
 import { accountForWebhook } from "@/lib/integrations/provider-account-context";
 import { type StripeEvent } from "@/modules/payments/webhook-processing";
 import { acceptStripeDelivery, acceptMPDelivery } from "@/modules/payments/webhook-queue";
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const rawBody = await request.text();
   if (Buffer.byteLength(rawBody) > 262144)
     return NextResponse.json({ error: "Evento demasiado grande" }, { status: 413 });
@@ -117,3 +118,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Firma de cuenta no separada" }, { status: 503 });
   return acceptMPDelivery(paymentId, accountId, request.headers.get("x-request-id")!);
 }
+
+export const POST = observeRoute("POST /api/webhooks/payments", handlePOST);

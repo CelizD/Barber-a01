@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { validateTenantPermissions } from "@/lib/security/tenant-permissions";
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -45,7 +46,7 @@ function getSaasLoginUrl(): string {
   return `https://${host}/login`;
 }
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -74,7 +75,7 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
@@ -165,12 +166,12 @@ export async function POST(request: Request) {
   } catch (error) {
     const limit = commercialLimitMessage(error);
     if (limit) return NextResponse.json({ error: limit }, { status: 403 });
-    console.error("[api/team/receptionists] POST failed:", error);
+
     return NextResponse.json({ error: "No se pudo crear la cuenta de recepción. Verifica las migraciones de base de datos y los datos enviados." }, { status: 500 });
   }
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -273,3 +274,9 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: limit ?? "No fue posible actualizar la cuenta" }, { status: limit ? 403 : 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/team/receptionists", handleGET);
+
+export const POST = observeRoute("POST /api/team/receptionists", handlePOST);
+
+export const PATCH = observeRoute("PATCH /api/team/receptionists", handlePATCH);

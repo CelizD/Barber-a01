@@ -1,5 +1,8 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { getRuntimeSnapshot } from "@/lib/observability/runtime";
+import { probeDatabase } from "@/lib/observability/health";
 import { z } from "zod";
 import { db } from "@/db";
 import { latestCronRuns } from "@/lib/cron/store";
@@ -12,6 +15,7 @@ import {
   userSessions,
 } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { sessionScopeKey } from "@/lib/auth/jwt";
 
 const patchSchema = z.object({
   id: z.string().uuid(),
@@ -25,23 +29,25 @@ const postSchema = z.object({
   message: z.string().min(3).max(1000),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireStaffPermission("infrastructure:read");
   if ("error" in auth) return auth.error;
 
-  const t0 = Date.now();
-  await db.execute(sql`SELECT 1`);
-  const dbLatencyMs = Date.now() - t0;
-
-  const [events, webhooks, lockouts, sessions, subs, cronRuns] = await Promise.all([
-    db.select().from(saasSystemEvents).orderBy(desc(saasSystemEvents.createdAt)).limit(60),
+  const dbLatencyMs = await probeDatabase();
+  const now = new Date();
+  const [events, webhooks, lockouts, sessions, subs, cronRuns, alertCount, webhookCount] = await Promise.all([
+    db.select({
+      id: saasSystemEvents.id, category: saasSystemEvents.category, severity: saasSystemEvents.severity,
+      source: saasSystemEvents.source, message: saasSystemEvents.message, status: saasSystemEvents.status,
+      createdAt: saasSystemEvents.createdAt,
+    }).from(saasSystemEvents).orderBy(desc(saasSystemEvents.createdAt)).limit(60),
     db
       .select()
       .from(paymentWebhookEvents)
       .orderBy(desc(paymentWebhookEvents.processedAt))
       .limit(30),
-    db.select().from(authLoginAttempts),
-    db.select().from(userSessions),
+    db.select({ count: sql<number>`count(*)::int` }).from(authLoginAttempts).where(gt(authLoginAttempts.lockedUntil, now)),
+    db.select({ count: sql<number>`count(*)::int` }).from(userSessions).where(and(isNull(userSessions.revokedAt), gt(userSessions.expiresAt, now))),
     db
       .select({
         tenantId: tenants.id,
@@ -54,18 +60,17 @@ export async function GET() {
       .from(saasSubscriptions)
       .innerJoin(tenants, eq(saasSubscriptions.tenantId, tenants.id)),
     latestCronRuns(),
+    db.select({ count: sql<number>`count(*)::int` }).from(saasSystemEvents).where(eq(saasSystemEvents.status, "OPEN")),
+    db.select({ count: sql<number>`count(*)::int` }).from(paymentWebhookEvents),
   ]);
 
-  const now = Date.now();
   const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
-  const activeLockouts = lockouts.filter((l) => l.lockedUntil && l.lockedUntil.getTime() > now);
-  const activeSessions = sessions.filter((s) => !s.revokedAt && s.expiresAt.getTime() > now);
 
   const churnRisks = subs
     .filter((s) => {
       if (s.tenantStatus === "SUSPENDED" || s.subStatus === "PAST_DUE") return true;
       if (s.subStatus === "TRIALING" && s.trialEndsAt) {
-        return s.trialEndsAt.getTime() - now <= threeDaysMs;
+        return s.trialEndsAt.getTime() - now.getTime() <= threeDaysMs;
       }
       return false;
     })
@@ -84,12 +89,14 @@ export async function GET() {
   return NextResponse.json({
     metrics: {
       dbLatencyMs,
-      openAlertsCount: events.filter((e) => e.status === "OPEN").length,
-      webhooksProcessedCount: webhooks.length,
-      activeLockoutsCount: activeLockouts.length,
-      activeSessionsCount: activeSessions.length,
+      openAlertsCount: alertCount[0]?.count ?? 0,
+      webhooksProcessedCount: webhookCount[0]?.count ?? 0,
+      activeLockoutsCount: lockouts[0]?.count ?? 0,
+      activeSessionsCount: sessions[0]?.count ?? 0,
       churnRiskCount: churnRisks.length,
     },
+    scope: sessionScopeKey(auth.session),
+    runtime: getRuntimeSnapshot(),
     churnRisks,
     cronRuns,
     recentWebhooks: webhooks.slice(0, 10).map((w) => ({
@@ -103,10 +110,10 @@ export async function GET() {
       ...e,
       createdAt: e.createdAt.toISOString(),
     })),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("maintenance:write");
   if ("error" in auth) return auth.error;
 
@@ -129,7 +136,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ ok: true, event: created }, { status: 201 });
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireStaffPermission("maintenance:write");
   if ("error" in auth) return auth.error;
 
@@ -146,3 +153,9 @@ export async function PATCH(request: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const GET = observeRoute("GET /api/admin/observability", handleGET);
+
+export const POST = observeRoute("POST /api/admin/observability", handlePOST);
+
+export const PATCH = observeRoute("PATCH /api/admin/observability", handlePATCH);

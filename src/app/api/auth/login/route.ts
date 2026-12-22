@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { createSessionProtection } from "@/lib/auth/session-protection";
 import { randomUUID } from "node:crypto";
 import { sealTotpSecret, openTotpSecret } from "@/lib/auth/totp-storage";
@@ -50,7 +51,7 @@ function getVercelStaffAdminConfig(): { email: string; password: string; fullNam
   return { email: rawEmail, password: rawPass, fullName };
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   try {
     const limited = await limitPublicMutation(request, "login", 80);
     if (limited) return limited;
@@ -232,8 +233,9 @@ export async function POST(request: Request) {
     attachSessionCookie(res, token, undefined, protection);
     res.cookies.set(CHALLENGE_COOKIE_NAME, "", { httpOnly: true, path: "/", maxAge: 0 });
     return res;
-  } catch (err) {
-    console.error("[auth/login] error:", err);
+  } catch {
     return NextResponse.json({ error: "Error interno de autenticación" }, { status: 500 });
   }
 }
+
+export const POST = observeRoute("POST /api/auth/login", handlePOST);

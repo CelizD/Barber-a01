@@ -1,4 +1,5 @@
 import { db } from "@/db";
+import { reportInternalFailure } from "./observability/internal";
 import { auditLogs } from "@/db/schema";
 
 export interface AuditEntry {
@@ -22,7 +23,7 @@ export async function recordAuditLog(entry: AuditEntry): Promise<void> {
       metadataJson: entry.metadata ?? {},
       ipAddress: entry.ipAddress ?? null,
     });
-  } catch (err) {
-    console.error("[audit] failed to record audit log:", err);
+  } catch {
+    reportInternalFailure("AUDIT_WRITE_FAILED");
   }
 }

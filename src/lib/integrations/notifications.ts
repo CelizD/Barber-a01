@@ -1,3 +1,4 @@
+import { reportInternalFailure } from "@/lib/observability/internal";
 import { db } from "@/db";
 import { notificationLogs, type NotificationChannel } from "@/db/schema";
 
@@ -109,7 +110,7 @@ export async function dispatchNotification(msg: NotificationMessage): Promise<"S
     } catch {
       status = "FAILED";
       errorDetail = "NOTIFICATION_PROVIDER_FAILED";
-      console.error(`[notifications:${msg.channel}] failed:`, errorDetail);
+      reportInternalFailure("NOTIFICATION_PROVIDER_FAILED");
     }
   }
 

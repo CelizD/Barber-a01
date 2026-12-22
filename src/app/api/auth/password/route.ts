@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { createSessionProtection } from "@/lib/auth/session-protection";
 import { openTotpSecret } from "@/lib/auth/totp-storage";
 import { NextResponse } from "next/server";
@@ -20,7 +21,7 @@ const schema = z.object({
 });
 const reply = (body: object, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const session = await getSession();
   if (!session) return reply({ error: "No autenticado" }, 401);
   if (session.impersonatedByAdminId) return reply({ error: "No disponible durante acceso asistido" }, 403);
@@ -64,3 +65,5 @@ export async function POST(request: Request) {
   attachSessionCookie(response, token, Math.max(0, next.exp - Math.floor(Date.now()/1000)), protection);
   return response;
 }
+
+export const POST = observeRoute("POST /api/auth/password", handlePOST);

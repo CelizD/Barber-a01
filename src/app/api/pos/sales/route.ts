@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -35,7 +36,7 @@ const createSaleSchema = z.object({
   checkoutRequestId: z.string().uuid().optional(),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"], "pos");
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -50,7 +51,7 @@ export async function GET() {
   return NextResponse.json({ sales, summary });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER", "RECEPTIONIST"], "pos");
   if ("error" in auth) return auth.error;
   if (auth.session.impersonatedByAdminId)
@@ -92,7 +93,11 @@ export async function POST(request: Request) {
     if (err instanceof PosError || err instanceof InventoryError || err instanceof GiftCardError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    console.error("[pos/sales] error:", err);
+
     return NextResponse.json({ error: "No fue posible registrar el cobro" }, { status: 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/pos/sales", handleGET);
+
+export const POST = observeRoute("POST /api/pos/sales", handlePOST);

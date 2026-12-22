@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -72,7 +73,7 @@ async function findAppointmentByFolio(slug: string, rawFolio: string) {
   };
 }
 
-export async function GET(
+async function handleGET(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
@@ -100,7 +101,7 @@ export async function GET(
   });
 }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
@@ -153,7 +154,11 @@ export async function POST(
     );
   } catch (err) {
     if (err instanceof ReviewError) return NextResponse.json({ error: err.message }, { status: err.status });
-    console.error("[reviews/by-folio] error:", err);
+
     return NextResponse.json({ error: "No fue posible guardar tu calificación." }, { status: 500 });
   }
 }
+
+export const GET = observeRoute("GET /api/public/[slug]/reviews/by-folio", handleGET);
+
+export const POST = observeRoute("POST /api/public/[slug]/reviews/by-folio", handlePOST);
