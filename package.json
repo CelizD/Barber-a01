@@ -25,7 +25,9 @@
     "check:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "cron:recover": "tsx scripts/cron-recover.ts",
     "audit:production-env": "tsx scripts/audit-production-env.ts",
-    "validate:release": "tsx scripts/release-validation.ts"
+    "validate:release": "tsx scripts/release-validation.ts",
+    "perf:baseline": "node --import tsx scripts/performance-baseline.ts",
+    "perf:baseline:http": "node --import tsx scripts/performance-http-baseline.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.44.0",
