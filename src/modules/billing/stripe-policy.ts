@@ -14,8 +14,21 @@ export function isIsolatedBillingDb(raw: string | undefined) {
   }
 }
 export function stripeBillingEnabled(env: Record<string, string | undefined>) {
+  const key = env.SAAS_STRIPE_BILLING_TEST_KEY;
+  const webhook = env.SAAS_STRIPE_BILLING_WEBHOOK_SECRET;
   return (
-    env.NODE_ENV !== "production" &&
+    ["development", "test"].includes(env.NODE_ENV ?? "") &&
+    !env.VERCEL &&
+    !env.VERCEL_ENV &&
+    !env.VERCEL_TARGET_ENV &&
+    ![env.STRIPE_SECRET_KEY, env.SAAS_STRIPE_TEST_SECRET_KEY].some(
+      (other) => !!other && other === key,
+    ) &&
+    ![
+      env.STRIPE_WEBHOOK_SECRET,
+      env.STRIPE_CONNECT_WEBHOOK_SECRET,
+      env.SAAS_STRIPE_TEST_WEBHOOK_SECRET,
+    ].some((other) => !!other && other === webhook) &&
     env.SAAS_STRIPE_BILLING_TEST_ENABLED === "true" &&
     !!env.SAAS_STRIPE_BILLING_TEST_KEY?.startsWith("sk_test_") &&
     isIsolatedBillingDb(env.DATABASE_URL)

@@ -29,6 +29,30 @@ describe("F02.11 isolated Stripe Billing policy", () => {
     ])
       expect(isIsolatedBillingDb(url)).toBe(false);
   });
+  it("rejects deployment flags, unrecognized runtime and reused billing secrets", () => {
+    for (const override of [
+      { VERCEL: "1" },
+      { VERCEL_ENV: "preview" },
+      { VERCEL_TARGET_ENV: "production" },
+      { NODE_ENV: undefined },
+      { NODE_ENV: "staging" },
+      { STRIPE_SECRET_KEY: env.SAAS_STRIPE_BILLING_TEST_KEY },
+      { SAAS_STRIPE_TEST_SECRET_KEY: env.SAAS_STRIPE_BILLING_TEST_KEY },
+      {
+        SAAS_STRIPE_BILLING_WEBHOOK_SECRET: "whsec_fixture",
+        STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_fixture",
+      },
+      {
+        SAAS_STRIPE_BILLING_WEBHOOK_SECRET: "whsec_fixture",
+        STRIPE_WEBHOOK_SECRET: "whsec_fixture",
+      },
+      {
+        SAAS_STRIPE_BILLING_WEBHOOK_SECRET: "whsec_fixture",
+        SAAS_STRIPE_TEST_WEBHOOK_SECRET: "whsec_fixture",
+      },
+    ])
+      expect(stripeBillingEnabled({ ...env, ...override })).toBe(false);
+  });
   it("does not shorten the trial or attempt an incompatible near-expiration Checkout", () => {
     const now = new Date("2026-12-21T12:00:00Z");
     expect(eligibleTrial(new Date("2026-12-23T12:00:00Z"), now)).toBe(false);

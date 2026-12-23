@@ -73,6 +73,16 @@ it("isolates referrals, coupon redemption and campaign consent, deduplicates req
       passwordHash: "fixture",
     })
     .returning();
+  const [otherOwner] = await db
+    .insert(users)
+    .values({
+      tenantId: b.id,
+      role: "OWNER",
+      email: "other-owner-" + tag + "@example.invalid",
+      fullName: "Other owner",
+      passwordHash: "fixture",
+    })
+    .returning();
   const make = async (tenantId: string, i: number) => {
     const email = i + "-" + tag + "@example.invalid";
     const [u] = await db
@@ -270,13 +280,13 @@ it("isolates referrals, coupon redemption and campaign consent, deduplicates req
     await saveChannels(e.session, e.p, true, false, true, true);
     expect((await previewCampaign(b.id, birthday)).count).toBe(1);
     expect((await previewCampaign(a.id, birthday)).count).toBe(0);
-    const scheduled = await queueCampaign(b.id, owner.id, {
+    const scheduled = await queueCampaign(b.id, otherOwner.id, {
       ...campaign,
       ...birthday,
       requestId: randomUUID(),
     });
     expect(await dispatchCampaigns()).toBe(0);
-    await cancelCampaign(b.id, owner.id, String(scheduled.id));
+    await cancelCampaign(b.id, otherOwner.id, String(scheduled.id));
     expect((await campaignOverview(b.id)).campaigns[0]).toMatchObject({ pending: 0, skipped: 1 });
     // Select a timezone where the current test time is within allowed hours.
     const offset = 12 - new Date().getUTCHours();
@@ -284,7 +294,7 @@ it("isolates referrals, coupon redemption and campaign consent, deduplicates req
     await db.execute(sql`UPDATE public.tenants SET timezone=${zone} WHERE id=${b.id}::uuid`);
     vi.stubEnv("LOYALTY_CAMPAIGNS_MODE", "live");
     try {
-      const recovery = await queueCampaign(b.id, owner.id, {
+      const recovery = await queueCampaign(b.id, otherOwner.id, {
         ...campaign,
         segment: "RECOVERY",
         requestId: randomUUID(),

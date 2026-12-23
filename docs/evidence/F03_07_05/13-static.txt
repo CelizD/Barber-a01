@@ -1,0 +1,4 @@
+ESLint completo: exit 0
+TypeScript completo: exit 0
+ESLint archivos nuevos finales: exit 0
+TypeScript final: exit 0

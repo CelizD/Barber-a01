@@ -172,7 +172,17 @@ export function PosPanel({
   const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, selectedAppointment?.serviceId, targetForVoucher]);
   const activeVoucher = voucherPreview?.quoteKey === quoteKey ? voucherPreview : null;
   const loyaltyKey=JSON.stringify([loyaltyToken.trim(),appointmentId,clientId,serviceCents,paymentMethod,voucherCode]);
-  const activeLoyalty=loyaltyQuote?.key===loyaltyKey&&!quoteExpired&&!voucherCode.trim()&&deposit===0&&paymentMethod!=="PAYMENT_LINK"?loyaltyQuote:null;
+  const canValidateLoyalty = Boolean((appointmentId ? selectedAppointment : clientId) &&
+    serviceCents && serviceCents > 0 && !selectedAppointment?.depositCents &&
+    !voucherCode.trim() && paymentMethod !== "PAYMENT_LINK");
+  const activeLoyalty=loyaltyQuote?.key===loyaltyKey&&!quoteExpired&&Date.parse(loyaltyQuote.expiresAt)>Date.now()&&canValidateLoyalty?loyaltyQuote:null;
+  // An in-flight quote is only valid for the exact selection that requested it.
+  const loyaltyRevision = useRef(0);
+  function invalidateLoyalty() {
+    loyaltyRevision.current++;
+    setLoyaltyQuote(null);
+    setQuoteExpired(false);
+  }
   const discount = (activeVoucher?.discountCents ?? 0)+(activeLoyalty?.discountCents??0);
   const total = Math.max(0, gross - deposit - discount);
   const received = cashReceived === "" && total === 0 ? 0 : parsePosAmount(cashReceived);
@@ -187,7 +197,7 @@ export function PosPanel({
   function invalidateTender() {
     setCashReceived("");
     setVoucherPreview(null);
-    setLoyaltyQuote(null);
+    invalidateLoyalty();
     setVoucherError(null);
   }
 
@@ -238,15 +248,23 @@ export function PosPanel({
 
   async function validateLoyalty(){
     if(!normalizeRedemptionCode(loyaltyToken)){setFeedback("Solicita un QR de canje BT- o BC-, no la tarjeta Wallet.");return;}
-    if(!loyaltyToken.trim()||!serviceCents||deposit>0||voucherCode.trim()||paymentMethod==="PAYMENT_LINK"||validatingLoyalty)return;
+    if(!canValidateLoyalty||validatingLoyalty||busy||retryPending)return;
+    const revision = ++loyaltyRevision.current;
     setValidatingLoyalty(true);setLoyaltyQuote(null);setFeedback(null);setCashReceived("");
     try{const r=await fetch("/api/pos/loyalty",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:loyaltyToken.trim(),appointmentId:appointmentId||null,clientId:appointmentId?null:clientId||null,serviceSubtotalCents:serviceCents})});
-      const data=await r.json();if(!r.ok){setFeedback(data.error??"No fue posible validar código");return;}setQuoteExpired(Date.parse(data.expiresAt)<=Date.now());setLoyaltyQuote({...data,key:loyaltyKey});setCashReceived("");
-    }catch{setFeedback("Error al validar recompensa");}finally{setValidatingLoyalty(false);}
+      const data=await r.json();if(revision!==loyaltyRevision.current)return;if(!r.ok){setFeedback(data.error??"No fue posible validar código");return;}setQuoteExpired(Date.parse(data.expiresAt)<=Date.now());setLoyaltyQuote({...data,key:loyaltyKey});setCashReceived("");
+    }catch{if(revision===loyaltyRevision.current)setFeedback("Error al validar recompensa");}finally{setValidatingLoyalty(false);}
   }
   async function handleCheckout(e: React.FormEvent) {
     e.preventDefault();
     if (submitting.current || (!ready && !pendingRequest.current)) return;
+    // Timers may be throttled in background tabs. Never initiate a fresh checkout
+    // with an expired quote; retries of already submitted requests remain allowed.
+    if (!pendingRequest.current && loyaltyToken.trim() &&
+        (!activeLoyalty || Date.parse(activeLoyalty.expiresAt) <= Date.now())) {
+      setQuoteExpired(true);
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setFeedback(null);
@@ -601,7 +619,7 @@ export function PosPanel({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => { setPaymentMethod(m.id as "CASH" | "CARD" | "PAYMENT_LINK"); setCashReceived(""); }}
+                  onClick={() => { setPaymentMethod(m.id as "CASH" | "CARD" | "PAYMENT_LINK"); setCashReceived(""); invalidateLoyalty(); }}
                   className={`py-2.5 px-3 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 border ${
                     paymentMethod === m.id
                       ? "bg-[#c9a45c] text-[#09090b] border-[#c9a45c] font-semibold"
@@ -624,6 +642,7 @@ export function PosPanel({
                 value={voucherCode}
                 onChange={(e) => {
                   setVoucherCode(e.target.value.toUpperCase());
+                  invalidateLoyalty();
                   setVoucherPreview(null);
                   setVoucherError(null);
                   setCashReceived("");
@@ -655,8 +674,8 @@ export function PosPanel({
 
           <div className="rounded-lg border border-white/10 p-3 space-y-2">
             <label htmlFor="loyalty-token" className="block text-xs text-[#a19d94]">Recompensa o cupón de fidelidad (QR del cliente)</label>
-            <div className="flex gap-2"><input id="loyalty-token" className="input-dark min-w-0 flex-1 rounded px-3 py-2 text-xs font-mono" value={loyaltyToken} onChange={e=>{setLoyaltyToken(e.target.value);setLoyaltyQuote(null);setCashReceived("");}} placeholder="Escanea o pega BT- / BC-" autoComplete="off" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void validateLoyalty();}}}/><button type="button" className="btn-ghost rounded px-3 py-2 text-xs" disabled={validatingLoyalty||!loyaltyToken.trim()||!serviceCents||deposit>0||!!voucherCode.trim()||paymentMethod==="PAYMENT_LINK"} onClick={validateLoyalty}>Validar</button></div>
-            <LoyaltyQrScanner disabled={busy||retryPending||validatingLoyalty} onScan={code=>{setLoyaltyToken(code);setLoyaltyQuote(null);setCashReceived("");setFeedback("Código leído. Confirma cliente, importe y pulsa Validar.");}}/>
+            <div className="flex gap-2"><input id="loyalty-token" className="input-dark min-w-0 flex-1 rounded px-3 py-2 text-xs font-mono" value={loyaltyToken} onChange={e=>{setLoyaltyToken(e.target.value);invalidateLoyalty();setCashReceived("");}} placeholder="Escanea o pega BT- / BC-" autoComplete="off" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void validateLoyalty();}}}/><button type="button" className="btn-ghost rounded px-3 py-2 text-xs" aria-label="Validar código de fidelidad" disabled={validatingLoyalty||!loyaltyToken.trim()||!canValidateLoyalty} onClick={validateLoyalty}>Validar</button></div>
+            <LoyaltyQrScanner disabled={busy||retryPending||validatingLoyalty||Boolean(selectedAppointment?.depositCents)||Boolean(voucherCode.trim())||paymentMethod==="PAYMENT_LINK"} onScan={code=>{setLoyaltyToken(code);invalidateLoyalty();setCashReceived("");setFeedback("Código leído. Confirma cliente, importe y pulsa Validar.");}}/>
             {quoteExpired&&loyaltyQuote&&<p role="alert" className="text-xs text-amber-300">Código vencido. Solicita otro y valida de nuevo antes de cobrar.</p>}
             {activeLoyalty&&<p className="text-xs text-emerald-300">{activeLoyalty.rewardName}: −{money(activeLoyalty.discountCents)} · {activeLoyalty.pointsRequired} pts al confirmar · válido hasta {new Date(activeLoyalty.expiresAt).toLocaleTimeString(locale)}.</p>}
             <p className="text-xs text-[#a19d94]">Solo servicio, efectivo o tarjeta presencial. No se combina con anticipos ni otro cupón.</p>

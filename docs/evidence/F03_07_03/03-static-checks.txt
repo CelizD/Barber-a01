@@ -1,0 +1,4 @@
+ESLint exit: 0
+TypeScript exit: 0
+CI YAML parse: OK; isolated Stripe integration step present. GitHub Actions not run.
+Post-change focused ESLint and full TypeScript: exit 0.

@@ -34,7 +34,8 @@
     "perf:runtime:db": "node --import tsx scripts/performance-runtime-db.ts",
     "obs:smoke:local": "node --import tsx scripts/observability-local-smoke.ts",
     "perf:load:local": "node --import tsx scripts/performance-load.ts",
-    "security:smoke:local": "node --import tsx scripts/security-local-smoke.ts"
+    "security:smoke:local": "node --import tsx scripts/security-local-smoke.ts",
+    "continuity:local": "tsx scripts/continuity-local.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

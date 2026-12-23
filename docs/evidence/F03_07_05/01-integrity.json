@@ -1,0 +1,60 @@
+{
+  "scope": "local-fixture",
+  "controls": [
+    {
+      "control": "appointment_tenant",
+      "checked": 6,
+      "violations": 0
+    },
+    {
+      "control": "sale_tenant",
+      "checked": 2,
+      "violations": 0
+    },
+    {
+      "control": "sale_item_tenant_and_amount",
+      "checked": 0,
+      "violations": 0
+    },
+    {
+      "control": "sale_products_subtotal",
+      "checked": 2,
+      "violations": 0
+    },
+    {
+      "control": "sale_total_without_vouchers",
+      "checked": 2,
+      "violations": 0
+    },
+    {
+      "control": "sale_cash_change_recorded",
+      "checked": 0,
+      "violations": 0
+    },
+    {
+      "control": "pos_link_binding",
+      "checked": 0,
+      "violations": 0
+    },
+    {
+      "control": "appointment_link_tenant",
+      "checked": 0,
+      "violations": 0
+    },
+    {
+      "control": "receipt_binding",
+      "checked": 0,
+      "violations": 0
+    },
+    {
+      "control": "ledger_reference_tenant",
+      "checked": 0,
+      "violations": 0
+    },
+    {
+      "control": "ledger_refund_bound",
+      "checked": 0,
+      "violations": 0
+    }
+  ]
+}

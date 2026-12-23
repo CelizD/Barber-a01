@@ -24,16 +24,29 @@ export function LoyaltyQrScanner({
       return;
     }
     if (!open) return;
+    const el = video.current;
     let active = true,
       stream: MediaStream | undefined,
       timer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
+      if (!active) return;
       active = false;
       if (timer) clearTimeout(timer);
       stream?.getTracks().forEach((t) => t.stop());
-      if (video.current) video.current.srcObject = null;
+      if (el && el.srcObject === stream) el.srcObject = null;
     };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") {
+        stop();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     async function start() {
+      if (document.visibilityState !== "visible") {
+        onVisibility();
+        return;
+      }
       const Barcode = (window as unknown as { BarcodeDetector?: DetectorConstructor })
         .BarcodeDetector;
       if (!Barcode || !navigator.mediaDevices?.getUserMedia) {
@@ -53,7 +66,6 @@ export function LoyaltyQrScanner({
           return;
         }
         stream = newStream;
-        const el = video.current;
         if (!el) {
           stop();
           return;
@@ -102,13 +114,17 @@ export function LoyaltyQrScanner({
       }
     }
     void start();
-    return stop;
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
+    };
   }, [open, disabled]);
   return (
     <div className="space-y-2">
       <button
         type="button"
         disabled={disabled}
+        aria-expanded={open && !disabled}
         onClick={() => {
           setMessage("");
           setOpen((v) => !v);

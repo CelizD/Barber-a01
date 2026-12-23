@@ -1,0 +1,45 @@
+(node:12) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/a635cb4c825d/barber-repo/src/lib/security/db-ssl.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/a635cb4c825d/barber-repo/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ actual DB TLS helper verifies Supabase certificate by default (7.133819ms)
+✔ actual backup libpq config enforces verify-full remotely and rejects transaction pooler (0.954767ms)
+✔ actual encrypted archive: byte roundtrip, checksum, tamper, wrong key and nonoverwrite (107.075779ms)
+✔ distinct synthetic hosted snapshots pass without exposing values (5.674335ms)
+✔ blocks missing direct URL (2.129965ms)
+✔ blocks TLS disabled (0.764181ms)
+✔ blocks unsafe sslmode (1.092158ms)
+✔ blocks ambiguous sslmode (9.987547ms)
+✔ blocks override host (3.248151ms)
+✔ blocks direct transaction pooling (0.973078ms)
+✔ blocks known demo secret (0.673811ms)
+✔ blocks demo seed flag (1.426619ms)
+✔ blocks live payments (1.844274ms)
+✔ blocks worker credentials (1.0787ms)
+✔ blocks public secret (1.361972ms)
+✔ blocks insecure cookie (0.949627ms)
+✔ blocks incorrect host (1.025709ms)
+✔ detects shared DB despite different pooler ports (0.896221ms)
+✔ detects shared purpose and cross-environment secrets (1.467004ms)
+✔ detects shared hosts across environments (1.793187ms)
+✔ local PSQL receives only sanitized loopback environment (1.377765ms)
+✔ local guard rejects ["INFRA_AUDIT_CONFIRM"] (0.607053ms)
+✔ local guard rejects ["NODE_ENV"] (0.157064ms)
+✔ local guard rejects ["VERCEL_ENV"] (0.125545ms)
+✔ local guard rejects ["PAYMENTS_MODE"] (0.131618ms)
+✔ local guard rejects ["DATABASE_URL"] (0.153621ms)
+✔ local guard rejects ["DATABASE_URL"] (0.228286ms)
+✔ local guard rejects ["DATABASE_URL"] (0.15411ms)
+✔ local guard rejects ["DATABASE_URL"] (0.147042ms)
+✔ manifest rejects missing, unknown and duplicate migration names (0.395803ms)
+✔ clean catalog remains REVIEW for metadata and TLS (0.468054ms)
+✔ catalog flags grants, RLS, stale backup, demo accounts and absent role (0.468146ms)
+✔ catalog rejects malformed data and mismatched DB identity/version/read-only (0.663563ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 504.574829

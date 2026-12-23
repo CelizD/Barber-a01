@@ -1,0 +1,7 @@
+baseline: exit=1
+critical: exit=2
+reconciled: exit=1
+database_down: exit=2
+database_recovered: exit=1
+application_down: exit=2
+HTTP health outage: 503; after restart: 200 and probe UP. Anonymous Staff observability: 401. Cron reconciliation: ABANDONED, exactly one row (no replay). Drill exit 0.

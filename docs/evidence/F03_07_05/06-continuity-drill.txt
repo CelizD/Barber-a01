@@ -1,0 +1,6 @@
+baseline: exit=1
+critical: exit=2
+reconciled: exit=1
+database_down: exit=2
+database_recovered: exit=1
+application_down: exit=2

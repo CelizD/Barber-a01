@@ -1,0 +1,3 @@
+Running 1 test using 1 worker
+  ✓  1 [chromium] › tests/e2e/continuity-panel.spec.ts:4:1 › continuity panel requires Staff MFA and exposes only aggregate signals (2.1s)
+  1 passed (12.4s)

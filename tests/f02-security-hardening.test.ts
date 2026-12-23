@@ -212,12 +212,15 @@ describe("F02.06 public booking and cross-tenant privacy", () => {
     expect((await availability(new Request(url+foreignBarber.id),ctx)).status).toBe(404);
     expect((await availability(new Request(url+"bad-uuid"),ctx)).status).toBe(400);
   });
-  it("fails closed when a booking contains a cross-tenant related record", async () => {
+  it("blocks a cross-tenant booking reference at the database and keeps the valid token scoped", async () => {
     const ctx = { params: Promise.resolve({ slug: a.slug, token: appt.manageToken }) };
     expect((await publicBooking(new Request("https://example.test/api"),ctx)).status).toBe(200);
-    await db.update(appointments).set({ barberId: foreignBarber.id }).where(eq(appointments.id,appt.id));
-    try { expect((await publicBooking(new Request("https://example.test/api"),ctx)).status).toBe(404); }
-    finally { await db.update(appointments).set({ barberId: appt.barberId }).where(eq(appointments.id,appt.id)); }
+    await expect(db.update(appointments).set({ barberId: foreignBarber.id }).where(eq(appointments.id,appt.id)))
+      .rejects.toMatchObject({cause:{code:"23503",constraint:"appointments_tenant_barber_fk"}});
+    expect((await publicBooking(new Request("https://example.test/api"),ctx)).status).toBe(200);
+    expect((await publicBooking(new Request("https://example.test/api"),{params:Promise.resolve({slug:b.slug,token:appt.manageToken})})).status).toBe(404);
+    const [unchanged] = await db.select().from(appointments).where(eq(appointments.id,appt.id));
+    expect(unchanged.barberId).toBe(appt.barberId);
   });
   it("preserves historical CRM data and displays only the newly supplied booking contact", async () => {
     const [shop] = await db.select().from(tenants).where(eq(tenants.slug,"vorantheus-club"));

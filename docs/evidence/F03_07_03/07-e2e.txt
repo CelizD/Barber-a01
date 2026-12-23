@@ -1,0 +1,26 @@
+Running 20 tests using 1 worker
+  ✓   1 [chromium] › tests/e2e/account-security.spec.ts:4:1 › current JWT alone cannot authenticate; browser recognition and forget are visible and scoped (2.4s)
+  ✓   2 [chromium] › tests/e2e/commercial-plans.spec.ts:3:1 › commercial landing and registration show approved quotas, prices and locked premium modules (937ms)
+  ✓   3 [chromium] › tests/e2e/commercial-plans.spec.ts:19:1 › owner sees commercial consumption and feature availability (1.8s)
+  ✓   4 [chromium] › tests/e2e/commercial-plans.spec.ts:31:1 › Starter owner sees locked reports and retains access to agenda (876ms)
+  ✓   5 [chromium] › tests/e2e/dashboard-navigation.spec.ts:14:1 › owner dashboard desktop search and accessible responsive drawer (1.9s)
+  ✓   6 [chromium] › tests/e2e/dashboard-navigation.spec.ts:61:1 › staff overview defers financial modules and requests until explicit navigation and interaction (1.5s)
+  ✓   7 [chromium] › tests/e2e/dashboard-navigation.spec.ts:92:1 › barber modules keep agenda as default and separate earnings and availability (922ms)
+  ✓   8 [chromium] › tests/e2e/integrated-panels.spec.ts:27:1 › owner creates restricted reception account; five roles operate with scoped access (3.9s)
+  ✓   9 [chromium] › tests/e2e/integrated-panels.spec.ts:100:1 › public availability responds under concurrent read load without exposing private fields (739ms)
+  ✓  10 [chromium] › tests/e2e/notifications-recovery.spec.ts:7:1 › notification delivered after offline period, read survives reload, mobile dialog accessible (1.4s)
+  ✓  11 [chromium] › tests/e2e/pos-cash-register.spec.ts:3:1 › owner cash register uses exact change and prevents short cash (1.8s)
+  ✓  12 [chromium] › tests/e2e/security-hardening.spec.ts:3:1 › protected API routes deny anonymous visitors (197ms)
+  ✓  13 [chromium] › tests/e2e/security-hardening.spec.ts:10:1 › cookie-authenticated browser mutations reject other origins and logout invalidates the signed cookie (827ms)
+  ✘  14 [chromium] › tests/e2e/session-security.spec.ts:6:1 › another device replaces the old session, reconnect removes stale dashboard, and mobile device controls revoke current session (1.8s)
+  ✓  15 [chromium] › tests/e2e/session-security.spec.ts:6:1 › another device replaces the old session, reconnect removes stale dashboard, and mobile device controls revoke current session (retry #1) (2.8s)
+  ✓  16 [chromium] › tests/e2e/smoke.spec.ts:4:3 › Vorantheus Barber SaaS — E2E Smoke Flows › health endpoint reports connected PostgreSQL (15ms)
+  ✓  17 [chromium] › tests/e2e/smoke.spec.ts:12:3 › Vorantheus Barber SaaS — E2E Smoke Flows › landing page renders with zero console errors (489ms)
+  ✓  18 [chromium] › tests/e2e/smoke.spec.ts:24:3 › Vorantheus Barber SaaS — E2E Smoke Flows › 24/7 public booking storefront loads services, barbers, and live slots (367ms)
+  ✓  19 [chromium] › tests/e2e/smoke.spec.ts:34:3 › Vorantheus Barber SaaS — E2E Smoke Flows › owner can log in and navigate to /dashboard/owner (1.2s)
+  ✓  20 [chromium] › tests/e2e/staff-schema-rollout.spec.ts:4:1 › authenticated Staff dashboard remains accessible during billing schema rollout (472ms)
+  ✓  21 [chromium] › tests/e2e/support-live.spec.ts:10:1 › support ticket, incoming messages and alerts sync between two authenticated sessions (34.2s)
+  1 flaky
+  19 passed (1.1m)
+
+Original suite exit 0; 19 first-pass, 1 retry-pass. Navigation raced a manual online event.

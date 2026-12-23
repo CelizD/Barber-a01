@@ -3,7 +3,6 @@
 import { PlanFeatureList } from "@/components/brand/PlanComparison";
 import type { CommercialEntitlements } from "@/modules/billing/commercial-catalog";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowRight, Check, Gift } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { calculateCycleQuote } from "@/modules/billing/pricing";
@@ -36,7 +35,6 @@ export function SaasSignupClient({
   initialPlan: string;
   initialReferralCode?: string;
 }) {
-  const router = useRouter();
   const [cycle, setCycle] = useState<BillingCycle>("MONTHLY");
   const [planCode, setPlanCode] = useState(
     plans.some((p) => p.code === initialPlan) ? initialPlan : (plans[0]?.code ?? "pro"),
@@ -119,8 +117,7 @@ export function SaasSignupClient({
         setError(data.error ?? "No se pudo completar el registro.");
         return;
       }
-      router.push("/dashboard/owner");
-      router.refresh();
+      window.location.replace("/dashboard/owner");
     } catch {
       setError("Error de conexión al crear tu barbería.");
     } finally {

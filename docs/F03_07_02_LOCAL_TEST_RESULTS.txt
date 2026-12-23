@@ -1,0 +1,41 @@
+✔ actual DB TLS helper verifies Supabase certificate by default (2.037683ms)
+✔ actual backup libpq config enforces verify-full remotely and rejects transaction pooler (0.72813ms)
+✔ actual encrypted archive: byte roundtrip, checksum, tamper, wrong key and nonoverwrite (40.473878ms)
+✔ distinct synthetic hosted snapshots pass without exposing values (8.017189ms)
+✔ blocks missing direct URL (1.278008ms)
+✔ blocks TLS disabled (0.702582ms)
+✔ blocks unsafe sslmode (0.645824ms)
+✔ blocks ambiguous sslmode (0.54903ms)
+✔ blocks override host (0.513296ms)
+✔ blocks direct transaction pooling (0.224743ms)
+✔ blocks known demo secret (0.306371ms)
+✔ blocks demo seed flag (0.52601ms)
+✔ blocks live payments (0.866168ms)
+✔ blocks worker credentials (0.615767ms)
+✔ blocks public secret (0.675678ms)
+✔ blocks insecure cookie (0.43289ms)
+✔ blocks incorrect host (0.692597ms)
+✔ detects shared DB despite different pooler ports (0.496839ms)
+✔ detects shared purpose and cross-environment secrets (0.849172ms)
+✔ detects shared hosts across environments (0.693719ms)
+✔ local PSQL receives only sanitized loopback environment (0.56036ms)
+✔ local guard rejects ["INFRA_AUDIT_CONFIRM"] (0.527372ms)
+✔ local guard rejects ["NODE_ENV"] (0.108726ms)
+✔ local guard rejects ["VERCEL_ENV"] (0.084177ms)
+✔ local guard rejects ["PAYMENTS_MODE"] (0.111341ms)
+✔ local guard rejects ["DATABASE_URL"] (0.096145ms)
+✔ local guard rejects ["DATABASE_URL"] (0.142093ms)
+✔ local guard rejects ["DATABASE_URL"] (0.11483ms)
+✔ local guard rejects ["DATABASE_URL"] (0.08991ms)
+✔ manifest rejects missing, unknown and duplicate migration names (0.312359ms)
+✔ clean catalog remains REVIEW for metadata and TLS (0.314885ms)
+✔ catalog flags grants, RLS, stale backup, demo accounts and absent role (0.187455ms)
+✔ catalog rejects malformed data and mismatched DB identity/version/read-only (0.371673ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 305.928823

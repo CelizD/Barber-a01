@@ -5,6 +5,7 @@ type Campaign = {
   title: string;
   channel: string;
   segment: string;
+  mode: "sandbox" | "live";
   sendAfter: string;
   cancelledAt: string | null;
   recipients: number;
@@ -269,7 +270,11 @@ export function LoyaltyGrowthPanel() {
               Canal
               <select
                 value={channel}
-                onChange={(e) => setChannel(e.target.value)}
+                onChange={(e) => {
+                  setChannel(e.target.value);
+                  setPreview(null);
+                  setPreviewError("");
+                }}
                 className="input-dark rounded p-2 w-full"
               >
                 <option value="EMAIL">Correo</option>
@@ -280,7 +285,11 @@ export function LoyaltyGrowthPanel() {
               Segmento
               <select
                 value={segment}
-                onChange={(e) => setSegment(e.target.value)}
+                onChange={(e) => {
+                  setSegment(e.target.value);
+                  setPreview(null);
+                  setPreviewError("");
+                }}
                 className="input-dark rounded p-2 w-full"
               >
                 {Object.entries(segmentLabels).map(([k, v]) => (
@@ -326,7 +335,11 @@ export function LoyaltyGrowthPanel() {
               <input
                 type="datetime-local"
                 value={sendAfter}
-                onChange={(e) => setSendAfter(e.target.value)}
+                onChange={(e) => {
+                  setSendAfter(e.target.value);
+                  setPreview(null);
+                  setPreviewError("");
+                }}
                 className="input-dark rounded p-2 w-full"
               />
               <span className="text-xs text-[#a19d94]">
@@ -349,6 +362,7 @@ export function LoyaltyGrowthPanel() {
                 <h3 className="font-semibold">Calendario e historial de campañas</h3>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => void refresh()}
                   className="btn-ghost rounded px-2 py-1 text-xs"
                 >
@@ -386,6 +400,7 @@ export function LoyaltyGrowthPanel() {
                             minute: "2-digit",
                           })}{" "}
                           · {c.title}
+                          {c.mode === "sandbox" ? " (prueba)" : ""}
                           {c.cancelledAt ? " (cancelada)" : ""}
                         </p>
                       ))}
@@ -395,7 +410,9 @@ export function LoyaltyGrowthPanel() {
               {data.campaigns.map((c) => (
                 <div key={c.id} className="border border-white/10 p-3 rounded text-sm space-y-1">
                   <p className="font-semibold">
-                    {c.title} · {c.channel} · {new Date(c.sendAfter).toLocaleString("es-MX")}
+                    {c.title} · {c.channel} ·{" "}
+                    {c.mode === "sandbox" ? "Modo de prueba" : "Envío real"} ·{" "}
+                    {new Date(c.sendAfter).toLocaleString("es-MX")}
                   </p>
                   <p className="text-xs text-[#a19d94]">
                     {c.recipients} destinatarios · {c.accepted} aceptados por proveedor ·{" "}
@@ -403,7 +420,7 @@ export function LoyaltyGrowthPanel() {
                     (incluidos en pendientes) · {c.dispatching} procesando · {c.failed} fallidos ·{" "}
                     {c.uncertain} inciertos · {c.skipped} omitidos
                   </p>
-                  {!c.cancelledAt && c.pending > 0 && (
+                  {!c.cancelledAt && (c.pending > 0 || c.dispatching > 0) && (
                     <button
                       type="button"
                       disabled={busy}

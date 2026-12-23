@@ -1,0 +1,5 @@
+postgres (PostgreSQL) 16.16
+Billing sandbox migrations applied: 55
+Regression sandbox migrations applied: 55
+E2E sandbox migrations applied: 55
+Provider: fetch stub only; no real Stripe calls in the focused integration.
