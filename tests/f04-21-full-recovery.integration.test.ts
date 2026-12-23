@@ -12,9 +12,10 @@ const enabled = process.env.CI === "true" && process.env.BACKUP_INTEGRATION_TEST
 describe.skipIf(!enabled)("F04.21 full migrated PostgreSQL recovery", () => {
   it("restores a complete seeded schema after source loss, including trusted legacy archive conversion", async () => {
     const url = new URL(process.env.DATABASE_URL!);
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/vorantheus_barber" || url.search || url.hash ||
+    if (url.hostname !== "127.0.0.1" || !["/vorantheus_barber", "/barber_release_test_backup_ci"].includes(url.pathname) || url.search || url.hash ||
         process.env.DEMO_SEED_CONFIRM !== "DISPOSABLE_LOCAL_DATABASE" || process.env.PAYMENTS_MODE !== "sandbox" ||
         process.env.NOTIFICATIONS_MODE !== "sandbox") throw Error("Explicit synthetic fixture required");
+    const template = url.pathname.slice(1); // exact allowlist above; no arbitrary identifier
     const suffix = randomBytes(6).toString("hex");
     const source = "barber_backup_fixture_" + suffix;
     const target = "barber_restore_" + suffix;
@@ -48,7 +49,7 @@ describe.skipIf(!enabled)("F04.21 full migrated PostgreSQL recovery", () => {
       expect(expected.users).toBeGreaterThan(0);
       expect(expected.sales).toBeGreaterThan(0);
       await check.end();
-      await control.query(`CREATE DATABASE "${source}" TEMPLATE vorantheus_barber`);
+      await control.query(`CREATE DATABASE "${source}" TEMPLATE "${template}"`);
       await control.query(`CREATE DATABASE "${target}"`);
       src = new Pool({ connectionString: urlFor(source) });
       await run(["--enqueue"]);
