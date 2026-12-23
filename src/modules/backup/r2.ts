@@ -56,18 +56,18 @@ function signedRequest(config: R2Config, method: string, key: string, body?: Buf
   const signature = createHmac("sha256", kSigning).update(stringToSign).digest("hex");
   const authorization = "AWS4-HMAC-SHA256 Credential=" + config.accessKeyId + "/" + scope + ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
   const url = "https://" + host + canonicalUri + (query ? "?" + query : "");
-  const { host: _host, ...wireHeaders } = headers;
+  const wireHeaders = { "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate };
   return { url, headers: { ...wireHeaders, Authorization: authorization } };
 }
 async function request(config: R2Config, method: string, key: string, body?: Buffer, query = "") {
   const signed = signedRequest(config, method, key, body, query);
-  const response = await fetch(signed.url, { method, headers: signed.headers, ...(body ? { body } : {}) });
+  const response = await fetch(signed.url, { method, headers: signed.headers, ...(body ? { body: new Uint8Array(body) } : {}) });
   if (!response.ok) throw new Error("R2_REQUEST_FAILED:" + method + ":" + response.status);
   return response;
 }
 export async function putR2Object(config: R2Config, key: string, body: Buffer, checksum: string) {
   const signed = signedRequest(config, "PUT", key, body);
-  const response = await fetch(signed.url, { method: "PUT", headers: signed.headers, body });
+  const response = await fetch(signed.url, { method: "PUT", headers: signed.headers, body: new Uint8Array(body) });
   if (!response.ok) throw new Error("R2_UPLOAD_FAILED:" + response.status);
   const head = await request(config, "HEAD", key);
   if (Number(head.headers.get("content-length")) !== body.length) throw new Error("R2_UPLOAD_VERIFY_FAILED");
