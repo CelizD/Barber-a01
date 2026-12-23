@@ -1,0 +1,75 @@
+name: BARBERTHEUS encrypted offsite backup
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: barbertheus-r2-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: PostgreSQL 17 encrypted backup to Cloudflare R2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BACKUP_WORKER_ENABLED: "true"
+      BACKUP_STORAGE: r2
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_DIRECTORY: /tmp/barbertheus-backups
+      BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+      BACKUP_TLS_CA_FILE: /tmp/supabase-ca.pem
+      BACKUP_RETENTION_DAYS: "30"
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_BUCKET: barbertheus-backups
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          /usr/lib/postgresql/17/bin/pg_restore --version
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare isolated worker filesystem and TLS
+        env:
+          SUPABASE_CA_PEM: ${{ secrets.BACKUP_TLS_CA_PEM }}
+        run: |
+          install -d -m 700 "$BACKUP_DIRECTORY"
+          if [ -n "$SUPABASE_CA_PEM" ]; then
+            printf '%s' "$SUPABASE_CA_PEM" > "$BACKUP_TLS_CA_FILE"
+            chmod 600 "$BACKUP_TLS_CA_FILE"
+          else
+            rm -f "$BACKUP_TLS_CA_FILE"
+            unset BACKUP_TLS_CA_FILE
+          fi
+
+      - name: Enqueue and execute one backup
+        run: pnpm db:backup --enqueue
