@@ -33,16 +33,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
       - name: Setup Node 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.21.0
 
       - name: Install PostgreSQL 17 client
         run: |
@@ -68,6 +68,14 @@ jobs:
             printf '%s' "$SUPABASE_CA_PEM" > "$RUNNER_TEMP/supabase-ca.pem"
             chmod 600 "$RUNNER_TEMP/supabase-ca.pem"
           fi
+
+      - name: Validate required worker secrets
+        run: |
+          test -n "$BACKUP_DATABASE_URL"
+          test -n "$BACKUP_ENCRYPTION_KEY"
+          test -n "$R2_ACCOUNT_ID"
+          test -n "$R2_ACCESS_KEY_ID"
+          test -n "$R2_SECRET_ACCESS_KEY"
 
       - name: Enqueue and execute one backup
         run: pnpm db:backup --enqueue
