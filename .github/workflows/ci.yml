@@ -156,6 +156,7 @@ jobs:
       - name: Verify encrypted PostgreSQL backup and isolated recovery
         env:
           BACKUP_INTEGRATION_TEST: "true"
+          DATABASE_URL: postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/vorantheus_barber
           DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
         run: pnpm exec vitest run tests/backup-recovery.integration.test.ts tests/f04-21-full-recovery.integration.test.ts
 
