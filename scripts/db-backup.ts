@@ -1,6 +1,6 @@
 // Dedicated trusted host only. No database credentials or archive access on Vercel.
 import { Pool } from "pg";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { archivePath, backupKey, decryptArchive, discard, FORMAT, pgEnvironment, runPg, verifyArchive, writeEncryptedArchive } from "../src/modules/backup/archive";
 
 async function main() {
@@ -40,11 +40,18 @@ async function main() {
         catch (e) { child.kill(); await done.catch(() => {}); throw e; }
         await drill.query("SELECT count(*) FROM public.tenants");
         await drill.query("SELECT count(*) FROM public._migrations");
-        const recorded = await pool.query(`WITH changed AS (
-          UPDATE public.saas_backup_snapshots SET restore_verified_at=now() WHERE id=$1 AND status='COMPLETED' AND checksum_sha256=$2 RETURNING id)
-          INSERT INTO public.audit_logs(action,entity_type,entity_id) SELECT 'BACKUP_RESTORE_DRILL_VERIFIED','saas_backup_snapshot',id::text FROM changed`, [id, job.checksum_sha256]);
-        if (recorded.rowCount !== 1) throw new Error("DRILL_EVIDENCE_NOT_RECORDED");
-        console.log("Restauración aislada verificada; eliminar el entorno de ensayo según el runbook.");
+        // Restore drills are strictly read-only against the source database.
+        // Persist evidence only on the isolated worker filesystem; never update
+        // production snapshot metadata or audit_logs from a recovery exercise.
+        const evidencePath = await archivePath(directory, id).then(path => path + ".restore-verified.json");
+        await writeFile(evidencePath, JSON.stringify({
+          snapshotId: id,
+          checksumSha256: job.checksum_sha256,
+          verifiedAt: new Date().toISOString(),
+          targetDatabase: targetEnv.PGDATABASE,
+          result: "RESTORE_VERIFIED",
+        }, null, 2) + "\\n", { flag: "wx", mode: 0o600 });
+        console.log("Restauración aislada verificada; evidencia guardada localmente.");
       } finally { await drill.end(); }
       return;
     }
