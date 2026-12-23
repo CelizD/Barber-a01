@@ -1,6 +1,7 @@
 // Dedicated trusted host only. No database credentials or archive access on Vercel.
 import { Pool } from "pg";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile, access } from "node:fs/promises";
+import { r2Config, putR2Object, downloadR2Object, pruneR2Backups } from "../src/modules/backup/r2";
 import { archivePath, backupKey, decryptArchive, discard, FORMAT, pgEnvironment, runPg, verifyArchive, writeEncryptedArchive } from "../src/modules/backup/archive";
 
 async function main() {
@@ -9,6 +10,8 @@ async function main() {
   const directory = process.env.BACKUP_DIRECTORY;
   if (!raw || !directory) throw new Error("BACKUP_CONFIG_REQUIRED");
   const key = backupKey(process.env.BACKUP_ENCRYPTION_KEY);
+  const useR2 = process.env.BACKUP_STORAGE === "r2";
+  const storage = useR2 ? r2Config() : null;
   const env = pgEnvironment(raw, process.env.BACKUP_TLS_CA_FILE);
   const pool = new Pool({
     host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER,
@@ -29,6 +32,9 @@ async function main() {
       const { rows: [job] } = await pool.query("SELECT checksum_sha256 FROM public.saas_backup_snapshots WHERE id=$1 AND status='COMPLETED' AND archive_format=$2", [id, FORMAT]);
       if (!job) throw new Error("BACKUP_NOT_COMPLETED");
       const path = await archivePath(directory, id);
+      if (useR2 && storage) {
+        try { await access(path); } catch { await downloadR2Object(storage, `production/daily/${id}.pgdump.enc`, path); }
+      }
       await decryptArchive(path, key, discard(), job.checksum_sha256);
       const drill = new Pool({ host: targetEnv.PGHOST, port: Number(targetEnv.PGPORT), database: targetEnv.PGDATABASE, user: targetEnv.PGUSER, password: targetEnv.PGPASSWORD, ssl: false, max: 1 });
       try {
@@ -73,6 +79,11 @@ async function main() {
       try { archive = await writeEncryptedArchive(child.stdout,path,key); published = true; await done; }
       catch (e) { child.kill(); await done.catch(() => {}); throw e; }
       await verifyArchive(path,key,archive.sha256);
+      if (useR2 && storage) {
+        await putR2Object(storage, `production/daily/${job.id}.pgdump.enc`, await readFile(path), archive.sha256);
+        const retention = await pruneR2Backups(storage, Number(process.env.BACKUP_RETENTION_DAYS ?? "30"));
+        console.log("R2 almacenamiento verificado; retención:", retention);
+      }
       completionAttempted = true;
       const completed = await pool.query(`WITH changed AS (UPDATE public.saas_backup_snapshots SET status='COMPLETED',archive_bytes=$2::bigint,archive_format=$3,
         checksum_sha256=$4,size_kb=least(2147483647,ceil(($2::bigint)::numeric/1024))::integer,finished_at=now()
