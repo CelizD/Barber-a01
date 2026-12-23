@@ -46,7 +46,8 @@ describe.skipIf(!enabled)("F02.08 real PostgreSQL dump and isolated restore", ()
       await worker("--restore-drill",job.id);
       dst = new Pool({connectionString:testUrl(target)});
       expect((await dst.query("SELECT name FROM public.tenants WHERE id=1")).rows[0].name).toBe("Recovery fixture");
-      expect((await src.query("SELECT restore_verified_at FROM public.saas_backup_snapshots WHERE id=$1",[job.id])).rows[0].restore_verified_at).not.toBeNull();
+      expect((await src.query("SELECT restore_verified_at FROM public.saas_backup_snapshots WHERE id=$1",[job.id])).rows[0].restore_verified_at).toBeNull();
+      expect((await readFile(join(directory, job.id + ".pgdump.enc.restore-verified.json"), "utf8"))).toContain('"RESTORE_VERIFIED"');
       await expect(worker("--restore-drill",job.id)).rejects.toThrow(); // not empty, never overwrite
     } finally {
       await src?.end(); await dst?.end();
