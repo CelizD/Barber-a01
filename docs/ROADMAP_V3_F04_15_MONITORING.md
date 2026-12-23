@@ -1,0 +1,3 @@
+# F04.15 - Monitoreo local
+Se protege el anillo de metricas de cinco minutos contra observaciones atrasadas que colisionan con una ranura nueva. Se rechazan fechas fuera del rango Date y ventanas de log retrocedidas. Las observaciones atrasadas que colisionan se descartan deliberadamente. Se conservan etiquetas permitidas y ausencia de datos de solicitud.
+Validacion: compilacion TypeScript independiente y siete aserciones Node aprobadas. Vitest agregado, no ejecutado. Pendiente: carga real, alertas externas, agregacion entre instancias Vercel, PostgreSQL, R2 y proveedores. No se modifica produccion ni se certifica disponibilidad.

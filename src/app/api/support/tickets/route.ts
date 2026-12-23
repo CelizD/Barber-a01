@@ -1,3 +1,4 @@
+import { isSafeSupportAttachment } from "@/lib/support/input";
 import { NextResponse } from "next/server";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -8,11 +9,11 @@ import { requireRole } from "@/lib/auth/session";
 import { ticketDiagnosticFields, ticketDiagnosticsSchema } from "@/lib/support/ticket-diagnostics";
 
 const createOwnerTicketSchema = z.object({
-  subject: z.string().min(3).max(180),
-  message: z.string().min(3).max(4000),
+  subject: z.string().trim().min(3).max(180),
+  message: z.string().trim().min(3).max(4000),
   category: z.enum(["BILLING", "TECHNICAL", "ACCOUNT", "FEATURE", "OTHER"]).default("TECHNICAL"),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
-  attachmentUrl: z.string().url().optional().or(z.literal("")),
+  attachmentUrl: z.string().refine(isSafeSupportAttachment).optional(),
   affectedModule: z.string().max(80).optional(),
   errorCode: z.string().max(120).optional(),
   stepsToReproduce: z.string().max(4000).optional(),
@@ -27,7 +28,7 @@ const patchOwnerTicketSchema = z.discriminatedUnion("action", [
     ticketId: z.string().uuid(),
     body: z.string().trim().min(1).max(4000),
     messageId: z.string().uuid().optional(),
-    attachmentUrl: z.string().url().optional().or(z.literal("")),
+    attachmentUrl: z.string().refine(isSafeSupportAttachment).optional(),
   }),
   z.object({
     action: z.literal("rate"),
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = createOwnerTicketSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos del ticket inválidos" }, { status: 400 });
@@ -118,7 +119,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = patchOwnerTicketSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Acción inválida" }, { status: 400 });

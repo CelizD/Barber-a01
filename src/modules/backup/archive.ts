@@ -125,3 +125,12 @@ export async function verifyArchive(path: string, key: Buffer, sha256: string) {
     throw error;
   }
 }
+
+// A drill must target a disposable local database, never the source.
+export function validateDrillTarget(source: Pick<ReturnType<typeof pgEnvironment>, "PGDATABASE">, target: ReturnType<typeof pgEnvironment>) {
+  if (!["localhost", "127.0.0.1", "::1"].includes(target.PGHOST) ||
+      !/^barber_restore_[a-z0-9_]+$/.test(target.PGDATABASE) ||
+      target.PGDATABASE === source.PGDATABASE || target.PGSSLMODE !== "disable") {
+    throw new Error("DRILL_TARGET_NOT_ISOLATED");
+  }
+}

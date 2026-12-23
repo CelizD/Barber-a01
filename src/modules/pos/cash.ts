@@ -21,3 +21,14 @@ export function formatPosCurrency(cents: number, currency: string, locale: strin
     style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
   }).format(cents / 100);
 }
+
+// PostgreSQL integer columns must not receive overflowing shift aggregates.
+export function cashCloseDiscrepancy(counted: number, sales: number, adjustments: number): number {
+  if (![counted, sales].every(n => Number.isSafeInteger(n) && n >= 0 && n <= MAX_POS_CENTS) ||
+      !Number.isSafeInteger(adjustments) || adjustments < -2147483648 || adjustments > MAX_POS_CENTS) {
+    throw new Error("Importes de cierre fuera de rango");
+  }
+  const difference = counted - sales - adjustments;
+  if (difference < -2147483648 || difference > MAX_POS_CENTS) throw new Error("Diferencia de caja fuera de rango");
+  return difference;
+}

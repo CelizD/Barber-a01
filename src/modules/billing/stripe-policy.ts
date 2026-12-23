@@ -30,7 +30,8 @@ export function stripeBillingEnabled(env: Record<string, string | undefined>) {
       env.SAAS_STRIPE_TEST_WEBHOOK_SECRET,
     ].some((other) => !!other && other === webhook) &&
     env.SAAS_STRIPE_BILLING_TEST_ENABLED === "true" &&
-    !!env.SAAS_STRIPE_BILLING_TEST_KEY?.startsWith("sk_test_") &&
+    /^sk_test_[A-Za-z0-9_]+$/.test(key ?? "") &&
+    /^whsec_[A-Za-z0-9_]+$/.test(webhook ?? "") &&
     isIsolatedBillingDb(env.DATABASE_URL)
   );
 }
@@ -70,6 +71,10 @@ export function invoiceMatches(input: {
   intent: unknown;
 }) {
   return (
+    [input.amount, input.expectedAmount, input.paid, input.due].every(
+      (amount) => Number.isSafeInteger(amount) && amount >= 0,
+    ) &&
+    input.paid <= input.due &&
     input.amount === input.expectedAmount &&
     input.currency === input.expectedCurrency.toLowerCase() &&
     input.due === input.expectedAmount &&

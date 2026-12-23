@@ -37,9 +37,9 @@ describe("F02.08 Cloudflare R2 configuration and retention guard", () => {
       accessKeyId: "access-fixture",
       secretAccessKey: "secret-fixture",
     };
-    await expect(pruneR2Backups(config, 29)).rejects.toThrow("R2_RETENTION_POLICY_INVALID");
-    await expect(pruneR2Backups(config, 0)).rejects.toThrow("R2_RETENTION_POLICY_INVALID");
-    await expect(pruneR2Backups(config, 366)).rejects.toThrow("R2_RETENTION_POLICY_INVALID");
+    await expect(pruneR2Backups(config, 29, new Date(), [])).rejects.toThrow("R2_RETENTION_POLICY_INVALID");
+    await expect(pruneR2Backups(config, 0, new Date(), [])).rejects.toThrow("R2_RETENTION_POLICY_INVALID");
+    await expect(pruneR2Backups(config, 366, new Date(), [])).rejects.toThrow("R2_RETENTION_POLICY_INVALID");
   });
 });
 
@@ -85,12 +85,15 @@ describe("F02.08 R2 retention behavior", () => {
       { key: id(3), date: "2026-12-20T00:00:00.000Z" },
       { key: id(4), date: "2026-12-22T00:00:00.000Z" },
     ];
+    const bytes = Buffer.alloc(123, 7);
+    const snapshots = entries.map(e => ({ id: e.key, archiveBytes: bytes.length, checksumSha256: createHash("sha256").update(bytes).digest("hex") }));
     const deleted: string[] = [];
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input));
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url.pathname}${url.search}`);
+      if (method === "GET" && !url.searchParams.has("list-type")) return new Response(new Uint8Array(bytes));
       if (method === "GET") {
         const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>${entries.map(e =>
           `<Contents><Key>production/daily/${e.key}.pgdump.enc</Key><LastModified>${e.date}</LastModified><Size>123</Size></Contents>`
@@ -104,7 +107,7 @@ describe("F02.08 R2 retention behavior", () => {
       return new Response(null, { status: 405 });
     });
 
-    const result = await pruneR2Backups(config, 30, now);
+    const result = await pruneR2Backups(config, 30, now, snapshots);
     expect(result).toEqual({ examined: 4, deleted: 2, retained: 2 });
     expect(deleted.sort()).toEqual([
       `production/daily/${id(1)}.pgdump.enc`,
@@ -126,14 +129,14 @@ describe("F02.08 R2 retention behavior", () => {
       expect(url.searchParams.get("continuation-token")).toBe("page&two");
       return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>production/daily/${secondId}.pgdump.enc</Key><LastModified>2026-12-21T00:00:00.000Z</LastModified><Size>200</Size></Contents></ListBucketResult>`, { status: 200 });
     });
-    const result = await pruneR2Backups(config, 30, new Date("2026-12-23T00:00:00.000Z"));
+    const result = await pruneR2Backups(config, 30, new Date("2026-12-23T00:00:00.000Z"), []);
     expect(result).toEqual({ examined: 2, deleted: 0, retained: 2 });
     expect(urls).toHaveLength(2);
   });
 
   it("fails closed when R2 says a listing is truncated but omits the continuation token", async () => {
     vi.stubGlobal("fetch", async () => new Response(`<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>`, { status: 200 }));
-    await expect(pruneR2Backups(config, 30)).rejects.toThrow("R2_LIST_PAGINATION_INCOMPLETE");
+    await expect(pruneR2Backups(config, 30, new Date(), [])).rejects.toThrow("R2_LIST_PAGINATION_INCOMPLETE");
   });
 });
 
@@ -160,13 +163,15 @@ it("retains two newest archives and deletes only expired daily backup objects", 
   const now = new Date("2026-12-23T12:00:00.000Z");
   const keys = ["newest", "recent", "expired-a", "expired-b"];
   const ages = [1, 10, 31, 45];
-  const xml = `<ListBucketResult>${keys.map((_, index) => `<Contents><Key>production/daily/00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}.pgdump.enc</Key><LastModified>${new Date(now.getTime() - ages[index] * 86400000).toISOString()}</LastModified><Size>123</Size></Contents>`).join("")}</ListBucketResult>`;
+  const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>${keys.map((_, index) => `<Contents><Key>production/daily/00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}.pgdump.enc</Key><LastModified>${new Date(now.getTime() - ages[index] * 86400000).toISOString()}</LastModified><Size>123</Size></Contents>`).join("")}</ListBucketResult>`;
+  const bytes = Buffer.alloc(123, 7);
+  const snapshots = keys.map((_, index) => ({ id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, archiveBytes: bytes.length, checksumSha256: createHash("sha256").update(bytes).digest("hex") }));
   const calls: { method: string; search: string }[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     calls.push({ method, search: url.search });
-    if (method === "GET") return new Response(xml, { status: 200 });
+    if (method === "GET") return url.searchParams.has("list-type") ? new Response(xml, { status: 200 }) : new Response(new Uint8Array(bytes));
     if (method === "DELETE") return new Response(null, { status: 204 });
     return new Response(null, { status: 500 });
   });
@@ -175,7 +180,7 @@ it("retains two newest archives and deletes only expired daily backup objects", 
     bucket: "barbertheus-backups",
     accessKeyId: "access-fixture",
     secretAccessKey: "secret-fixture",
-  }, 30, now);
+  }, 30, now, snapshots);
   expect(result).toEqual({ examined: 4, deleted: 2, retained: 2 });
   expect(calls.filter(call => call.method === "DELETE")).toHaveLength(2);
   expect(calls[0].search.indexOf("list-type") < calls[0].search.indexOf("prefix")).toBe(true);

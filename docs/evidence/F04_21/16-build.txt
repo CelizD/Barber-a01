@@ -1,0 +1,194 @@
+⚠ No build cache found. Please configure build caching for faster rebuilds. Read more: https://nextjs.org/docs/messages/no-cache
+Attention: Next.js now collects completely anonymous telemetry regarding usage.
+This information is used to shape Next.js' roadmap and prioritize features.
+You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+https://nextjs.org/telemetry
+
+   ▲ Next.js 15.5.31
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 58s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/98) ...
+   Generating static pages (24/98) 
+   Generating static pages (48/98) 
+   Generating static pages (73/98) 
+ ✓ Generating static pages (98/98)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                          Size  First Load JS
+┌ ƒ /                                               177 B         111 kB
+├ ○ /_not-found                                     994 B         104 kB
+├ ƒ /api/admin/affiliates                           461 B         103 kB
+├ ƒ /api/admin/announcements                        461 B         103 kB
+├ ƒ /api/admin/api-keys                             461 B         103 kB
+├ ƒ /api/admin/backups                              461 B         103 kB
+├ ƒ /api/admin/backups/[id]/download                461 B         103 kB
+├ ƒ /api/admin/billing                              461 B         103 kB
+├ ƒ /api/admin/billing/lifecycle                    461 B         103 kB
+├ ƒ /api/admin/billing/stripe                       461 B         103 kB
+├ ƒ /api/admin/feature-flags                        461 B         103 kB
+├ ƒ /api/admin/financial-alerts                     461 B         103 kB
+├ ƒ /api/admin/impersonate                          461 B         103 kB
+├ ƒ /api/admin/kb                                   461 B         103 kB
+├ ƒ /api/admin/loyalty                              461 B         103 kB
+├ ƒ /api/admin/notifications                        461 B         103 kB
+├ ƒ /api/admin/observability                        461 B         103 kB
+├ ƒ /api/admin/reconciliation-report                461 B         103 kB
+├ ƒ /api/admin/reports/export                       461 B         103 kB
+├ ƒ /api/admin/sessions                             461 B         103 kB
+├ ƒ /api/admin/settings                             461 B         103 kB
+├ ƒ /api/admin/templates                            461 B         103 kB
+├ ƒ /api/admin/tenants                              461 B         103 kB
+├ ƒ /api/admin/tenants/[id]                         461 B         103 kB
+├ ƒ /api/admin/tenants/[id]/overview                461 B         103 kB
+├ ƒ /api/admin/tickets                              461 B         103 kB
+├ ƒ /api/admin/tickets/[id]/messages                461 B         103 kB
+├ ƒ /api/admin/tickets/activity                     461 B         103 kB
+├ ƒ /api/admin/users                                461 B         103 kB
+├ ƒ /api/admin/vouchers                             461 B         103 kB
+├ ƒ /api/appointments                               461 B         103 kB
+├ ƒ /api/appointments/[id]                          461 B         103 kB
+├ ƒ /api/auth/2fa/setup                             461 B         103 kB
+├ ƒ /api/auth/2fa/verify                            461 B         103 kB
+├ ƒ /api/auth/login                                 461 B         103 kB
+├ ƒ /api/auth/logout                                461 B         103 kB
+├ ƒ /api/auth/me                                    461 B         103 kB
+├ ƒ /api/auth/password                              461 B         103 kB
+├ ƒ /api/auth/security                              461 B         103 kB
+├ ƒ /api/auth/sessions                              461 B         103 kB
+├ ƒ /api/auth/support/exit                          461 B         103 kB
+├ ƒ /api/auth/support/handoff                       461 B         103 kB
+├ ƒ /api/barbers                                    461 B         103 kB
+├ ƒ /api/barbers/[id]                               461 B         103 kB
+├ ƒ /api/barbers/[id]/blocks                        461 B         103 kB
+├ ƒ /api/barbers/[id]/schedule                      461 B         103 kB
+├ ƒ /api/branches                                   461 B         103 kB
+├ ƒ /api/client/follows                             461 B         103 kB
+├ ƒ /api/client/identity                            461 B         103 kB
+├ ƒ /api/client/loyalty                             461 B         103 kB
+├ ƒ /api/client/loyalty/code                        461 B         103 kB
+├ ƒ /api/client/loyalty/growth                      461 B         103 kB
+├ ƒ /api/client/loyalty/preferences                 461 B         103 kB
+├ ƒ /api/client/loyalty/unsubscribe                 461 B         103 kB
+├ ƒ /api/client/loyalty/wallet                      461 B         103 kB
+├ ƒ /api/client/notifications                       461 B         103 kB
+├ ƒ /api/clients                                    461 B         103 kB
+├ ƒ /api/cron/apple-wallet                          461 B         103 kB
+├ ƒ /api/cron/booking-products                      461 B         103 kB
+├ ƒ /api/cron/google-wallet                         461 B         103 kB
+├ ƒ /api/cron/loyalty-campaigns                     461 B         103 kB
+├ ƒ /api/cron/memberships-renew                     461 B         103 kB
+├ ƒ /api/cron/payment-readiness                     461 B         103 kB
+├ ƒ /api/cron/reminders                             461 B         103 kB
+├ ƒ /api/cron/saas-billing                          461 B         103 kB
+├ ƒ /api/cron/stripe-billing-notices                461 B         103 kB
+├ ƒ /api/dashboard/notifications                    461 B         103 kB
+├ ƒ /api/giftcards                                  461 B         103 kB
+├ ƒ /api/giftcards/plans                            461 B         103 kB
+├ ƒ /api/giftcards/validate                         461 B         103 kB
+├ ƒ /api/health                                     461 B         103 kB
+├ ƒ /api/inventory                                  461 B         103 kB
+├ ƒ /api/inventory/[id]/stock                       461 B         103 kB
+├ ƒ /api/marketing/campaigns                        461 B         103 kB
+├ ƒ /api/marketing/loyalty                          461 B         103 kB
+├ ƒ /api/marketing/loyalty/analytics                461 B         103 kB
+├ ƒ /api/marketing/loyalty/automation               461 B         103 kB
+├ ƒ /api/marketing/loyalty/growth                   461 B         103 kB
+├ ƒ /api/marketing/loyalty/program                  461 B         103 kB
+├ ƒ /api/marketing/loyalty/rewards                  461 B         103 kB
+├ ƒ /api/marketing/overview                         461 B         103 kB
+├ ƒ /api/marketing/promotions                       461 B         103 kB
+├ ƒ /api/memberships/plans                          461 B         103 kB
+├ ƒ /api/memberships/subscriptions                  461 B         103 kB
+├ ƒ /api/memberships/subscriptions/[id]/consume     461 B         103 kB
+├ ƒ /api/owner/backups/export                       461 B         103 kB
+├ ƒ /api/owner/backups/export/ack                   461 B         103 kB
+├ ƒ /api/payments/accounts                          461 B         103 kB
+├ ƒ /api/payments/accounts/callback                 461 B         103 kB
+├ ƒ /api/payments/operations                        461 B         103 kB
+├ ƒ /api/payments/reconciliation-report             461 B         103 kB
+├ ƒ /api/payroll                                    461 B         103 kB
+├ ƒ /api/portfolio                                  461 B         103 kB
+├ ƒ /api/portfolio/[id]                             461 B         103 kB
+├ ƒ /api/pos/close                                  461 B         103 kB
+├ ƒ /api/pos/loyalty                                461 B         103 kB
+├ ƒ /api/pos/loyalty/history                        461 B         103 kB
+├ ƒ /api/pos/sales                                  461 B         103 kB
+├ ƒ /api/pos/sales/[id]/fulfill                     461 B         103 kB
+├ ƒ /api/pos/sales/[id]/recover-checkout            461 B         103 kB
+├ ƒ /api/pos/sales/cancel                           461 B         103 kB
+├ ƒ /api/public/[slug]/availability                 461 B         103 kB
+├ ƒ /api/public/[slug]/bookings                     461 B         103 kB
+├ ƒ /api/public/[slug]/bookings/[token]             461 B         103 kB
+├ ƒ /api/public/[slug]/bookings/[token]/products    461 B         103 kB
+├ ƒ /api/public/[slug]/giftcards/validate           461 B         103 kB
+├ ƒ /api/public/[slug]/portfolio                    461 B         103 kB
+├ ƒ /api/public/[slug]/products/quote               461 B         103 kB
+├ ƒ /api/public/[slug]/reviews/[token]              461 B         103 kB
+├ ƒ /api/public/[slug]/reviews/by-folio             461 B         103 kB
+├ ƒ /api/public/[slug]/waitlist                     461 B         103 kB
+├ ƒ /api/public/[slug]/walkin                       461 B         103 kB
+├ ƒ /api/public/client-signup                       461 B         103 kB
+├ ƒ /api/public/signup                              461 B         103 kB
+├ ƒ /api/public/vouchers/validate                   461 B         103 kB
+├ ƒ /api/push/subscribe                             461 B         103 kB
+├ ƒ /api/push/test                                  461 B         103 kB
+├ ƒ /api/rankings                                   461 B         103 kB
+├ ƒ /api/receipts                                   461 B         103 kB
+├ ƒ /api/receipts/[token]/xml                       461 B         103 kB
+├ ƒ /api/receipts/fiscal-profile                    461 B         103 kB
+├ ƒ /api/reports                                    461 B         103 kB
+├ ƒ /api/reviews/[id]/moderate                      461 B         103 kB
+├ ƒ /api/services                                   461 B         103 kB
+├ ƒ /api/staff/gate                                 461 B         103 kB
+├ ƒ /api/support/tickets                            461 B         103 kB
+├ ƒ /api/support/tickets/[id]/messages              461 B         103 kB
+├ ƒ /api/support/tickets/activity                   461 B         103 kB
+├ ƒ /api/team/permissions                           461 B         103 kB
+├ ƒ /api/team/receptionists                         461 B         103 kB
+├ ƒ /api/tenant/audit-logs                          461 B         103 kB
+├ ƒ /api/tenant/billing                             461 B         103 kB
+├ ƒ /api/tenant/client-history-claims               461 B         103 kB
+├ ƒ /api/tenant/location                            461 B         103 kB
+├ ƒ /api/tenant/plan                                461 B         103 kB
+├ ƒ /api/tenant/schedules                           461 B         103 kB
+├ ƒ /api/tenant/settings                            461 B         103 kB
+├ ƒ /api/waitlist                                   461 B         103 kB
+├ ƒ /api/walkin                                     461 B         103 kB
+├ ƒ /api/walkin/[id]                                461 B         103 kB
+├ ƒ /api/walkin/call-next                           461 B         103 kB
+├ ƒ /api/wallet/apple/v1/[...parts]                 461 B         103 kB
+├ ƒ /api/webhooks/payments                          461 B         103 kB
+├ ƒ /api/webhooks/saas-billing                      461 B         103 kB
+├ ƒ /api/webhooks/stripe-billing                    461 B         103 kB
+├ ƒ /b/[slug]                                       15 kB         126 kB
+├ ƒ /b/[slug]/booking/[token]                     5.23 kB         111 kB
+├ ƒ /b/[slug]/review/[token]                      2.52 kB         108 kB
+├ ƒ /b/[slug]/walkin                              3.73 kB         115 kB
+├ ƒ /clientes                                     4.13 kB         115 kB
+├ ƒ /dashboard                                      461 B         103 kB
+├ ƒ /dashboard/admin                              33.1 kB         159 kB
+├ ƒ /dashboard/barber                             5.09 kB         123 kB
+├ ƒ /dashboard/client                             11.5 kB         133 kB
+├ ƒ /dashboard/owner                              1.15 kB         164 kB
+├ ƒ /dashboard/reception                            185 B         163 kB
+├ ƒ /login                                        4.11 kB         115 kB
+├ ○ /manifest.webmanifest                           461 B         103 kB
+├ ƒ /marketplace                                  5.21 kB         117 kB
+├ ƒ /receipt/[token]                              4.24 kB         107 kB
+├ ƒ /registro                                     5.31 kB         117 kB
+└ ○ /staff-gate                                   2.94 kB         111 kB
++ First Load JS shared by all                      103 kB
+  ├ chunks/1993-a3dd8c7718fa8ce0.js               46.3 kB
+  ├ chunks/886d3afd-6eb79f4c7bdee4e5.js           54.2 kB
+  └ other shared chunks (total)                   2.19 kB
+
+
+ƒ Middleware                                      37.1 kB
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test");
   vi.stubEnv("SAAS_STRIPE_BILLING_TEST_ENABLED", "true");
   vi.stubEnv("SAAS_STRIPE_BILLING_TEST_KEY", "sk_test_fixture");
+  vi.stubEnv("SAAS_STRIPE_BILLING_WEBHOOK_SECRET", "whsec_fixture");
   vi.stubEnv("DATABASE_URL", "postgresql://localhost/barber_billing_test_fixture");
   vi.clearAllMocks();
   contract = {

@@ -5,7 +5,7 @@ import { userRecoveryCodes } from "@/db/schema";
 import type { SessionTx } from "./session";
 import { hashPassword, verifyPassword } from "./password";
 
-const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+import { RECOVERY_ALPHABET as ALPHABET, normalizeRecoveryCode } from "./recovery-code-format";
 
 function generateSingleCode(): string {
   const bytes = randomBytes(8);
@@ -21,10 +21,10 @@ export async function generateRecoveryCodesForUser(userId: string, count = 8): P
 }
 
 export async function generateRecoveryCodesInTx(tx: SessionTx, userId: string, count = 8): Promise<string[]> {
-  const plainCodes: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    plainCodes.push(generateSingleCode());
-  }
+  if (!Number.isInteger(count) || count < 1 || count > 32) throw new RangeError("Invalid recovery code count");
+  const unique = new Set<string>();
+  while (unique.size < count) unique.add(generateSingleCode());
+  const plainCodes = [...unique];
 
   await tx.delete(userRecoveryCodes).where(eq(userRecoveryCodes.userId, userId));
     await tx.insert(userRecoveryCodes).values(
@@ -50,8 +50,8 @@ export async function consumeRecoveryCode(userId: string, rawCode: string): Prom
 }
 
 export async function consumeRecoveryCodeInTx(tx: SessionTx, userId: string, rawCode: string): Promise<boolean> {
-  const normalized = rawCode.trim().replace(/-/g, "").toUpperCase();
-  if (normalized.length < 8) return false;
+  const normalized = normalizeRecoveryCode(rawCode);
+  if (!normalized) return false;
 
   const unused = await tx
     .select()

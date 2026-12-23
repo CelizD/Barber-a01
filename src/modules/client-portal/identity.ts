@@ -45,7 +45,7 @@ export async function sendClientCode(session: SessionPayload) {
   if (!challenge) return { verified: true };
   try {
     const response = await fetch("https://api.resend.com/emails", {
-      method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      method: "POST", redirect: "error", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL || "Vorantheus Barber <no-reply@vorantheus.com>",
         to: [challenge], subject: "Verifica tu correo de BARBERTHEUS",
         text: "Tu código es " + code + ". Caduca en 10 minutos. Si no lo solicitaste, ignora este mensaje." }),

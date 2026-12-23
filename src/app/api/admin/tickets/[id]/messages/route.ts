@@ -1,3 +1,4 @@
+import { isSafeSupportAttachment } from "@/lib/support/input";
 import { NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { requireStaffPermission } from "@/lib/security/staff-rbac";
 const replySchema = z.object({
   body: z.string().trim().min(1).max(4000),
   messageId: z.string().uuid().optional(),
-  attachmentUrl: z.string().url().optional().or(z.literal("")),
+  attachmentUrl: z.string().refine(isSafeSupportAttachment).optional(),
   isInternalNote: z.boolean().default(false),
 });
 
@@ -51,7 +52,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = replySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Mensaje inválido" }, { status: 400 });

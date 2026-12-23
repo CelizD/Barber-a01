@@ -117,7 +117,7 @@ export function compareManifest(expected, actual) {
   return report('migration_manifest',pending||unknown?'BLOCK':'PASS',`Expected: ${expected.length}; pending: ${pending}; unknown: ${unknown}.`);
 }
 export function classifyDatabase(data, expected, targetName) {
-  if(data.database!==targetName || data.read_only!==true || data.version<160000 || data.version>=170000) throw Error('LOCAL_DATABASE_IDENTITY_MISMATCH');
+  if(data.database!==targetName || data.read_only!==true || data.version<160000 || data.version>=180000) throw Error('LOCAL_DATABASE_IDENTITY_MISMATCH');
   const controls=[compareManifest(expected,data.migrations)];
   for(const [key, label] of [['unprotected_tables','RLS'],['public_grants','PUBLIC grants'],['api_grants','Data API effective grants'],
     ['dangerous_api_roles','Elevated API roles'],['api_schema_create','Schema CREATE'],['api_sequence_grants','Sequence access'],

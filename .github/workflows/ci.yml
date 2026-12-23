@@ -12,13 +12,12 @@ permissions:
 jobs:
   verify:
     name: Lint, Typecheck, Tests (PostgreSQL) & Build
-    # PostgreSQL 16 client packages are available on Ubuntu 24.04.
-    # Avoid a moving runner alias selecting a different PostgreSQL major.
+    # Certify the same PostgreSQL major used by the offsite backup worker.
     runs-on: ubuntu-24.04
 
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: vorantheus
           POSTGRES_PASSWORD: vorantheus_ci_password
@@ -62,13 +61,16 @@ jobs:
 
       - name: Install PostgreSQL client tools
         run: |
-          sudo apt-get update && sudo apt-get install -y postgresql-client-16
-          /usr/lib/postgresql/16/bin/pg_dump --version
-          /usr/lib/postgresql/16/bin/pg_restore --version
-          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update && sudo apt-get install -y postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          /usr/lib/postgresql/17/bin/pg_restore --version
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
 
       - name: Verify infrastructure audit controls (Node)
-        run: node --experimental-strip-types --test tests/infra-audit-local.test.mjs tests/infra-audit-existing-controls.test.mjs
+        run: node --experimental-strip-types --test tests/infra-audit-local.test.mjs tests/infra-audit-existing-controls.test.mjs tests/local/*.mjs scripts/validate-tenant-export.test.mjs
 
       - name: Create synthetic Data API roles
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN NOSUPERUSER NOBYPASSRLS; CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOBYPASSRLS;'
@@ -149,12 +151,20 @@ jobs:
           node --import tsx scripts/seed-phase3.ts
           node --import tsx scripts/seed-phase4.ts
           node --import tsx scripts/seed-memberships.ts
-          pnpm exec vitest run tests/f03-07-05-integrity.test.ts tests/f03-core-tenant-references.test.ts
+          pnpm exec vitest run tests/f03-07-05-integrity.test.ts tests/f03-core-tenant-references.test.ts tests/f04-02-tenant-references.test.ts tests/f04-20-payroll.integration.test.ts
 
       - name: Verify encrypted PostgreSQL backup and isolated recovery
         env:
           BACKUP_INTEGRATION_TEST: "true"
-        run: pnpm exec vitest run tests/backup-recovery.integration.test.ts
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: pnpm exec vitest run tests/backup-recovery.integration.test.ts tests/f04-21-full-recovery.integration.test.ts
+
+      - name: Verify signed object-storage transport and independent PostgreSQL restore in local fixture
+        env:
+          BACKUP_R2_HTTP_TEST: "true"
+          DATABASE_URL: postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/vorantheus_barber
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: pnpm exec vitest run tests/f04-21-r2-live.integration.test.ts
 
       - name: Install Chromium for end-to-end tests
         run: pnpm exec playwright install --with-deps chromium

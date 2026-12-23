@@ -1,0 +1,101 @@
+✔ accepts a structurally consistent tenant export in preflight-only mode (11.169683ms)
+✔ rejects missing cross-record references (2.608388ms)
+✔ rejects camelCase and snake_case credential-like fields (1.629472ms)
+✔ rejects duplicate identifiers (2.304486ms)
+✔ rejects unrecognized collections rather than silently importing them (0.328078ms)
+✔ rejects missing product references on sale items (2.781946ms)
+(node:21) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/bd07a00326e1/review/f04-20/src/lib/security/db-ssl.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/bd07a00326e1/review/f04-20/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ actual DB TLS helper verifies Supabase certificate by default (8.940072ms)
+✔ actual backup libpq config enforces verify-full remotely and rejects transaction pooler (2.809056ms)
+✔ actual encrypted archive: byte roundtrip, checksum, tamper, wrong key and nonoverwrite (88.037735ms)
+✔ distinct synthetic hosted snapshots pass without exposing values (10.252813ms)
+✔ blocks missing direct URL (1.336427ms)
+✔ blocks TLS disabled (9.91354ms)
+✔ blocks unsafe sslmode (1.000066ms)
+✔ blocks ambiguous sslmode (0.669225ms)
+✔ blocks override host (10.126646ms)
+✔ blocks direct transaction pooling (0.486614ms)
+✔ blocks known demo secret (0.479634ms)
+✔ blocks demo seed flag (0.671949ms)
+✔ blocks live payments (3.418533ms)
+✔ blocks worker credentials (0.743004ms)
+✔ blocks public secret (2.813844ms)
+✔ blocks insecure cookie (0.6929ms)
+✔ blocks incorrect host (0.70622ms)
+✔ detects shared DB despite different pooler ports (3.879899ms)
+✔ detects shared purpose and cross-environment secrets (1.060196ms)
+✔ detects shared hosts across environments (0.77972ms)
+✔ local PSQL receives only sanitized loopback environment (1.516544ms)
+✔ local guard rejects ["INFRA_AUDIT_CONFIRM"] (2.747915ms)
+✔ local guard rejects ["NODE_ENV"] (0.163884ms)
+✔ local guard rejects ["VERCEL_ENV"] (0.103694ms)
+✔ local guard rejects ["PAYMENTS_MODE"] (0.114841ms)
+✔ local guard rejects ["DATABASE_URL"] (0.180488ms)
+✔ local guard rejects ["DATABASE_URL"] (0.32962ms)
+✔ local guard rejects ["DATABASE_URL"] (1.326502ms)
+✔ local guard rejects ["DATABASE_URL"] (0.162352ms)
+✔ manifest rejects missing, unknown and duplicate migration names (0.321789ms)
+✔ clean catalog remains REVIEW for metadata and TLS (6.472333ms)
+✔ catalog flags grants, RLS, stale backup, demo accounts and absent role (0.34314ms)
+✔ catalog rejects malformed data and mismatched DB identity/version/read-only (0.532672ms)
+(node:25) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/bd07a00326e1/review/f04-20/src/modules/backup/r2.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/bd07a00326e1/review/f04-20/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ protect two confirmed archives; unknown newer objects do not replace them (13.174889ms)
+✔ one completed backup blocks all deletion (1.99742ms)
+✔ checksum mismatch blocks deletion (3.88806ms)
+✔ repeated pagination token fails before deletion (1.834077ms)
+✔ malformed metadata fails closed (0.801101ms)
+✔ missing list flag and duplicate keys fail closed (1.184461ms)
+✔ retention below 30 days rejected without network (0.413555ms)
+✔ Staff signing requires separate read credentials (1.61463ms)
+(node:40) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/bd07a00326e1/review/f04-20/src/modules/backup/archive.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/bd07a00326e1/review/f04-20/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ accept disposable local target (3.986216ms)
+✔ reject remote, ordinary and same-name targets (4.738246ms)
+✔ encrypted roundtrip and rejection of tampering, wrong key and truncation (64.431216ms)
+(node:45) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/bd07a00326e1/review/f04-20/src/modules/payroll/window.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/bd07a00326e1/review/f04-20/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ first payout respects chosen lookback (2.559956ms)
+✔ next payout is consecutive despite changing report filter (0.729164ms)
+✔ replayed or backward cutoff cannot create a window (0.187258ms)
+✔ historical earnings window remains unchanged (0.192506ms)
+(node:46) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/bd07a00326e1/review/f04-20/src/modules/pos/cash.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/bd07a00326e1/review/f04-20/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ cash discrepancy and bounds (8.971439ms)
+✔ recovery format abcd-2345 (0.40364ms)
+✔ recovery format  ABCD2345  (0.836864ms)
+✔ recovery format ABCD--2345 (0.503829ms)
+✔ recovery format ABCD23456 (0.208811ms)
+✔ recovery format ABCI2345 (0.10101ms)
+✔ recovery format ABCD2340 (1.756872ms)
+✔ recovery format  (0.083494ms)
+✔ email HTML escaping (1.334964ms)
+✔ email subject safety (0.359475ms)
+✔ support input  (0.486963ms)
+✔ support input https://example.com/a (0.153939ms)
+✔ support input http://example.com (0.116804ms)
+✔ support input javascript:alert(1) (0.046379ms)
+✔ support input https://a:b@example.com (0.041542ms)
+✔ support input not-url (0.075522ms)
+✔ support input https://example.com/a b (0.031557ms)
+✔ stripe TEST gated (0.905696ms)
+✔ read-only R2 configuration rejects worker credential reuse (1.765025ms)
+ℹ tests 73
+ℹ suites 0
+ℹ pass 73
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 956.894792

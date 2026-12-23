@@ -188,7 +188,7 @@ export function StaffBackupsReleasesPanel() {
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <span className={`text-[11px] ${b.status === "COMPLETED" ? "text-emerald-400" : b.status === "FAILED" ? "text-red-400" : "text-amber-300"}`}>
-                    {({ COMPLETED: "Archivo verificado", QUEUED: "En cola", RUNNING: "En ejecución", FAILED: "Fallido", LEGACY_UNVERIFIED: "Histórico no verificado" } as Record<string, string>)[b.status] ?? b.status} · {new Date(b.createdAt).toLocaleString("es-MX")}
+                    {({ COMPLETED: "Archivo verificado", QUEUED: "En cola", RUNNING: "En ejecución", FAILED: "Fallido", LEGACY_UNVERIFIED: "Histórico no verificado", RETENTION_PENDING: "Retención pendiente de reconciliar", EXPIRED: "Vencido y eliminado" } as Record<string, string>)[b.status] ?? b.status} · {new Date(b.createdAt).toLocaleString("es-MX")}
                     {b.restoreVerifiedAt && <span className="block">Ensayo restaurado: {new Date(b.restoreVerifiedAt).toLocaleString("es-MX")}</span>}
                   </span>
                   {downloadsEnabled && b.status === "COMPLETED" && b.archiveFormat === "PG_CUSTOM_AES256GCM_V1" && (

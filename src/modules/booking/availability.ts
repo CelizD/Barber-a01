@@ -13,6 +13,16 @@ export interface AvailabilitySlot {
   label: string;
 }
 
+export function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && Number(value.slice(0, 4)) >= 1000;
+}
+
+function isClockTime(value: string): boolean {
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
 function parseHHMM(hhmm: string): { hours: number; minutes: number } {
   const [h, m] = hhmm.split(":").map(Number);
   return { hours: h || 0, minutes: m || 0 };
@@ -128,10 +138,8 @@ export function computeAvailableSlots(params: {
 }): AvailabilitySlot[] {
   const step = params.stepMinutes ?? 30;
   const tz = params.timeZone ?? "UTC";
-  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(params.durationMinutes) || params.durationMinutes <= 0) return [];
-  const [year, month, day] = params.dateYmd.split("-").map(Number);
-  if (!year || !month || !day) return [];
-
+  if (!Number.isSafeInteger(step) || step <= 0 || !Number.isSafeInteger(params.durationMinutes) || params.durationMinutes <= 0) return [];
+  if (!isCalendarDate(params.dateYmd) || !isClockTime(params.scheduleStart) || !isClockTime(params.scheduleEnd)) return [];
   const windowStart = zonedDateTimeToUtc(params.dateYmd, params.scheduleStart, tz);
   const windowEnd = zonedDateTimeToUtc(params.dateYmd, params.scheduleEnd, tz);
   const now = params.now ?? new Date();
@@ -171,8 +179,8 @@ export async function getBarberAvailabilityForDate(params: {
   excludeAppointmentId?: string;
   timeZone?: string;
 }): Promise<AvailabilitySlot[]> {
+  if (!isCalendarDate(params.dateYmd)) return [];
   const [year, month, day] = params.dateYmd.split("-").map(Number);
-  if (!year || !month || !day) return [];
 
   const timeZone = params.timeZone || (await db
     .select({ timezone: tenants.timezone })
@@ -268,6 +276,9 @@ export async function validateSlotAgainstBarberSchedule(params: {
   startsAt: Date;
   endsAt: Date;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!Number.isFinite(params.startsAt.getTime()) || !Number.isFinite(params.endsAt.getTime()) || params.endsAt <= params.startsAt) {
+    return { ok: false, reason: "Intervalo de cita inválido" };
+  }
   const localStart = utcToZonedParts(params.startsAt, params.timeZone);
   const localEnd = utcToZonedParts(params.endsAt, params.timeZone);
 

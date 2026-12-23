@@ -1,9 +1,10 @@
-import { and, desc, eq, gte, lte } from "drizzle-orm";
+import { and, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { barbers, payrollPayouts, posSales } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
+import { auditLogs, barbers, payrollPayouts, posSales, tenants } from "@/db/schema";
+import { resolvePayrollWindow, unsettledPayrollWindow, isWithinPayrollWindow, type PayrollPeriod } from "./window";
+export { resolvePayrollWindow, type PayrollPeriod } from "./window";
 
-export type PayrollPeriod = "week" | "month" | "all";
+export class PayrollConflict extends Error {}
 
 export interface BarberPayrollRow {
   barberId: string;
@@ -15,35 +16,15 @@ export interface BarberPayrollRow {
   commissionCents: number;
   tipsCents: number;
   totalPayoutCents: number;
-}
-
-export function resolvePayrollWindow(period: PayrollPeriod): {
-  periodStart: Date;
-  periodEnd: Date;
-} {
-  const periodEnd = new Date();
-  if (period === "week") {
-    return {
-      periodStart: new Date(periodEnd.getTime() - 7 * 24 * 60 * 60 * 1000),
-      periodEnd,
-    };
-  }
-  if (period === "month") {
-    return {
-      periodStart: new Date(periodEnd.getTime() - 30 * 24 * 60 * 60 * 1000),
-      periodEnd,
-    };
-  }
-  return {
-    periodStart: new Date("2020-01-01T00:00:00.000Z"),
-    periodEnd,
-  };
+  payoutStart?: string;
+  payoutEnd?: string;
 }
 
 export async function getPayrollReport(params: {
   tenantId: string;
   period?: PayrollPeriod;
   barberId?: string;
+  pendingOnly?: boolean;
 }): Promise<{
   period: PayrollPeriod;
   periodStart: string;
@@ -63,6 +44,14 @@ export async function getPayrollReport(params: {
       ),
     );
 
+  const payouts = params.pendingOnly ? await db.select({
+    barberId: payrollPayouts.barberId, periodEnd: payrollPayouts.periodEnd,
+  }).from(payrollPayouts).where(and(eq(payrollPayouts.tenantId, params.tenantId),
+    params.barberId ? eq(payrollPayouts.barberId, params.barberId) : undefined))
+    .orderBy(desc(payrollPayouts.periodEnd)) : [];
+  const lastEnds = new Map<string, Date>();
+  for (const payout of payouts) if (!lastEnds.has(payout.barberId)) lastEnds.set(payout.barberId, payout.periodEnd);
+  const earliest = new Date(Array.from(lastEnds.values()).reduce((min, date) => Math.min(min, date.getTime()), periodStart.getTime()));
   const sales = await db
     .select()
     .from(posSales)
@@ -71,13 +60,15 @@ export async function getPayrollReport(params: {
         eq(posSales.tenantId, params.tenantId),
         params.barberId ? eq(posSales.barberId, params.barberId) : undefined,
         eq(posSales.paymentStatus, "PAID"),
-        gte(posSales.createdAt, periodStart),
+        gte(posSales.createdAt, earliest),
         lte(posSales.createdAt, periodEnd),
       ),
     );
 
   const rows: BarberPayrollRow[] = tenantBarbers.map((barber) => {
-    const barberSales = sales.filter((s) => s.barberId === barber.id);
+    const window = params.pendingOnly ? unsettledPayrollWindow(period, periodEnd, lastEnds.get(barber.id)) : null;
+    const barberSales = sales.filter((s) => s.barberId === barber.id &&
+      (!params.pendingOnly || (window && isWithinPayrollWindow(s.createdAt, window))));
     const serviceRevenueCents = barberSales.reduce((acc, s) => acc + s.serviceSubtotalCents, 0);
     const productsRevenueCents = barberSales.reduce((acc, s) => acc + s.productsSubtotalCents, 0);
     const commissionCents = barberSales.reduce((acc, s) => acc + s.commissionCents, 0);
@@ -93,6 +84,7 @@ export async function getPayrollReport(params: {
       commissionCents,
       tipsCents,
       totalPayoutCents: commissionCents + tipsCents,
+      ...(window ? { payoutStart: window.periodStart.toISOString(), payoutEnd: window.periodEnd.toISOString() } : {}),
     };
   });
 
@@ -111,49 +103,59 @@ export async function recordPayrollPayout(params: {
   barberId: string;
   period: PayrollPeriod;
   actorUserId: string;
+  expectedStart: string;
+  expectedEnd: string;
+  expectedAmountCents: number;
 }) {
-  const report = await getPayrollReport({
-    tenantId: params.tenantId,
-    period: params.period,
-    barberId: params.barberId,
+  const cutoff = new Date(params.expectedEnd);
+  const age = Date.now() - cutoff.getTime();
+  if (!Number.isFinite(age) || age < 0 || age > 15 * 60_000)
+    throw new PayrollConflict("Actualiza el reporte antes de liquidar");
+
+  return db.transaction(async (tx) => {
+    // Same first lock as POS sales, closures and payment settlement.
+    const [tenant] = await tx.select({ id: tenants.id }).from(tenants)
+      .where(eq(tenants.id, params.tenantId)).limit(1).for("update");
+    if (!tenant) throw new PayrollConflict("Barbería no disponible");
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(41033, hashtext(${params.tenantId + ":" + params.barberId}))`);
+    const [barber] = await tx.select({ id: barbers.id }).from(barbers)
+      .where(and(eq(barbers.tenantId, params.tenantId), eq(barbers.id, params.barberId))).limit(1);
+    if (!barber) throw new PayrollConflict("Barbero no encontrado para liquidación");
+    const [latest] = await tx.select({ periodEnd: payrollPayouts.periodEnd }).from(payrollPayouts)
+      .where(and(eq(payrollPayouts.tenantId, params.tenantId), eq(payrollPayouts.barberId, params.barberId)))
+      .orderBy(desc(payrollPayouts.periodEnd)).limit(1);
+    const window = unsettledPayrollWindow(params.period, cutoff, latest?.periodEnd);
+    if (!window || window.periodStart.toISOString() !== params.expectedStart)
+      throw new PayrollConflict("El período cambió; actualiza el reporte");
+    const periodSales = await tx.select().from(posSales).where(and(
+      eq(posSales.tenantId, params.tenantId), eq(posSales.barberId, params.barberId),
+      window.exclusiveStart ? gt(posSales.createdAt, window.periodStart) : gte(posSales.createdAt, window.periodStart),
+      lte(posSales.createdAt, window.periodEnd),
+    )).for("update");
+    if (periodSales.some(sale => sale.paymentStatus === "PENDING_LINK"))
+      throw new PayrollConflict("Hay cobros pendientes en el período; concílialos antes de liquidar");
+    const sales = periodSales.filter(sale => sale.paymentStatus === "PAID");
+    const commissionCents = sales.reduce((sum, sale) => sum + sale.commissionCents, 0);
+    const tipsCents = sales.reduce((sum, sale) => sum + sale.tipCents, 0);
+    const grossRevenueCents = sales.reduce((sum, sale) => sum + sale.serviceSubtotalCents + sale.productsSubtotalCents, 0);
+    const totalPayoutCents = commissionCents + tipsCents;
+    if (![commissionCents, tipsCents, grossRevenueCents, totalPayoutCents].every(
+      n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647) ||
+      totalPayoutCents <= 0 || totalPayoutCents !== params.expectedAmountCents)
+      throw new PayrollConflict("El importe cambió o no es válido; actualiza el reporte");
+    const [payout] = await tx.insert(payrollPayouts).values({
+      tenantId: params.tenantId, barberId: barber.id, periodStart: window.periodStart,
+      periodEnd: window.periodEnd, servicesCount: sales.length, grossRevenueCents,
+      commissionCents, tipsCents, totalPayoutCents, status: "PAID", createdByUserId: params.actorUserId,
+    }).returning();
+    await tx.insert(auditLogs).values({
+      tenantId: params.tenantId, actorUserId: params.actorUserId, action: "PAYROLL_PAYOUT_RECORDED",
+      entityType: "payroll_payout", entityId: payout.id,
+      metadataJson: { barberId: barber.id, period: params.period, totalPayoutCents,
+        periodStart: window.periodStart.toISOString(), periodEnd: window.periodEnd.toISOString() },
+    });
+    return payout;
   });
-
-  const row = report.rows[0];
-  if (!row) {
-    throw new Error("Barbero no encontrado para liquidación");
-  }
-
-  const [payout] = await db
-    .insert(payrollPayouts)
-    .values({
-      tenantId: params.tenantId,
-      barberId: row.barberId,
-      periodStart: new Date(report.periodStart),
-      periodEnd: new Date(report.periodEnd),
-      servicesCount: row.salesCount,
-      grossRevenueCents: row.serviceRevenueCents + row.productsRevenueCents,
-      commissionCents: row.commissionCents,
-      tipsCents: row.tipsCents,
-      totalPayoutCents: row.totalPayoutCents,
-      status: "PAID",
-      createdByUserId: params.actorUserId,
-    })
-    .returning();
-
-  await recordAuditLog({
-    tenantId: params.tenantId,
-    actorUserId: params.actorUserId,
-    action: "PAYROLL_PAYOUT_RECORDED",
-    entityType: "payroll_payout",
-    entityId: payout.id,
-    metadata: {
-      barberId: row.barberId,
-      period: params.period,
-      totalPayoutCents: payout.totalPayoutCents,
-    },
-  });
-
-  return payout;
 }
 
 export async function listRecentPayouts(tenantId: string) {

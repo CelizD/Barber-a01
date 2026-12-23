@@ -7,7 +7,7 @@ import { auditLocalDatabase, localPsqlConfig } from '../scripts/infra-audit-loca
 const enabled=process.env.INFRA_AUDIT_INTEGRATION==='true';
 const status=(rows,key)=>rows.find(x=>x.control===key)?.status;
 test('F03.07.02 real local PostgreSQL catalog, effective ACL and demo inventory', {skip:!enabled, timeout:60000}, async()=>{
-  // This test injects and removes defects ONLY in an explicitly disposable PostgreSQL 16 DB.
+  // This test injects and removes defects ONLY in an explicitly disposable PostgreSQL 16/17 DB.
   if(process.env.INFRA_AUDIT_WRITE_TEST_CONFIRM!=='DISPOSABLE_FIXTURE_ONLY')throw Error('WRITE_FIXTURE_CONFIRM_REQUIRED');
   const config=localPsqlConfig(process.env);
   const p=new Pool({host:config.env.PGHOST,port:Number(config.env.PGPORT),user:config.env.PGUSER,
@@ -19,7 +19,7 @@ test('F03.07.02 real local PostgreSQL catalog, effective ACL and demo inventory'
   let injected=false;
   try{
     const {rows:[info]}=await p.query("SELECT current_database() AS name,current_setting('server_version_num')::int AS version");
-    assert.equal(info.name,config.name);assert.ok(info.version>=160000&&info.version<170000);
+    assert.equal(info.name,config.name);assert.ok(info.version>=160000&&info.version<180000);
     const baseline=auditLocalDatabase(process.env);
     for(const key of ['migration_manifest','RLS','PUBLIC grants','Data API effective grants','Elevated API roles','Schema CREATE','Sequence access','SECURITY DEFINER exposure','Default ACL exposure','api_roles_present'])
       assert.equal(status(baseline,key),'PASS',JSON.stringify(baseline));

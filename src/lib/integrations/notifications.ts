@@ -1,3 +1,4 @@
+import { escapeEmailHtml, safeEmailSubject } from "./email-safety";
 import { reportInternalFailure } from "@/lib/observability/internal";
 import { db } from "@/db";
 import { notificationLogs, type NotificationChannel } from "@/db/schema";
@@ -43,16 +44,17 @@ async function sendViaResend(recipient: string, template: string, payload: Recor
         : String(payload.campaignName ?? "Novedades de tu barbería");
 
   const text = renderPlainText(template, payload);
-  const html = `<div style="font-family:sans-serif;background:#09090b;color:#f4f1ea;padding:24px;border-radius:8px"><h2 style="color:#c9a45c;margin:0 0 12px">${subject}</h2><p style="line-height:1.6">${text}</p></div>`;
+  const html = `<div style="font-family:sans-serif;background:#09090b;color:#f4f1ea;padding:24px;border-radius:8px"><h2 style="color:#c9a45c;margin:0 0 12px">${escapeEmailHtml(subject)}</h2><p style="line-height:1.6">${escapeEmailHtml(text)}</p></div>`;
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
+    redirect: "error",
     signal: AbortSignal.timeout(8000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ from, to: [recipient], subject, text, html }),
+    body: JSON.stringify({ from, to: [recipient], subject: safeEmailSubject(subject), text, html }),
   });
 
   if (!res.ok) {
@@ -76,6 +78,7 @@ async function sendViaWhatsAppCloud(
 
   const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
     method: "POST",
+    redirect: "error",
     signal: AbortSignal.timeout(8000),
     headers: {
       Authorization: `Bearer ${token}`,

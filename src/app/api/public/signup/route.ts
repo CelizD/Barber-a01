@@ -30,15 +30,17 @@ import {
 import { validateSaasVoucher } from "@/modules/staff/vouchers";
 import { recordAuditLog } from "@/lib/audit";
 
+class SignupVoucherConflict extends Error {}
+
 const signupSchema = z.object({
-  shopName: z.string().min(2).max(140),
+  shopName: z.string().trim().min(2).max(140),
   slug: z
     .string()
     .min(3)
     .max(60)
-    .regex(/^[a-z0-9-]+$/, "La URL solo puede tener letras minúsculas, números y guiones."),
-  ownerName: z.string().min(2).max(140),
-  ownerEmail: z.string().email(),
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "La URL solo puede tener letras minúsculas, números y guiones."),
+  ownerName: z.string().trim().min(2).max(140),
+  ownerEmail: z.string().trim().max(180).email(),
   password: z.string().min(10).max(128),
   phone: z.string().max(32).optional(),
   planCode: z.string().min(1).max(40).default("pro"),
@@ -95,6 +97,7 @@ async function handlePOST(request: Request) {
     let effectivePriceCents = quote.billedTotalCents;
     let extraFreeDays = 0;
     let validVoucherId: string | null = null;
+    let voucherSnapshot: typeof saasVouchers.$inferSelect | null = null;
 
     if (parsed.data.voucherCode?.trim()) {
       const check = await validateSaasVoucher({
@@ -104,10 +107,14 @@ async function handlePOST(request: Request) {
       if (!check.valid) {
         return NextResponse.json({ error: check.error }, { status: 400 });
       }
+      if (check.voucher.targetTenantId) {
+        return NextResponse.json({ error: "Este cupón es exclusivo de una barbería existente." }, { status: 400 });
+      }
       const applied = applyVoucherToQuote(quote, check.voucher);
       effectivePriceCents = applied.finalTotalCents;
       extraFreeDays = applied.extraFreeDays;
       validVoucherId = check.voucher.id;
+      voucherSnapshot = check.voucher;
     }
 
     const trialDays = settings?.defaultTrialDays ?? DEFAULT_TRIAL_DAYS;
@@ -160,15 +167,28 @@ async function handlePOST(request: Request) {
         currentPeriodEnd: trialEndsAt,
       });
 
-      if (validVoucherId) {
+      if (validVoucherId && voucherSnapshot) {
         await tx.insert(saasVoucherRedemptions).values({
           voucherId: validVoucherId,
           tenantId: tenant.id,
         });
-        await tx
+        const claimed = await tx
           .update(saasVouchers)
           .set({ redemptionsCount: sql`${saasVouchers.redemptionsCount} + 1` })
-          .where(eq(saasVouchers.id, validVoucherId));
+          .where(and(
+            eq(saasVouchers.id, validVoucherId),
+            eq(saasVouchers.isActive, true),
+            sql`${saasVouchers.redemptionsCount} < ${saasVouchers.maxRedemptions}`,
+            sql`${saasVouchers.targetTenantId} IS NULL`,
+            sql`(${saasVouchers.expiresAt} IS NULL OR ${saasVouchers.expiresAt} > clock_timestamp())`,
+            sql`${saasVouchers.planCode} IS NOT DISTINCT FROM ${voucherSnapshot.planCode}`,
+            eq(saasVouchers.type, voucherSnapshot.type),
+            eq(saasVouchers.freeMonths, voucherSnapshot.freeMonths),
+            eq(saasVouchers.discountPercent, voucherSnapshot.discountPercent),
+            eq(saasVouchers.fixedCreditCents, voucherSnapshot.fixedCreditCents),
+          ))
+          .returning({ id: saasVouchers.id });
+        if (claimed.length !== 1) throw new SignupVoucherConflict();
       }
 
       if (parsed.data.referralCode?.trim()) {
@@ -242,7 +262,10 @@ async function handlePOST(request: Request) {
     );
     attachSessionCookie(res, token, undefined, protection);
     return res;
-  } catch {
+  } catch (error) {
+    if (error instanceof SignupVoucherConflict) {
+      return NextResponse.json({ error: "El cupón ya no está disponible." }, { status: 409 });
+    }
     return NextResponse.json(
       { error: "No fue posible crear tu barbería. Intenta nuevamente." },
       { status: 500 },

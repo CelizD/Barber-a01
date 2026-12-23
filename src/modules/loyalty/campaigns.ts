@@ -1,3 +1,4 @@
+import { safeEmailSubject } from "@/lib/integrations/email-safety";
 import { sql, eq, desc } from "drizzle-orm";
 import { z } from "zod";
 import { SignJWT, jwtVerify } from "jose";
@@ -244,7 +245,7 @@ async function send(d: Delivery): Promise<DeliveryOutcome> {
       body: JSON.stringify({
         from: process.env.RESEND_FROM_EMAIL,
         to: [d.email],
-        subject: d.title,
+        subject: safeEmailSubject(d.title),
         text: d.shop_name + "\n\n" + d.body + "\n\nDejar de recibir promociones: " + link.href,
       }),
     });

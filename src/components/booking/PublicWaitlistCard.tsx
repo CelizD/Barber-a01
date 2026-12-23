@@ -112,6 +112,7 @@ export function PublicWaitlistCard({
               className="input-dark rounded-md px-3 py-2 text-xs"
             />
             <select
+              aria-label="Horario preferido"
               value={windowPref}
               onChange={(e) =>
                 setWindowPref(e.target.value as "ANY" | "MORNING" | "AFTERNOON" | "EVENING")

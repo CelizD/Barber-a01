@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm, readFile, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Readable, Writable} from 'node:stream';
+import {randomBytes} from 'node:crypto';
+import {pgEnvironment, validateDrillTarget, writeEncryptedArchive, decryptArchive, discard} from '../../src/modules/backup/archive.ts';
+const source=pgEnvironment('postgres://u:p@remote.example/production');
+test('accept disposable local target',()=>validateDrillTarget(source,pgEnvironment('postgres://u:p@127.0.0.1/barber_restore_test')));
+test('reject remote, ordinary and same-name targets',()=>{for(const url of ['postgres://u:p@remote.example/barber_restore_test','postgres://u:p@localhost/production','postgres://u:p@localhost/other']) assert.throws(()=>validateDrillTarget(source,pgEnvironment(url)),/DRILL_TARGET_NOT_ISOLATED/); assert.throws(()=>validateDrillTarget(pgEnvironment('postgres://u:p@remote.example/barber_restore_test'),pgEnvironment('postgres://u:p@localhost/barber_restore_test')));});
+test('encrypted roundtrip and rejection of tampering, wrong key and truncation',async()=>{const dir=await mkdtemp(join(tmpdir(),'barber-drill-'));try{const path=join(dir,'archive');const key=randomBytes(32);const plain=Buffer.from('synthetic test data');const meta=await writeEncryptedArchive(Readable.from([plain]),path,key);const chunks=[];await decryptArchive(path,key,new Writable({write(c,e,cb){chunks.push(c);cb();}}),meta.sha256);assert.deepEqual(Buffer.concat(chunks),plain);await assert.rejects(decryptArchive(path,randomBytes(32),discard(),meta.sha256));const bytes=await readFile(path);bytes[22]^=1;await writeFile(path,bytes);await assert.rejects(decryptArchive(path,key,discard(),meta.sha256),/BACKUP_CHECKSUM_MISMATCH/);await assert.rejects(decryptArchive(path,key,discard()));await writeFile(path,bytes.subarray(0,12));await assert.rejects(decryptArchive(path,key,discard()),/BACKUP_ARCHIVE_INVALID/);}finally{await rm(dir,{recursive:true,force:true});}});

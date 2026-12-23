@@ -1,0 +1,51 @@
+? Verifying lockfile against supply-chain policies (622 entries)...
+Packages are hard linked from the content-addressable store to the virtual store.
+  Content-addressable store is at: /workspace/.pnpm-store/v11
+  Virtual store is at:             node_modules/.pnpm
+✓ Lockfile passes supply-chain policies (622 entries in 15.5s)
+Lockfile is up to date, resolution step is skipped
+Packages: +453
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 453, reused 453, downloaded 0, added 453, done
+.../esbuild@0.25.12/node_modules/esbuild postinstall$ node install.js
+.../esbuild@0.28.2/node_modules/esbuild postinstall$ node install.js
+.../esbuild@0.18.20/node_modules/esbuild postinstall$ node install.js
+.../esbuild@0.18.20/node_modules/esbuild postinstall: Done
+.../esbuild@0.28.2/node_modules/esbuild postinstall: Done
+.../esbuild@0.25.12/node_modules/esbuild postinstall: Done
+
+dependencies:
++ drizzle-orm 0.45.4
++ jose 6.3.1
++ lucide-react 0.511.0
++ next 15.5.31
++ otpauth 9.6.0
++ pg 8.23.1
++ qrcode 1.5.4
++ react 19.3.1
++ react-dom 19.3.1
++ web-push 4.0.0
++ zod 4.6.7
+
+devDependencies:
++ @eslint/eslintrc 3.3.7
++ @playwright/test 1.66.1
++ @tailwindcss/postcss 4.3.5
++ @testing-library/jest-dom 6.9.1
++ @testing-library/react 16.3.3
++ @types/node 22.20.8
++ @types/pg 8.23.1
++ @types/qrcode 1.5.6
++ @types/react 19.3.4
++ @types/react-dom 19.3.0
++ @types/web-push 3.6.4
++ drizzle-kit 0.31.11
++ eslint 9.39.5
++ eslint-config-next 15.5.31
++ prettier 3.10.3
++ tailwindcss 4.3.5
++ tsx 4.23.16
++ typescript 5.9.3
++ vitest 4.1.12
+
+Done in 17s using pnpm v12.21.0

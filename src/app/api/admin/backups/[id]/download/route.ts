@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { auditLogs, saasBackupSnapshots } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
-import { createR2DownloadUrl, r2DownloadConfig, r2DownloadsEnabled } from "@/modules/backup/r2";
+import { createR2DownloadUrl, r2DownloadConfig, r2DownloadsEnabled, r2ObjectAvailable } from "@/modules/backup/r2";
 
 const idSchema = z.string().uuid();
 
@@ -28,6 +28,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     status: saasBackupSnapshots.status,
     archiveFormat: saasBackupSnapshots.archiveFormat,
     checksumSha256: saasBackupSnapshots.checksumSha256,
+    archiveBytes: saasBackupSnapshots.archiveBytes,
     finishedAt: saasBackupSnapshots.finishedAt,
   }).from(saasBackupSnapshots).where(eq(saasBackupSnapshots.id, id)).limit(1);
 
@@ -39,9 +40,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   const objectKey = `production/daily/${backup.id}.pgdump.enc`;
+  const storage = r2DownloadConfig();
+  try {
+    if (!backup.archiveBytes || !await r2ObjectAvailable(storage, objectKey, Number(backup.archiveBytes))) {
+      return NextResponse.json({ error: "El archivo ya no está disponible en almacenamiento externo" }, { status: 404 });
+    }
+  } catch {
+    return NextResponse.json({ error: "No se pudo verificar el almacenamiento externo" }, { status: 503 });
+  }
   const expiresInSeconds = 300;
   const filename = `barbertheus-platform-backup-${backup.id}.pgdump.enc`;
-  const url = createR2DownloadUrl(r2DownloadConfig(), objectKey, expiresInSeconds, new Date(), filename);
+  const url = createR2DownloadUrl(storage, objectKey, expiresInSeconds, new Date(), filename);
   await db.insert(auditLogs).values({
     actorUserId: auth.session.sub,
     action: "STAFF_BACKUP_TEMPORARY_DOWNLOAD_ISSUED",

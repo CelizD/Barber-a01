@@ -1,4 +1,6 @@
 # F02.08 — Backup and recovery
+
+**Local F04.21 successor (not certified):** see [F04.21 recovery](ROADMAP_V3_F04_21_BACKUP_RECOVERY.md) for source-independent manifests, retention states and explicit schedule gates. The earlier procedure below describes historical implementation, not the new restore command.
 Implementation in progress on feature/f02-08-r2-backups. Do not enable production worker flags or schedule production runs until the acceptance gates below pass and an explicit release is approved.
 
 ## Scope and setup
