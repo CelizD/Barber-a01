@@ -56,7 +56,7 @@ async function main() {
           verifiedAt: new Date().toISOString(),
           targetDatabase: targetEnv.PGDATABASE,
           result: "RESTORE_VERIFIED",
-        }, null, 2) + "\\n", { flag: "wx", mode: 0o600 });
+        }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
         console.log("Restauración aislada verificada; evidencia guardada localmente.");
       } finally { await drill.end(); }
       return;
