@@ -23,7 +23,7 @@ jobs:
       BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
       BACKUP_DIRECTORY: /tmp/barbertheus-backups
       BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
-      BACKUP_TLS_CA_FILE: /tmp/supabase-ca.pem
+      BACKUP_TLS_CA_FILE: ''
       BACKUP_RETENTION_DAYS: "30"
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_BUCKET: barbertheus-backups
@@ -64,11 +64,9 @@ jobs:
         run: |
           install -d -m 700 "$BACKUP_DIRECTORY"
           if [ -n "$SUPABASE_CA_PEM" ]; then
-            printf '%s' "$SUPABASE_CA_PEM" > "$BACKUP_TLS_CA_FILE"
-            chmod 600 "$BACKUP_TLS_CA_FILE"
-          else
-            rm -f "$BACKUP_TLS_CA_FILE"
-            unset BACKUP_TLS_CA_FILE
+            echo "BACKUP_TLS_CA_FILE=$RUNNER_TEMP/supabase-ca.pem" >> "$GITHUB_ENV"
+            printf '%s' "$SUPABASE_CA_PEM" > "$RUNNER_TEMP/supabase-ca.pem"
+            chmod 600 "$RUNNER_TEMP/supabase-ca.pem"
           fi
 
       - name: Enqueue and execute one backup
