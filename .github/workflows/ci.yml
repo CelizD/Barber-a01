@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/f02-08-r2-backups]
   pull_request:
     branches: [main]
 
