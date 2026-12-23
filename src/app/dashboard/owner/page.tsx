@@ -91,7 +91,7 @@ export default async function OwnerDashboardPage() {
     listTenantReviews(tenant.id),
     getCurrentShiftSummary(tenant.id),
     listRecentPosSales(tenant.id),
-    getPayrollReport({ tenantId: tenant.id, period: "month" }),
+    getPayrollReport({ tenantId: tenant.id, period: "month", pendingOnly: true }),
     listRecentPayouts(tenant.id),
     listInventory(tenant.id),
     getMarketingOverview(tenant.id),

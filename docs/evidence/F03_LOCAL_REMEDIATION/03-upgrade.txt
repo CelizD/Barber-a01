@@ -1,0 +1,1 @@
+Upgrade 55→56: invalid historical data rejected; all DDL rolled back; invalid row preserved; synthetic repair followed by clean upgrade accepted.

@@ -1,0 +1,9 @@
+
+ RUN  v4.1.12 /workspace/scratch/a635cb4c825d/barber-repo
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  16:33:43
+   Duration  3.86s (transform 101ms, setup 0ms, import 188ms, tests 3.18s, environment 0ms)
+

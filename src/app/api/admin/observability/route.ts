@@ -4,7 +4,8 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { getRuntimeSnapshot } from "@/lib/observability/runtime";
 import { probeDatabase } from "@/lib/observability/health";
 import { z } from "zod";
-import { db } from "@/db";
+import { db, pool } from "@/db";
+import { readContinuity } from "@/lib/observability/continuity";
 import { latestCronRuns } from "@/lib/cron/store";
 import {
   authLoginAttempts,
@@ -35,7 +36,7 @@ async function handleGET() {
 
   const dbLatencyMs = await probeDatabase();
   const now = new Date();
-  const [events, webhooks, lockouts, sessions, subs, cronRuns, alertCount, webhookCount] = await Promise.all([
+  const [events, webhooks, lockouts, sessions, subs, cronRuns, alertCount, webhookCount, continuity] = await Promise.all([
     db.select({
       id: saasSystemEvents.id, category: saasSystemEvents.category, severity: saasSystemEvents.severity,
       source: saasSystemEvents.source, message: saasSystemEvents.message, status: saasSystemEvents.status,
@@ -62,6 +63,7 @@ async function handleGET() {
     latestCronRuns(),
     db.select({ count: sql<number>`count(*)::int` }).from(saasSystemEvents).where(eq(saasSystemEvents.status, "OPEN")),
     db.select({ count: sql<number>`count(*)::int` }).from(paymentWebhookEvents),
+    readContinuity(pool).catch(() => null),
   ]);
 
   const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
@@ -97,6 +99,7 @@ async function handleGET() {
     },
     scope: sessionScopeKey(auth.session),
     runtime: getRuntimeSnapshot(),
+    continuity,
     churnRisks,
     cronRuns,
     recentWebhooks: webhooks.slice(0, 10).map((w) => ({

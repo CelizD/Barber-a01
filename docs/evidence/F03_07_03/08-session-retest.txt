@@ -1,0 +1,7 @@
+Running 3 tests using 1 worker
+  ✓  1 [chromium] › tests/e2e/session-security.spec.ts:6:1 › another device replaces the old session, reconnect removes stale dashboard, and mobile device controls revoke current session (3.0s)
+  ✓  2 [chromium] › tests/e2e/session-security.spec.ts:6:1 › another device replaces the old session, reconnect removes stale dashboard, and mobile device controls revoke current session (3.0s)
+  ✓  3 [chromium] › tests/e2e/session-security.spec.ts:6:1 › another device replaces the old session, reconnect removes stale dashboard, and mobile device controls revoke current session (2.1s)
+  3 passed (15.6s)
+
+Targeted repeat exit 0; 3 repeats without retries.

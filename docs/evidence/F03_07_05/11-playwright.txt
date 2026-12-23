@@ -1,0 +1,28 @@
+Running 21 tests using 1 worker
+  ✓   1 [chromium] › tests/e2e/account-security.spec.ts:4:1 › current JWT alone cannot authenticate; browser recognition and forget are visible and scoped (2.9s)
+  ✓   2 [chromium] › tests/e2e/commercial-plans.spec.ts:3:1 › commercial landing and registration show approved quotas, prices and locked premium modules (1.3s)
+  ✓   3 [chromium] › tests/e2e/commercial-plans.spec.ts:19:1 › owner sees commercial consumption and feature availability (1.5s)
+  ✓   4 [chromium] › tests/e2e/commercial-plans.spec.ts:31:1 › Starter owner sees locked reports and retains access to agenda (1.2s)
+  ✓   5 [chromium] › tests/e2e/continuity-panel.spec.ts:4:1 › continuity panel requires Staff MFA and exposes only aggregate signals (1.4s)
+  ✓   6 [chromium] › tests/e2e/dashboard-navigation.spec.ts:14:1 › owner dashboard desktop search and accessible responsive drawer (2.6s)
+  ✓   7 [chromium] › tests/e2e/dashboard-navigation.spec.ts:61:1 › staff overview defers financial modules and requests until explicit navigation and interaction (1.7s)
+  ✓   8 [chromium] › tests/e2e/dashboard-navigation.spec.ts:92:1 › barber modules keep agenda as default and separate earnings and availability (629ms)
+F02.07 panel /dashboard/owner {"readyMs":489,"htmlBytes":52936,"resourceCount":25,"transferBytes":215735,"scriptTransferBytes":163965}
+F02.07 panel /dashboard/reception {"readyMs":387,"htmlBytes":32191,"resourceCount":20,"transferBytes":211645,"scriptTransferBytes":163064}
+F02.07 panel /dashboard/barber {"readyMs":462,"htmlBytes":22937,"resourceCount":11,"transferBytes":171672,"scriptTransferBytes":127749}
+F02.07 panel /dashboard/client {"readyMs":562,"htmlBytes":22982,"resourceCount":11,"transferBytes":178055,"scriptTransferBytes":134132}
+F02.07 panel /dashboard/admin {"readyMs":1076,"htmlBytes":38221,"resourceCount":15,"transferBytes":328159,"scriptTransferBytes":158507}
+  ✓   9 [chromium] › tests/e2e/integrated-panels.spec.ts:27:1 › owner creates restricted reception account; five roles operate with scoped access (6.0s)
+  ✓  10 [chromium] › tests/e2e/integrated-panels.spec.ts:100:1 › public availability responds under concurrent read load without exposing private fields (1.9s)
+  ✓  11 [chromium] › tests/e2e/notifications-recovery.spec.ts:7:1 › notification delivered after offline period, read survives reload, mobile dialog accessible (2.0s)
+  ✓  12 [chromium] › tests/e2e/pos-cash-register.spec.ts:3:1 › owner cash register uses exact change and prevents short cash (3.6s)
+  ✓  13 [chromium] › tests/e2e/security-hardening.spec.ts:3:1 › protected API routes deny anonymous visitors (210ms)
+  ✓  14 [chromium] › tests/e2e/security-hardening.spec.ts:10:1 › cookie-authenticated browser mutations reject other origins and logout invalidates the signed cookie (1.9s)
+  ✓  15 [chromium] › tests/e2e/session-security.spec.ts:6:1 › another device replaces the old session, reconnect removes stale dashboard, and mobile device controls revoke current session (4.4s)
+  ✓  16 [chromium] › tests/e2e/smoke.spec.ts:4:3 › Vorantheus Barber SaaS — E2E Smoke Flows › health endpoint reports connected PostgreSQL (33ms)
+  ✓  17 [chromium] › tests/e2e/smoke.spec.ts:12:3 › Vorantheus Barber SaaS — E2E Smoke Flows › landing page renders with zero console errors (537ms)
+  ✓  18 [chromium] › tests/e2e/smoke.spec.ts:24:3 › Vorantheus Barber SaaS — E2E Smoke Flows › 24/7 public booking storefront loads services, barbers, and live slots (813ms)
+  ✓  19 [chromium] › tests/e2e/smoke.spec.ts:34:3 › Vorantheus Barber SaaS — E2E Smoke Flows › owner can log in and navigate to /dashboard/owner (2.3s)
+  ✓  20 [chromium] › tests/e2e/staff-schema-rollout.spec.ts:4:1 › authenticated Staff dashboard remains accessible during billing schema rollout (1.4s)
+  ✓  21 [chromium] › tests/e2e/support-live.spec.ts:10:1 › support ticket, incoming messages and alerts sync between two authenticated sessions (33.4s)
+  21 passed (1.3m)

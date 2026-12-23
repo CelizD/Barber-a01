@@ -29,27 +29,45 @@ export function PayrollPanel({ currency, locale, initialRows, initialPayouts }: 
   const [payouts, setPayouts] = useState(initialPayouts);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+
   async function loadPeriod(nextPeriod: PayrollPeriod) {
-    setPeriod(nextPeriod);
-    const res = await fetch(`/api/payroll?period=${nextPeriod}`);
-    if (res.ok) {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/payroll?period=${nextPeriod}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("REPORT_UNAVAILABLE");
       const data = await res.json();
+      setPeriod(nextPeriod);
       setRows(data.report?.rows ?? []);
       setPayouts(data.payouts ?? []);
-    }
+    } catch {
+      setRows([]);
+      setFeedback("No se pudo actualizar el reporte. Intenta nuevamente.");
+    } finally { setLoading(false); }
   }
 
-  async function handlePayBarber(barberId: string, name: string) {
-    setFeedback(null);
-    const res = await fetch("/api/payroll", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ barberId, period }),
-    });
-    if (res.ok) {
-      setFeedback(`Liquidación registrada para ${name}.`);
+  async function handlePayBarber(row: BarberPayrollRow) {
+    if (busy || loading || !row.payoutStart || !row.payoutEnd) return;
+    setBusy(true);
+    try {
+      setFeedback(null);
+      const res = await fetch("/api/payroll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barberId: row.barberId, period, expectedStart: row.payoutStart,
+          expectedEnd: row.payoutEnd, expectedAmountCents: row.totalPayoutCents }),
+      });
+      if (res.ok) setFeedback(`Liquidación registrada para ${row.displayName}.`);
+      else {
+        const data = await res.json().catch(() => ({}));
+        setFeedback(data.error ?? "No se registró la liquidación.");
+      }
       await loadPeriod(period);
-    }
+    } catch {
+      setRows([]);
+      setFeedback("No se pudo confirmar la liquidación. Actualiza antes de reintentar.");
+    } finally { setBusy(false); }
   }
 
   return (
@@ -62,11 +80,12 @@ export function PayrollPanel({ currency, locale, initialRows, initialPayouts }: 
               Comisiones y Reparto de Propinas
             </h2>
             <p className="text-xs text-[#a19d94]">
-              Cálculo automático sobre ventas pagadas por barbero y periodo.
+              Pendientes desde la última liquidación; el período elegido aplica al primer pago.
             </p>
           </div>
           <select
             value={period}
+            disabled={busy || loading}
             onChange={(e) => loadPeriod(e.target.value as PayrollPeriod)}
             className="input-dark rounded-md px-3 py-1.5 text-xs"
           >
@@ -74,6 +93,7 @@ export function PayrollPanel({ currency, locale, initialRows, initialPayouts }: 
             <option value="month">Último mes</option>
             <option value="all">Histórico</option>
           </select>
+          <button type="button" className="input-dark rounded-md px-3 py-1.5 text-xs" disabled={busy || loading} onClick={() => loadPeriod(period)}>Actualizar</button>
         </div>
 
         {feedback && (
@@ -99,7 +119,7 @@ export function PayrollPanel({ currency, locale, initialRows, initialPayouts }: 
             <tbody className="divide-y divide-white/[0.06]">
               {rows.map((r) => (
                 <tr key={r.barberId}>
-                  <td className="py-3 px-3 font-medium text-[#f4f1ea]">{r.displayName}</td>
+                  <td className="py-3 px-3 font-medium text-[#f4f1ea]">{r.displayName}{r.payoutStart && r.payoutEnd && <div className="text-xs text-[#a19d94]">{new Date(r.payoutStart).toLocaleDateString(locale)} – {new Date(r.payoutEnd).toLocaleDateString(locale)}</div>}</td>
                   <td className="py-3 px-3 text-xs text-[#a19d94]">{r.commissionRate}%</td>
                   <td className="py-3 px-3">{r.salesCount}</td>
                   <td className="py-3 px-3">
@@ -117,8 +137,8 @@ export function PayrollPanel({ currency, locale, initialRows, initialPayouts }: 
                   <td className="py-3 px-3">
                     <button
                       type="button"
-                      disabled={r.totalPayoutCents <= 0}
-                      onClick={() => handlePayBarber(r.barberId, r.displayName)}
+                      disabled={busy || loading || r.totalPayoutCents <= 0 || !r.payoutStart || !r.payoutEnd}
+                      onClick={() => handlePayBarber(r)}
                       className="btn-gold px-3 py-1.5 rounded text-xs"
                     >
                       Liquidar

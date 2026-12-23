@@ -1,0 +1,11 @@
+PARSE OK scripts/db-backup.ts
+PARSE OK src/modules/backup/archive.ts
+PARSE OK src/modules/backup/manifest.ts
+PARSE OK src/modules/backup/r2.ts
+PARSE OK src/app/api/admin/backups/[id]/download/route.ts
+PARSE OK tests/backup-jobs.test.ts
+PARSE OK tests/backup-recovery.integration.test.ts
+60 migrations consecutive; SQL not executed
+(node:116) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:116) ExperimentalWarning: VM Modules is an experimental feature and might change at any time

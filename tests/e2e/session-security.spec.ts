@@ -35,7 +35,13 @@ test("another device replaces the old session, reconnect removes stale dashboard
 
     await first.setOffline(false);
     await page.bringToFront();
-    await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+    // A real online event may already have triggered the expected redirect.
+    // The URL and revoked-cookie assertions below remain mandatory.
+    try {
+      await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("Execution context was destroyed")) throw error;
+    }
     await expect(page).toHaveURL(/\/login\?reason=session-ended/, {timeout:15000});
     await expect(page.getByText("Tu sesión terminó o fue reemplazada.", {exact:false})).toBeVisible();
     expect((await (await first.request.get("/api/auth/me")).json()).authenticated).toBe(false);

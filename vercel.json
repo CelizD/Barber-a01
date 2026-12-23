@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "git": {
+    "deploymentEnabled": {
+      "main": false,
+      "feature/f02-08-r2-backups": false
+    }
+  },
   "schedules": {
     "reminders": {
       "path": "/api/cron/reminders",

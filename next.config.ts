@@ -17,6 +17,11 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Camera is needed only in the authenticated owner POS document.
+        source: "/dashboard/owner",
+        headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" }],
+      },
+      {
         source: "/api/:path*",
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       },

@@ -6,6 +6,8 @@ import { tenants, users, userSessions, revokedSessions, saasSupportTickets, saas
 import { signSessionToken, verifySessionToken, type SessionPayload } from "@/lib/auth/jwt";
 import { recordUserSession, isSessionRevoked, isImpersonationCurrent, revokeSessionToken } from "@/lib/auth/session";
 import { hasStaffPermission, permissionForStaffReport, resolveStaffRole } from "@/lib/security/staff-permissions";
+import { GET as getOwnerLoyalty } from "@/app/api/marketing/loyalty/analytics/route";
+import { GET as getStaffLoyalty } from "@/app/api/admin/loyalty/route";
 import { GET as getBilling } from "@/app/api/admin/billing/route";
 import { PATCH as patchSettings } from "@/app/api/admin/settings/route";
 import { PATCH as patchTenant } from "@/app/api/admin/tenants/[id]/route";
@@ -181,6 +183,8 @@ describe("F01.02 explicit Staff permissions and tenant isolation", () => {
     expect(isSupportMutationBlocked(issued!, "GET", "/dashboard/owner")).toBe(false);
     expect(isSupportMutationBlocked(support.token, "POST", "/api/admin/tickets")).toBe(false);
     cookie.value = issued!; cookie.proof = exchanged.cookies.get("vorantheus_session_proof")!.value;
+    expect((await getOwnerLoyalty(new Request(saasOrigin + "/api/marketing/loyalty/analytics?format=csv"))).status).toBe(403);
+    expect((await getStaffLoyalty(new Request(saasOrigin + "/api/admin/loyalty"))).status).toBe(403);
     expect((await endSupport(supportRequest(saasOrigin, staffOrigin))).status).toBe(403);
     const end = await endSupport(supportRequest(saasOrigin, saasOrigin));
     expect(end.status).toBe(200);

@@ -1,0 +1,2 @@
+# F04.08 - Agenda y reservaciones
+Validacion estricta de fechas calendario, horas HH:MM, pasos y duraciones enteros positivos, e intervalos de cita validos. Siete aserciones Node sobre la seccion pura compilada con TypeScript aprobadas. Cuatro casos Vitest agregados, no ejecutados. Pendiente: dependencias, PostgreSQL, concurrencia, DST, navegador, QR/NFC, pagos y lista de espera. No se modifica produccion. No constituye certificacion integral.

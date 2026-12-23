@@ -1,0 +1,111 @@
+✔ accepts a structurally consistent tenant export in preflight-only mode (10.860963ms)
+✔ rejects missing cross-record references (0.776306ms)
+✔ rejects camelCase and snake_case credential-like fields (0.695726ms)
+✔ rejects duplicate identifiers (0.404565ms)
+✔ rejects unrecognized collections rather than silently importing them (0.254847ms)
+✔ rejects missing product references on sale items (0.325553ms)
+(node:14) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/lib/security/db-ssl.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ actual DB TLS helper verifies Supabase certificate by default (4.808396ms)
+✔ actual backup libpq config enforces verify-full remotely and rejects transaction pooler (1.403713ms)
+✔ actual encrypted archive: byte roundtrip, checksum, tamper, wrong key and nonoverwrite (182.91389ms)
+✔ distinct synthetic hosted snapshots pass without exposing values (18.054414ms)
+✔ blocks missing direct URL (3.021504ms)
+✔ blocks TLS disabled (0.494063ms)
+✔ blocks unsafe sslmode (2.747171ms)
+✔ blocks ambiguous sslmode (0.348012ms)
+✔ blocks override host (7.60388ms)
+✔ blocks direct transaction pooling (0.471028ms)
+✔ blocks known demo secret (6.316825ms)
+✔ blocks demo seed flag (0.515343ms)
+✔ blocks live payments (0.527995ms)
+✔ blocks worker credentials (0.2716ms)
+✔ blocks public secret (2.148915ms)
+✔ blocks insecure cookie (0.278465ms)
+✔ blocks incorrect host (0.221401ms)
+✔ detects shared DB despite different pooler ports (5.505112ms)
+✔ detects shared purpose and cross-environment secrets (0.504443ms)
+✔ detects shared hosts across environments (0.456267ms)
+✔ local PSQL receives only sanitized loopback environment (0.396103ms)
+✔ local guard rejects ["INFRA_AUDIT_CONFIRM"] (0.256684ms)
+✔ local guard rejects ["NODE_ENV"] (0.040791ms)
+✔ local guard rejects ["VERCEL_ENV"] (0.028968ms)
+✔ local guard rejects ["PAYMENTS_MODE"] (0.037769ms)
+✔ local guard rejects ["DATABASE_URL"] (2.512691ms)
+✔ local guard rejects ["DATABASE_URL"] (0.162909ms)
+✔ local guard rejects ["DATABASE_URL"] (0.084327ms)
+✔ local guard rejects ["DATABASE_URL"] (0.038356ms)
+✔ manifest rejects missing, unknown and duplicate migration names (0.310523ms)
+✔ clean catalog remains REVIEW for metadata and TLS (0.231148ms)
+✔ catalog flags grants, RLS, stale backup, demo accounts and absent role (0.125853ms)
+✔ catalog rejects malformed data and mismatched DB identity/version/read-only (3.784701ms)
+(node:26) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/backup/r2.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ protect two confirmed archives; unknown newer objects do not replace them (31.655163ms)
+✔ one completed backup blocks all deletion (3.552982ms)
+✔ checksum mismatch blocks deletion (4.069366ms)
+✔ repeated pagination token fails before deletion (2.129414ms)
+✔ malformed metadata fails closed (1.511432ms)
+✔ missing list flag and duplicate keys fail closed (1.658131ms)
+✔ retention below 30 days rejected without network (0.545276ms)
+✔ Staff signing requires separate read credentials (1.54829ms)
+(node:28) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/backup/archive.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ accept disposable local target (1.908132ms)
+✔ reject remote, ordinary and same-name targets (1.436065ms)
+✔ encrypted roundtrip and rejection of tampering, wrong key and truncation (88.732972ms)
+(node:33) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/payroll/window.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ first payout respects chosen lookback (3.909695ms)
+✔ next payout is consecutive despite changing report filter (0.482994ms)
+✔ replayed or backward cutoff cannot create a window (0.307202ms)
+✔ historical earnings window remains unchanged (0.439799ms)
+(node:44) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/pos/cash.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ cash discrepancy and bounds (1.652121ms)
+✔ recovery format abcd-2345 (0.313638ms)
+✔ recovery format  ABCD2345  (0.589199ms)
+✔ recovery format ABCD--2345 (0.142446ms)
+✔ recovery format ABCD23456 (0.119672ms)
+✔ recovery format ABCI2345 (0.101487ms)
+✔ recovery format ABCD2340 (0.104249ms)
+✔ recovery format  (0.060673ms)
+✔ email HTML escaping (0.360972ms)
+✔ email subject safety (0.318367ms)
+✔ support input  (0.228613ms)
+✔ support input https://example.com/a (0.109784ms)
+✔ support input http://example.com (0.173761ms)
+✔ support input javascript:alert(1) (0.069183ms)
+✔ support input https://a:b@example.com (0.357237ms)
+✔ support input not-url (0.095055ms)
+✔ support input https://example.com/a b (0.026779ms)
+✔ stripe TEST gated (0.53783ms)
+✔ read-only R2 configuration rejects worker credential reuse (0.836418ms)
+(node:51) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/backup/manifest.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ authenticated manifest and local archive recover without source DB access (32.075212ms)
+✔ R2 archive transfer streams and verifies, rejects corruption and never overwrites (63.241265ms)
+✔ missing objects and inaccessible storage are not reported available (2.468998ms)
+✔ retention verifies both manifests before deletion and records intent before removing archive (5.714326ms)
+✔ independent R2 recovery roundtrip with authenticated manifest and empty local cache (10.776983ms)
+✔ a failed delete leaves durable pending intent and does not declare expiration (2.932071ms)
+ℹ tests 79
+ℹ suites 0
+ℹ pass 79
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1066.765363

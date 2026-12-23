@@ -10,3 +10,31 @@ Trabajo local; requiere migraciones 0030–0034 en orden. No ejecutar SQL remota
 - Historial por barbería con cliente, personal, beneficio, puntos, descuento, venta y estado/reembolso. Acceso OWNER/RECEPTIONIST sin suplantación. Paginado de 25 (hasta 201 páginas). Se mantiene el registro histórico aun si la venta se reembolsa; no se reactiva el token. La tabla tiene RLS, revocación de acceso directo, unicidad doble y verificación diferida del cobro. No almacena QR ni su hash. El nombre del beneficio queda congelado al canjear; los registros anteriores que pueden reconstruirse desde códigos usados se importan con el nombre de catálogo al migrar y se etiquetan como históricos. Las eliminaciones administrativas de tenant siguen la política de borrado de datos existente.
 - Los códigos de recompensa conservan el flujo de puntos y reversiones F01.06B/C. El QR se valida nuevamente en el servidor incluso si el navegador tiene el reloj alterado. El POS conserva su propia solicitud pendiente de sesión para reintentos; el historial no contiene el QR.
 - Pruebas: token expirado, usuario distinto, tenant distinto, concurrencia, idempotencia, total incorrecto, efectivo insuficiente, historial inmutable, reembolso y formatos QR. Pendiente prueba de cámara/lector físico con hardware real.
+
+## Refuerzo local — F04 (22 de diciembre de 2026)
+
+Se conserva el diseño y las migraciones existentes (0030–0034; base acumulada hasta 0056).
+No se redefine el programa de fidelidad ni se habilitan proveedores externos.
+
+- Cámara: cerrar de forma determinista al detectar QR, cancelar, cambiar de pestaña, bloquear
+  el lector o desmontar el componente. Cada captura conserva su propio elemento de vídeo;
+  si el permiso llega tarde se liberan las pistas sin reabrir el visor. El cierre es idempotente.
+- Cotización: requiere cliente o cita seleccionada y subtotal positivo. No se habilita con
+  anticipos, código de gift card/paquete o enlace de pago. Cambios de cliente/cita, subtotal,
+  propina, productos, método, código o cupón invalidan la cotización. Una respuesta HTTP
+  anterior no puede restaurarla, incluso si se vuelve a seleccionar el importe anterior.
+  Comprobación de tiempo adicional al iniciar un cobro; el servidor mantiene la autoridad
+  sobre el vencimiento. Un reintento de cobro ya registrado no se bloquea por esa expiración.
+- Pruebas Playwright: detector y cámara simulados; validación de formatos y permisos;
+  cotización simulada para transiciones del navegador; escenario real contra API y PostgreSQL
+  con una recompensa sintética, pérdida de respuesta deliberada, recarga, reintento con
+  la misma solicitud y consultas de historial/aislamiento. No usar hardware ni dinero real.
+- Fixture: `DEMO_SEED_CONFIRM=DISPOSABLE_LOCAL_DATABASE node --import tsx scripts/seed-f04-e2e.ts`
+  después de las cinco semillas estándar en una BD desechable local recién migrada, con
+  `NODE_ENV=test`, sandbox de notificaciones y pagos, y URL explícita de PostgreSQL local.
+  No ejecutar en bases con datos reales. La CI propuesta prepara una base separada de la
+  regresión general; no se ha ejecutado remotamente.
+
+La cámara y lector USB/Bluetooth físicos, prueba móvil en dispositivos reales, TLS y
+proveedores de producción continúan pendientes. La simulación de APIs de cámara no
+acredita compatibilidad con un modelo de dispositivo ni lectura óptica de códigos.

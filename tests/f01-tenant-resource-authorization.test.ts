@@ -54,7 +54,7 @@ describe("F01.03 object-level authorization and tenant integrity", () => {
   let a: Shop, b: Shop;
   let owner: Awaited<ReturnType<typeof user>>, staff: Awaited<ReturnType<typeof user>>, first: Awaited<ReturnType<typeof user>>, second: Awaited<ReturnType<typeof user>>, orphan: Awaited<ReturnType<typeof user>>, external: Awaited<ReturnType<typeof user>>, reception: Awaited<ReturnType<typeof user>>;
   let firstBarber: Awaited<ReturnType<typeof barber>>, secondBarber: Awaited<ReturnType<typeof barber>>, externalBarber: Awaited<ReturnType<typeof barber>>;
-  let own: Awaited<ReturnType<typeof appointment>>, peer: Awaited<ReturnType<typeof appointment>>, outside: Awaited<ReturnType<typeof appointment>>, invalid: Awaited<ReturnType<typeof appointment>>;
+  let own: Awaited<ReturnType<typeof appointment>>, peer: Awaited<ReturnType<typeof appointment>>, outside: Awaited<ReturnType<typeof appointment>>;
 
   beforeAll(async () => {
     a = await shop(); b = await shop();
@@ -62,7 +62,6 @@ describe("F01.03 object-level authorization and tenant integrity", () => {
     first = await user(a.id, "BARBER"); second = await user(a.id, "BARBER"); orphan = await user(a.id, "BARBER"); external = await user(b.id, "BARBER"); reception = await user(a.id, "RECEPTIONIST");
     firstBarber = await barber(a, first.id); secondBarber = await barber(a, second.id); externalBarber = await barber(b, external.id);
     own = await appointment(a, firstBarber.id); peer = await appointment(a, secondBarber.id); outside = await appointment(b, externalBarber.id);
-    invalid = await appointment(a, firstBarber.id, b.client.id, 2);
     await db.insert(barberSchedules).values({ tenantId: a.id, barberId: firstBarber.id, dayOfWeek: 1, startTime: "09:00", endTime: "18:00" });
     await db.insert(posSales).values([
       { tenantId: a.id, barberId: firstBarber.id, paymentMethod: "CASH", totalCents: 10000, serviceSubtotalCents: 10000, commissionCents: 4000 },
@@ -103,9 +102,11 @@ describe("F01.03 object-level authorization and tenant integrity", () => {
     expect(foreign.status).toBe("CONFIRMED");
   });
 
-  it("does not update a foreign client through an inconsistent appointment reference", async () => {
+  it("rejects a cross-tenant client reference and cannot update a foreign appointment", async () => {
+    await expect(appointment(a, firstBarber.id, b.client.id, 2))
+      .rejects.toMatchObject({cause:{code:"23503",constraint:"appointments_tenant_client_fk"}});
     cookie.value = owner.token;
-    const res = await patchAppointment(request("PATCH", { status: "COMPLETED" }), context(invalid.id));
+    const res = await patchAppointment(request("PATCH", { status: "COMPLETED" }), context(outside.id));
     expect(res.status).toBe(404);
     const [client] = await db.select().from(clients).where(eq(clients.id, b.client.id));
     expect(client.visitsCount).toBe(0);

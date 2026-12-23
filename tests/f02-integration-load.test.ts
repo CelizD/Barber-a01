@@ -22,10 +22,10 @@ async function fixture() {
   return { tenant, workers, service };
 }
 describe("F02.07 real PostgreSQL concurrency and aggregate integrity", () => {
-  it("one winner and eleven conflicts for 12 parallel requests; losing CRM inserts roll back", async () => {
+  it("one winner and twenty-three conflicts for 24 parallel requests; losing CRM inserts roll back", async () => {
     const { tenant, workers, service } = await fixture();
     const slot = "2027-08-03T17:00:00.000Z";
-    const attempts = Array.from({length:12}, (_,i) => {
+    const attempts = Array.from({length:24}, (_,i) => {
       const phone = "+5255000710" + String(i).padStart(2,"0");
       phones.push(phone);
       return createPublicBooking({tenantSlug:tenant.slug, barberId:workers[0].id, serviceId:service.id, startsAtIso:slot,clientName:"Carga concurrente",clientPhone:phone});
@@ -34,12 +34,13 @@ describe("F02.07 real PostgreSQL concurrency and aggregate integrity", () => {
     const results = await Promise.allSettled(attempts);
     for (const r of results) if (r.status === "fulfilled") created.push(r.value.appointment.id);
     expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
+    expect(results.filter(r=>r.status==="rejected")).toHaveLength(23);
     for (const r of results) if (r.status==="rejected") expect(r.reason).toBeInstanceOf(BookingConflictError);
     const rows = await db.select().from(appointments).where(and(eq(appointments.barberId,workers[0].id),eq(appointments.startsAt,new Date(slot))));
     expect(rows).toHaveLength(1);
     const contactRows = await db.select().from(clients).where(and(eq(clients.tenantId,tenant.id),inArray(clients.phone,phones)));
     expect(contactRows).toHaveLength(1);
-    console.info("F02.07 12 concurrent bookings ms:",Math.round(performance.now()-start));
+    console.info("F02.07 24 concurrent bookings ms:",Math.round(performance.now()-start));
   });
   it("independent barbers can accept simultaneous bookings and a boundary block does not overlap", async () => {
     const { tenant, workers, service } = await fixture();

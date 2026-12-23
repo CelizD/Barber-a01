@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {cashCloseDiscrepancy as cash} from '../../src/modules/pos/cash.ts';
+import {normalizeRecoveryCode as code} from '../../src/lib/auth/recovery-code-format.ts';
+import {escapeEmailHtml as esc,safeEmailSubject as subject} from '../../src/lib/integrations/email-safety.ts';
+import {isSafeSupportAttachment as attachment} from '../../src/lib/support/input.ts';
+import {stripeBillingEnabled as stripe} from '../../src/modules/billing/stripe-policy.ts';
+import {r2DownloadConfig} from '../../src/modules/backup/r2.ts';
+test('cash discrepancy and bounds',()=>{assert.equal(cash(1000,1200,-200),0);assert.throws(()=>cash(2147483647,0,-1));assert.throws(()=>cash(0,2147483648,0));});
+for(const [a,b] of [["abcd-2345","ABCD2345"],[" ABCD2345 ","ABCD2345"],["ABCD--2345",null],["ABCD23456",null],["ABCI2345",null],["ABCD2340",null],["",null]])test('recovery format '+a,()=>assert.equal(code(a),b));
+test('email HTML escaping',()=>{assert.equal(esc('<img src="x">'),'&lt;img src=&quot;x&quot;&gt;');assert.equal(esc("A&B's"),'A&amp;B&#39;s');assert.equal(esc('Tu cita está lista'),'Tu cita está lista');});
+test('email subject safety',()=>assert.equal(subject('Hola\r\nBcc:\u0000x'),'Hola  Bcc: x'));
+for(const [a,b] of [["",true],["https://example.com/a",true],["http://example.com",false],["javascript:alert(1)",false],["https://a:b@example.com",false],["not-url",false],["https://example.com/a b",false]])test('support input '+a,()=>assert.equal(attachment(a),b));
+const env={NODE_ENV:'test',SAAS_STRIPE_BILLING_TEST_ENABLED:'true',SAAS_STRIPE_BILLING_TEST_KEY:'sk_test_fixture',SAAS_STRIPE_BILLING_WEBHOOK_SECRET:'whsec_fixture',DATABASE_URL:'postgresql://localhost/barber_billing_test_fixture'};
+test('stripe TEST gated',()=>{assert.equal(stripe(env),true);assert.equal(stripe({...env,NODE_ENV:'production'}),false);assert.equal(stripe({...env,SAAS_STRIPE_BILLING_TEST_KEY:'sk_live_fixture'}),false);assert.equal(stripe({...env,SAAS_STRIPE_BILLING_WEBHOOK_SECRET:undefined}),false);});
+test('read-only R2 configuration rejects worker credential reuse',()=>{
+ const env={R2_ACCOUNT_ID:'test',R2_BUCKET:'test',R2_ACCESS_KEY_ID:'write',R2_SECRET_ACCESS_KEY:'writer',R2_DOWNLOAD_ACCESS_KEY_ID:'write',R2_DOWNLOAD_SECRET_ACCESS_KEY:'reader'};
+ assert.throws(()=>r2DownloadConfig(env),/CREDENTIAL_REUSED/);
+ assert.throws(()=>r2DownloadConfig({...env,R2_DOWNLOAD_ACCESS_KEY_ID:'read',R2_DOWNLOAD_SECRET_ACCESS_KEY:'writer'}),/CREDENTIAL_REUSED/);
+ assert.equal(r2DownloadConfig({...env,R2_DOWNLOAD_ACCESS_KEY_ID:'read'}).accessKeyId,'read');
+});

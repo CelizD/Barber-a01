@@ -1,0 +1,32 @@
+== staff45 ==
+
+ RUN  v4.1.12 /workspace/scratch/a635cb4c825d/barber-repo
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  16:33:55
+   Duration  2.74s (transform 438ms, setup 0ms, import 2.09s, tests 249ms, environment 0ms)
+
+
+== staff48 ==
+
+ RUN  v4.1.12 /workspace/scratch/a635cb4c825d/barber-repo
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  16:34:00
+   Duration  2.62s (transform 561ms, setup 0ms, import 1.64s, tests 131ms, environment 1ms)
+
+
+== staff49 ==
+
+ RUN  v4.1.12 /workspace/scratch/a635cb4c825d/barber-repo
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  16:34:05
+   Duration  3.48s (transform 477ms, setup 0ms, import 2.57s, tests 107ms, environment 0ms)
+

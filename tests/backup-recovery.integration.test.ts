@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Pool } from "pg";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -25,7 +25,7 @@ describe.skipIf(!enabled)("F02.08 real PostgreSQL dump and isolated restore", ()
     const env = {...process.env, BACKUP_WORKER_ENABLED:"true", BACKUP_DATABASE_URL:testUrl(source),
       BACKUP_DIRECTORY:directory, BACKUP_ENCRYPTION_KEY:randomBytes(32).toString("hex"),
       BACKUP_DRILL_URL:testUrl(target), BACKUP_DRILL_CONFIRM:"ISOLATED_EMPTY_DATABASE"};
-    const worker = (...args: string[]) => exec(process.execPath,["--import","tsx","scripts/db-backup.ts",...args],{env,timeout:60000});
+    const worker = (...args: string[]) => exec(process.execPath,["--import","tsx","scripts/db-backup.ts",...args],{env: args[0] === "--restore-drill" ? { ...env, BACKUP_DATABASE_URL: "", BACKUP_STORAGE: "local" } : { ...env, BACKUP_STORAGE: "local" },timeout:60000});
     try {
       await control.query(`CREATE DATABASE "${source}"`);
       await control.query(`CREATE DATABASE "${target}"`);
@@ -33,20 +33,27 @@ describe.skipIf(!enabled)("F02.08 real PostgreSQL dump and isolated restore", ()
       await src.query(`CREATE TABLE public.tenants(id int primary key, name text);
         INSERT INTO public.tenants VALUES(1,'Recovery fixture');
         CREATE TABLE public._migrations(name text primary key);
+        INSERT INTO public._migrations VALUES('fixture_migration');
         CREATE TABLE public.audit_logs(action text, entity_type text, entity_id text);
         CREATE TABLE public.saas_backup_snapshots(id uuid default gen_random_uuid() primary key, label text, type text, status varchar(20) default 'COMPLETED',
         size_kb int default 0, checksum_sha256 varchar(128) not null, created_at timestamptz default now());
         INSERT INTO public.saas_backup_snapshots(label,status,checksum_sha256) VALUES('historical','COMPLETED','not-an-archive');`);
       await src.query(await readFile("src/db/migrations/0046_verified_backup_jobs.sql","utf8"));
       expect((await src.query("SELECT status FROM public.saas_backup_snapshots")).rows[0].status).toBe("LEGACY_UNVERIFIED");
+      await src.query(await readFile("src/db/migrations/0060_backup_retention_states.sql","utf8"));
       await worker("--enqueue");
       const { rows: [job] } = await src.query("SELECT * FROM public.saas_backup_snapshots WHERE status='COMPLETED'");
       expect(job.archive_bytes).toBeDefined();
       expect(job.restore_verified_at).toBeNull();
+      // Destroy the synthetic source before disaster recovery; there is no source to query.
+      await src.end(); src = undefined;
+      await control.query(`DROP DATABASE "${source}"`);
       await worker("--restore-drill",job.id);
       dst = new Pool({connectionString:testUrl(target)});
       expect((await dst.query("SELECT name FROM public.tenants WHERE id=1")).rows[0].name).toBe("Recovery fixture");
-      expect((await src.query("SELECT restore_verified_at FROM public.saas_backup_snapshots WHERE id=$1",[job.id])).rows[0].restore_verified_at).not.toBeNull();
+      const evidence = (await readdir(directory)).filter(name => name.startsWith(job.id + ".pgdump.enc.restore-verified-") && name.endsWith(".json"));
+      expect(evidence).toHaveLength(1);
+      expect(JSON.parse(await readFile(join(directory, evidence[0]), "utf8"))).toMatchObject({ result: "RESTORE_VERIFIED", sourceDatabaseIndependent: true, restoredTenantCount: 1, restoredMigrationCount: 1 });
       await expect(worker("--restore-drill",job.id)).rejects.toThrow(); // not empty, never overwrite
     } finally {
       await src?.end(); await dst?.end();

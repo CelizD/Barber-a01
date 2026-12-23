@@ -1,0 +1,2 @@
+# F04.09 POS local
+Guard integer bounds of cash closing aggregates and signed discrepancy before insert. Six standalone assertions passed after compiling cash.ts; three Vitest cases prepared. Full integration not run. Existing tenant lock and owner-only route retained. Pending: duplicate closes, timezone, post-commit response failures, mixed payments, refunds and real PostgreSQL/browser certification. No external changes.

@@ -1,3 +1,4 @@
+import { safeEmailSubject } from "@/lib/integrations/email-safety";
 import { sql, eq, desc } from "drizzle-orm";
 import { z } from "zod";
 import { SignJWT, jwtVerify } from "jose";
@@ -88,18 +89,24 @@ export async function queueCampaign(
 ) {
   const v = campaignSchema.parse(input);
   const sendAfter = v.sendAfter ? new Date(v.sendAfter) : new Date();
+  const scheduleKind = v.sendAfter ? "SCHEDULED" : "IMMEDIATE";
+  const mode = process.env.LOYALTY_CAMPAIGNS_MODE === "live" ? "live" : "sandbox";
   return db.transaction(async (tx) => {
     const t = await tx.execute(
       sql`SELECT id FROM public.tenants WHERE id=${tenantId}::uuid AND status='ACTIVE' FOR UPDATE`,
     );
     if (!t.rows.length) throw new GrowthError("Barbería no disponible");
+    const owner = await tx.execute(
+      sql`SELECT id FROM public.users WHERE id=${actor}::uuid AND tenant_id=${tenantId}::uuid AND role='OWNER' AND is_active`,
+    );
+    if (!owner.rows.length) throw new GrowthError("Permisos insuficientes");
     const feature = await tx.execute(
       sql`SELECT public.loyalty_feature_enabled(${tenantId}::uuid,'loyalty_campaigns') AS allowed`,
     );
     if (feature.rows[0]?.allowed !== true)
       throw new GrowthError("Campañas no disponibles en tu plan");
     const prior = await tx.execute(
-      sql`SELECT id,channel,segment,title,body,send_after FROM public.loyalty_campaign_jobs WHERE tenant_id=${tenantId}::uuid AND request_id=${v.requestId}::uuid`,
+      sql`SELECT id,channel,segment,title,body,send_after,request_schedule_kind FROM public.loyalty_campaign_jobs WHERE tenant_id=${tenantId}::uuid AND request_id=${v.requestId}::uuid`,
     );
     if (prior.rows.length) {
       const p = prior.rows[0];
@@ -108,6 +115,7 @@ export async function queueCampaign(
         p.segment !== v.segment ||
         p.title !== v.title ||
         p.body !== v.body ||
+        (p.request_schedule_kind !== null && p.request_schedule_kind !== scheduleKind) ||
         (v.sendAfter && new Date(String(p.send_after)).toISOString() !== sendAfter.toISOString())
       )
         throw new GrowthError("Solicitud ya utilizada");
@@ -118,14 +126,14 @@ export async function queueCampaign(
       sendAfter.getTime() < Date.now() - 60000
     )
       throw new GrowthError("Fecha fuera del periodo permitido");
-    // One campaign per channel/tenant within any 24h around the scheduled time.
+    // Isolate simulation from live quotas. A cancellation releases quota only before any attempt.
     const conflict = await tx.execute(
-      sql`SELECT 1 FROM public.loyalty_campaign_jobs WHERE tenant_id=${tenantId}::uuid AND channel=${v.channel} AND cancelled_at IS NULL AND send_after BETWEEN ${sendAfter.toISOString()}::timestamptz-interval '24 hours' AND ${sendAfter.toISOString()}::timestamptz+interval '24 hours'`,
+      sql`SELECT 1 FROM public.loyalty_campaign_jobs WHERE tenant_id=${tenantId}::uuid AND channel=${v.channel} AND mode=${mode} AND (cancelled_at IS NULL OR EXISTS(SELECT 1 FROM public.loyalty_campaign_deliveries d WHERE d.tenant_id=loyalty_campaign_jobs.tenant_id AND d.campaign_id=loyalty_campaign_jobs.id AND d.attempts>0)) AND send_after BETWEEN ${sendAfter.toISOString()}::timestamptz-interval '24 hours' AND ${sendAfter.toISOString()}::timestamptz+interval '24 hours'`,
     );
     if (conflict.rows.length)
       throw new GrowthError("Ya existe una campaña de este canal en ese periodo");
     const j = await tx.execute(
-      sql`INSERT INTO public.loyalty_campaign_jobs(tenant_id,request_id,actor_user_id,channel,mode,segment,title,body,send_after) VALUES(${tenantId}::uuid,${v.requestId}::uuid,${actor}::uuid,${v.channel},${process.env.LOYALTY_CAMPAIGNS_MODE === "live" ? "live" : "sandbox"},${v.segment},${v.title},${v.body},${sendAfter.toISOString()}::timestamptz) RETURNING id`,
+      sql`INSERT INTO public.loyalty_campaign_jobs(tenant_id,request_id,actor_user_id,channel,mode,segment,title,body,send_after,request_schedule_kind) VALUES(${tenantId}::uuid,${v.requestId}::uuid,${actor}::uuid,${v.channel},${mode},${v.segment},${v.title},${v.body},${sendAfter.toISOString()}::timestamptz,${scheduleKind}) RETURNING id`,
     );
     const id = String(j.rows[0].id);
     const audience =
@@ -141,6 +149,12 @@ export async function queueCampaign(
 }
 export async function cancelCampaign(tenantId: string, actor: string, id: string) {
   await db.transaction(async (tx) => {
+    // Serialize quota release with scheduling; lock parent before delivery rows.
+    await tx.execute(sql`SELECT id FROM public.tenants WHERE id=${tenantId}::uuid FOR UPDATE`);
+    const owner = await tx.execute(
+      sql`SELECT id FROM public.users WHERE id=${actor}::uuid AND tenant_id=${tenantId}::uuid AND role='OWNER' AND is_active`,
+    );
+    if (!owner.rows.length) throw new GrowthError("Permisos insuficientes");
     const r = await tx.execute(
       sql`UPDATE public.loyalty_campaign_jobs SET cancelled_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${id}::uuid AND cancelled_at IS NULL RETURNING id`,
     );
@@ -231,7 +245,7 @@ async function send(d: Delivery): Promise<DeliveryOutcome> {
       body: JSON.stringify({
         from: process.env.RESEND_FROM_EMAIL,
         to: [d.email],
-        subject: d.title,
+        subject: safeEmailSubject(d.title),
         text: d.shop_name + "\n\n" + d.body + "\n\nDejar de recibir promociones: " + link.href,
       }),
     });
@@ -265,19 +279,20 @@ export async function dispatchCampaigns(
   transport: (d: Delivery) => Promise<DeliveryOutcome> = send,
 ) {
   const lock = await withCronJob("loyalty-campaigns", () => dispatchLocked(limit, transport));
-  return lock.acquired ? lock.result : 0;
+  return lock.acquired ? lock.result.processed : 0;
 }
 async function dispatchLocked(limit: number, transport: (d: Delivery) => Promise<DeliveryOutcome>) {
   // A sandbox run must not claim, expire, or otherwise alter live deliveries.
   const allowLive = process.env.LOYALTY_CAMPAIGNS_MODE === "live";
   // A crash after claiming is ambiguous; never automatically resend.
-  await db.execute(
-    sql`UPDATE public.loyalty_campaign_deliveries d SET status='UNCERTAIN',finished_at=now() FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND (j.mode='sandbox' OR ${allowLive}) AND d.status='DISPATCHING' AND d.claimed_at<now()-interval '15 minutes'`,
+  const stale = await db.execute(
+    sql`UPDATE public.loyalty_campaign_deliveries d SET status='UNCERTAIN',finished_at=now(),last_error='AMBIGUOUS' FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND (j.mode='sandbox' OR ${allowLive}) AND d.status='DISPATCHING' AND d.claimed_at<now()-interval '15 minutes'`,
   );
   await db.execute(
     sql`UPDATE public.loyalty_campaign_deliveries d SET status='SKIPPED',finished_at=now(),last_error='EXPIRED' FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND (j.mode='sandbox' OR ${allowLive}) AND d.status='PENDING' AND j.send_after<now()-interval '24 hours'`,
   );
   let processed = 0;
+  let failed = stale.rowCount ?? 0;
   for (let i = 0; i < Math.min(Math.max(limit, 1), 20); i++) {
     const claimed = await db.execute(
       sql`WITH next AS (SELECT d.id FROM public.loyalty_campaign_deliveries d JOIN public.loyalty_campaign_jobs j ON (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) JOIN public.tenants t ON t.id=j.tenant_id LEFT JOIN pg_timezone_names z ON z.name=t.timezone WHERE d.status='PENDING' AND (j.mode='sandbox' OR ${allowLive}) AND d.attempts<3 AND d.next_attempt_at<=now() AND j.cancelled_at IS NULL AND j.send_after<=now() AND (j.mode='sandbox' OR ((now() AT TIME ZONE COALESCE(z.name,'UTC'))::time >= time '09:00' AND (now() AT TIME ZONE COALESCE(z.name,'UTC'))::time < time '20:00')) ORDER BY j.send_after,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED) UPDATE public.loyalty_campaign_deliveries d SET status='DISPATCHING',claimed_at=now(),attempts=d.attempts+1 FROM next WHERE d.id=next.id RETURNING d.id,d.attempts`,
@@ -288,7 +303,7 @@ async function dispatchLocked(limit: number, transport: (d: Delivery) => Promise
     try {
       const result =
         await db.execute(sql`SELECT d.id,d.tenant_id,d.client_id,d.user_id,d.email,j.channel,j.mode,j.title,j.body,j.send_after,m.shop_name FROM public.loyalty_campaign_deliveries d JOIN public.loyalty_campaign_jobs j ON (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) JOIN LATERAL public.loyalty_campaign_audience(j.tenant_id,j.segment,j.channel,now()) m ON (m.tenant_id,m.client_id,m.user_id,m.email)=(d.tenant_id,d.client_id,d.user_id,d.email) WHERE d.id=${id}::uuid AND j.cancelled_at IS NULL AND public.loyalty_feature_enabled(j.tenant_id,'loyalty_campaigns')
-   AND NOT EXISTS(SELECT 1 FROM public.loyalty_campaign_deliveries prev JOIN public.loyalty_campaign_jobs pj ON pj.id=prev.campaign_id AND pj.tenant_id=prev.tenant_id WHERE prev.id<>d.id AND prev.tenant_id=d.tenant_id AND prev.user_id=d.user_id AND pj.channel=j.channel AND prev.status IN ('ACCEPTED','SANDBOX','UNCERTAIN') AND prev.finished_at>=now()-interval '24 hours')`);
+   AND NOT EXISTS(SELECT 1 FROM public.loyalty_campaign_deliveries prev JOIN public.loyalty_campaign_jobs pj ON pj.id=prev.campaign_id AND pj.tenant_id=prev.tenant_id WHERE prev.id<>d.id AND prev.tenant_id=d.tenant_id AND prev.user_id=d.user_id AND pj.channel=j.channel AND pj.mode=j.mode AND prev.status IN ('ACCEPTED','SANDBOX','UNCERTAIN') AND prev.finished_at>=now()-interval '24 hours')`);
       if (result.rows.length) {
         const d = result.rows[0] as Delivery;
         status =
@@ -303,15 +318,25 @@ async function dispatchLocked(limit: number, transport: (d: Delivery) => Promise
     }
     const attempts = Number(claimed.rows[0].attempts);
     if (status === "RETRY" && attempts < 3) {
-      await db.execute(
-        sql`UPDATE public.loyalty_campaign_deliveries d SET status=CASE WHEN j.cancelled_at IS NULL THEN 'PENDING' ELSE 'SKIPPED' END, next_attempt_at=now()+make_interval(mins=>${5 * 2 ** (attempts - 1)}),last_error='RATE_LIMIT',finished_at=CASE WHEN j.cancelled_at IS NULL THEN NULL ELSE now() END FROM public.loyalty_campaign_jobs j WHERE (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) AND d.id=${id}::uuid AND d.status='DISPATCHING'`,
-      );
+      await db.transaction(async (tx) => {
+        // A concurrent cancellation locks the same job before touching pending deliveries.
+        // Either cancellation happens first, or it sees the requeued delivery and skips it.
+        const job = await tx.execute(
+          sql`SELECT j.cancelled_at FROM public.loyalty_campaign_jobs j JOIN public.loyalty_campaign_deliveries d ON (j.tenant_id,j.id)=(d.tenant_id,d.campaign_id) WHERE d.id=${id}::uuid FOR UPDATE OF j`,
+        );
+        if (!job.rows.length) return;
+        const cancelled = job.rows[0].cancelled_at !== null;
+        await tx.execute(
+          sql`UPDATE public.loyalty_campaign_deliveries SET status=${cancelled ? "SKIPPED" : "PENDING"},next_attempt_at=now()+make_interval(mins=>${5 * 2 ** (attempts - 1)}),last_error='RATE_LIMIT',finished_at=CASE WHEN ${cancelled} THEN now() ELSE NULL END WHERE id=${id}::uuid AND status='DISPATCHING'`,
+        );
+      });
     } else {
+      if (status === "RETRY" || status === "FAILED" || status === "UNCERTAIN") failed++;
       await db.execute(
         sql`UPDATE public.loyalty_campaign_deliveries SET status=${status === "RETRY" ? "FAILED" : status},finished_at=now(),last_error=${status === "RETRY" ? "RATE_LIMIT" : status === "UNCERTAIN" ? "AMBIGUOUS" : status === "FAILED" ? "PROVIDER_FAILURE" : null} WHERE id=${id}::uuid AND status='DISPATCHING'`,
       );
     }
     processed++;
   }
-  return processed;
+  return { processed, failed };
 }

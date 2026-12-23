@@ -1,0 +1,2 @@
+t
+TLS verify-full succeeded; hostname mismatch rejected.

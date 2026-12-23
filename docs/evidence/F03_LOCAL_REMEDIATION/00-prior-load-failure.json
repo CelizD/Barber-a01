@@ -1,0 +1,42 @@
+{
+  "bookings": {
+    "race": {
+      "samples": 24,
+      "p50Ms": 5229.562,
+      "p95Ms": 9253.948,
+      "maxMs": 9306.441,
+      "p99Ms": 9306.44,
+      "elapsedMs": 9312.08,
+      "requestsPerSecond": 2.58,
+      "statuses": {
+        "201": 1,
+        "500": 23
+      },
+      "invalid": 23,
+      "serverErrors": 23,
+      "transportErrors": 0
+    },
+    "independent": [
+      201,
+      201
+    ],
+    "throttle": [
+      400,
+      400,
+      400,
+      429,
+      429,
+      429,
+      429,
+      429,
+      429,
+      400
+    ],
+    "integrity": {
+      "appointments": 3,
+      "clients": 3,
+      "same_slot": 1
+    }
+  },
+  "outcome": "fail: expected 23 HTTP 409, received 23 HTTP 500"
+}

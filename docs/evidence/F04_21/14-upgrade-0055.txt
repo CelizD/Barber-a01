@@ -1,0 +1,17 @@
+Before (ledger count, tenant count, client count, sales count|sum cents)
+55
+2
+3
+2|133000
+After
+60
+2
+3
+2|133000
+Reapply ledger
+[db:migrate] skipping already applied: 0055_protect_tenant_opening_hours.sql
+[db:migrate] skipping already applied: 0056_core_tenant_references.sql
+[db:migrate] skipping already applied: 0057_campaign_request_schedule.sql
+[db:migrate] skipping already applied: 0058_loyalty_report_integrity.sql
+[db:migrate] skipping already applied: 0059_tenant_schedule_review_references.sql
+[db:migrate] skipping already applied: 0060_backup_retention_states.sql

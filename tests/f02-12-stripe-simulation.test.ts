@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test");
   vi.stubEnv("SAAS_STRIPE_BILLING_TEST_ENABLED", "true");
   vi.stubEnv("SAAS_STRIPE_BILLING_TEST_KEY", "sk_test_fixture");
+  vi.stubEnv("SAAS_STRIPE_BILLING_WEBHOOK_SECRET", "whsec_fixture");
   vi.stubEnv("DATABASE_URL", "postgresql://localhost/barber_billing_test_fixture");
   vi.clearAllMocks();
   contract = {
@@ -254,6 +255,8 @@ beforeEach(() => {
         id: "ch_fixture",
         livemode: false,
         payment_intent: "pi_fixture",
+        customer: "cus_fixture",
+        currency: "mxn",
         amount: 49900,
         amount_refunded: 0,
       });
@@ -287,6 +290,7 @@ describe("F02.12 simulated Stripe service flows — no real DB or network", () =
     const [, init] = providerFetch.mock.calls[0];
     expect(init.headers["Idempotency-Key"]).toContain(consent);
     expect(init.body.get("mode")).toBe("subscription");
+    expect(init.redirect).toBe("error");
     expect(init.body.get("subscription_data[trial_end]")).toBe(String(periodStart));
     expect(await startStripeBilling(tenant, "actor", 49900, "MONTHLY")).toEqual(result);
     expect(providerFetch).toHaveBeenCalledTimes(1);
@@ -345,6 +349,12 @@ describe("F02.12 simulated Stripe service flows — no real DB or network", () =
       "INVOICE_AMOUNT_REVIEW_REQUIRED",
     );
     expect(eventIds.size).toBe(0);
+  });
+  it("rejects a provider GET response for another object before recording an event", async () => {
+    invoice.id = "in_other";
+    await expect(handleStripeBillingEvent(evt("invoice.paid"))).rejects.toThrow("STRIPE_OBJECT_MISMATCH");
+    expect(eventIds.size).toBe(0);
+    expect(writes("SET status='PAID'")).toBe(false);
   });
   it("does not revive cancelled coverage from a delayed paid invoice", async () => {
     provider.status = "canceled";

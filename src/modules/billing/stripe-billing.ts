@@ -29,10 +29,13 @@ async function stripe(path: string, form?: URLSearchParams, idempotency?: string
     headers,
     body: form,
     signal: AbortSignal.timeout(8000),
+    redirect: "error",
   });
   if (!res.ok) throw new Error("STRIPE_REQUEST_REVIEW_REQUIRED");
   const obj = await res.json();
-  if (obj.livemode !== false) throw new Error("STRIPE_NOT_TEST_MODE");
+  if (obj?.livemode !== false) throw new Error("STRIPE_NOT_TEST_MODE");
+  // Every GET targets a single provider object; never accept another identity.
+  if (!form && obj.id !== path.split("/").at(-1)) throw new Error("STRIPE_OBJECT_MISMATCH");
   return obj;
 }
 function providerId(id: unknown, prefix: string): string {
@@ -411,6 +414,8 @@ export async function handleStripeBillingEvent(e: EventInput) {
       )
         throw new Error("INVOICE_MISMATCH");
       if (inv.total === 0 && inv.amount_due === 0 && inv.status === "paid") {
+        if (inv.amount_paid !== 0 || inv.currency !== b.currency.toLowerCase())
+          throw new Error("INVOICE_AMOUNT_REVIEW_REQUIRED");
         await synchronizeStatus(c, b, sub, e);
         return { trialInvoice: true };
       }
@@ -549,6 +554,12 @@ export async function requestStripeTestRefund(
     const pi = await stripe("payment_intents/" + providerId(row.payment_intent_id, "pi_"));
     const charge = await stripe("charges/" + providerId(pi.latest_charge, "ch_"));
     if (
+      pi.status !== "succeeded" ||
+      pi.amount_received !== expectedAmount ||
+      pi.customer !== b.stripe_customer_id ||
+      pi.currency !== b.currency.toLowerCase() ||
+      charge.customer !== b.stripe_customer_id ||
+      charge.currency !== b.currency.toLowerCase() ||
       charge.payment_intent !== pi.id ||
       charge.amount_refunded !== 0 ||
       charge.amount !== expectedAmount

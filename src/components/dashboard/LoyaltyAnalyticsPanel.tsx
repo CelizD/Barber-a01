@@ -2,21 +2,40 @@
 import { useEffect, useState } from "react";
 import type { Report } from "@/modules/loyalty/analytics";
 const ratio = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + "%" : "—");
-const money = (n: number, currency: string) =>
-  new Intl.NumberFormat("es-MX", { style: "currency", currency }).format(n / 100);
+const money = (n: number | string, currency: string) => {
+  // The journal uses centavos independently of the currency's default display precision.
+  const value = BigInt(n),
+    abs = value < BigInt(0) ? -value : value;
+  const formatted = new Intl.NumberFormat("es-MX", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+    .formatToParts(abs / BigInt(100))
+    .map((part) =>
+      part.type === "fraction" ? String(abs % BigInt(100)).padStart(2, "0") : part.value,
+    )
+    .join("");
+  return value < BigInt(0) ? "-" + formatted : formatted;
+};
 function Metrics({ report: r }: { report: Report }) {
   const items = [
     ["Inscritos", r.enrolled],
+    ["Verificados actualmente", r.verified],
     ["Clientes activos", r.activeClients],
     ["Retención vs. periodo anterior", ratio(r.retainedClients, r.previousClients)],
     ["Clientes con 2+ compras", ratio(r.repeatClients, r.activeClients)],
     ["Compras por cliente", r.activeClients ? (r.purchases / r.activeClients).toFixed(1) : "—"],
+    ["Capturado POS", money(r.grossCents, r.currency)],
+    ["Reembolsos POS", money(r.refundCents, r.currency)],
     ["Ingreso neto POS", money(r.netCents, r.currency)],
     ["Ingreso neto de canjes", money(r.redemptionNetCents, r.currency)],
     ["Descuento nominal", money(r.nominalDiscountCents, r.currency)],
     ["Canjes", r.redemptionCount],
     ["Puntos ganados / canjeados", r.pointsEarned + " / " + r.pointsSpent],
     ["Puntos revertidos", r.pointsReversed],
+    ["Puntos caducados", r.pointsExpired],
     ["Referidos premiados", r.qualifiedReferrals],
     ["Envíos aceptados", r.campaignAccepted],
     ["Simulados / fallidos o inciertos", r.campaignSandbox + " / " + r.campaignFailed],
@@ -31,9 +50,10 @@ function Metrics({ report: r }: { report: Report }) {
           </div>
         ))}
       </div>
-      {r.currencyMismatch > 0 && (
+      {(r.currencyMismatch > 0 || r.refundMismatch > 0) && (
         <p role="alert" className="text-sm text-amber-300">
-          {r.currencyMismatch} compras excluidas por discrepancia de moneda.
+          {r.currencyMismatch} compras excluidas por discrepancia de moneda; {r.refundMismatch} por
+          reembolso inconsistente.
         </p>
       )}
     </>
@@ -49,18 +69,10 @@ type Shop = {
   wallet: boolean;
   report: Report;
 };
-type Global = {
-  currency: string;
-  shops: number;
-  enrolled: string;
-  activeClients: string;
-  previousClients: string;
-  retainedClients: string;
-  netCents: string;
-  nominalDiscountCents: string;
-  redemptionCount: string;
-  campaignAccepted: string;
-};
+type Global = { currency: string; shops: number } & Record<
+  Exclude<keyof Report, "currency">,
+  string
+>;
 type StaffData = {
   from: string;
   to: string;
@@ -176,12 +188,26 @@ export function LoyaltyAnalyticsPanel({ staff = false }: { staff?: boolean }) {
                 <p className="text-sm font-semibold">
                   {g.currency} · {g.shops} barberías
                 </p>
-                <p className="text-2xl">{money(Number(g.netCents), g.currency)}</p>
+                <p className="text-2xl">{money(g.netCents, g.currency)}</p>
                 <p className="text-xs text-[#a19d94]">
                   {g.enrolled} inscritos · {g.activeClients} activos · retención{" "}
                   {ratio(Number(g.retainedClients), Number(g.previousClients))} ·{" "}
                   {g.redemptionCount} canjes · {g.campaignAccepted} aceptados
                 </p>
+                <p className="text-xs text-[#a19d94]">
+                  {g.purchases} compras · {g.pointsEarned} puntos ganados · {g.pointsSpent}{" "}
+                  canjeados · {g.pointsReversed} revertidos · {g.pointsExpired} caducados
+                </p>
+                <p className="text-xs text-[#a19d94]">
+                  {money(g.grossCents, g.currency)} capturado · {money(g.refundCents, g.currency)}{" "}
+                  reembolsado · {money(g.nominalDiscountCents, g.currency)} descuento nominal
+                </p>
+                {(Number(g.currencyMismatch) > 0 || Number(g.refundMismatch) > 0) && (
+                  <p role="alert" className="text-xs text-amber-300">
+                    {g.currencyMismatch} discrepancias de moneda · {g.refundMismatch} reembolsos
+                    inconsistentes
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -190,6 +216,7 @@ export function LoyaltyAnalyticsPanel({ staff = false }: { staff?: boolean }) {
               <thead>
                 <tr className="text-[#a19d94] border-b border-white/10">
                   <th className="py-2">Barbería</th>
+                  <th>Estado</th>
                   <th>Inscritos</th>
                   <th>Retención</th>
                   <th>Neto POS</th>
@@ -212,6 +239,7 @@ export function LoyaltyAnalyticsPanel({ staff = false }: { staff?: boolean }) {
                         {s.name}
                       </button>
                     </td>
+                    <td>{s.status}</td>
                     <td>{s.report.enrolled}</td>
                     <td>{ratio(s.report.retainedClients, s.report.previousClients)}</td>
                     <td>{money(s.report.netCents, s.report.currency)}</td>
@@ -224,6 +252,7 @@ export function LoyaltyAnalyticsPanel({ staff = false }: { staff?: boolean }) {
             </table>
           </div>
           {tenant && data.shops[0] && <Metrics report={data.shops[0].report} />}
+          {data.shops.length === 0 && <p role="status">No hay barberías en esta página.</p>}
           <p className="text-xs text-[#a19d94]">A: analítica · C: campañas · W: emisión Wallet</p>
           {!tenant && (
             <div className="flex gap-2">

@@ -3,7 +3,8 @@ import { desc, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { auditLogs, saasBackupSnapshots, saasReleases } from "@/db/schema";
-import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { r2DownloadsEnabled } from "@/modules/backup/r2";
+import { hasStaffPermission, requireStaffPermission } from "@/lib/security/staff-rbac";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 
 const postSchema = z.discriminatedUnion("mode", [
@@ -31,6 +32,7 @@ export async function GET() {
   return NextResponse.json({
     backups: backups.map((b) => ({ ...b, createdAt: b.createdAt.toISOString() })),
     backupRequestsEnabled: process.env.BACKUP_REQUESTS_ENABLED === "true",
+    backupDownloadsEnabled: hasStaffPermission(auth.staffRole, "maintenance:write") && r2DownloadsEnabled(),
     releases: releases.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
   });
 }

@@ -66,7 +66,7 @@ export function createMetrics() {
 
   function record(operation: ObservedOperation, status: number, durationMs: number, at = Date.now()) {
     if (!allowed.has(operation) || !Number.isInteger(status) || status < 100 || status > 599 ||
-        !Number.isFinite(durationMs) || durationMs < 0 || !Number.isFinite(at) || at < 0) return;
+        !Number.isFinite(durationMs) || durationMs < 0 || !Number.isFinite(at) || at < 0 || at > 8.64e15) return;
     const minute = Math.floor(at / MINUTE_MS);
     let state = operations.get(operation);
     if (!state) {
@@ -75,6 +75,8 @@ export function createMetrics() {
     }
     const position = minute % WINDOW_MINUTES;
     let slot = state.slots[position];
+    // A delayed observation must not overwrite a newer bucket in the ring.
+    if (slot && slot.minute > minute) return;
     if (!slot || slot.minute !== minute) {
       slot = { minute, counts: empty() };
       state.slots[position] = slot;
@@ -93,11 +95,12 @@ export function createMetrics() {
   }
 
   function recordInternal(code: InternalFailure, at = Date.now()) {
-    if (!INTERNAL_FAILURES.includes(code) || !Number.isFinite(at) || at < 0) return;
+    if (!INTERNAL_FAILURES.includes(code) || !Number.isFinite(at) || at < 0 || at > 8.64e15) return;
     const minute = Math.floor(at / MINUTE_MS);
     let slots = internal.get(code);
     if (!slots) { slots = Array(WINDOW_MINUTES); internal.set(code, slots); }
     const position = minute % WINDOW_MINUTES;
+    if ((slots[position]?.minute ?? -1) > minute) return;
     if (slots[position]?.minute !== minute) slots[position] = { minute, count: 0 };
     slots[position]!.count++;
   }
@@ -132,7 +135,9 @@ export function createMetrics() {
   }
 
   function allowLog(at: number) {
+    if (!Number.isFinite(at) || at < 0 || at > 8.64e15) return false;
     const minute = Math.floor(at / MINUTE_MS);
+    if (minute < logMinute) return false;
     if (minute !== logMinute) { logMinute = minute; logCount = 0; }
     if (logCount >= 30) { suppressedLogs++; return false; }
     logCount++;

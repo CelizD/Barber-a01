@@ -1,0 +1,2 @@
+$ eslint .
+ESLint dirigido a tests/infra-audit-db.integration.test.mjs: exit 0

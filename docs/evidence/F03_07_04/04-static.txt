@@ -1,0 +1,1 @@
+Full ESLint exit 0. First typecheck caught query_timeout property typing; corrected. Final focused ESLint and full TypeScript exit 0.

@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/auth/session";
 import { resolveActiveBarberId } from "@/lib/auth/barber-scope";
 import {
   getPayrollReport,
+  PayrollConflict,
   listRecentPayouts,
   recordPayrollPayout,
   type PayrollPeriod,
@@ -12,6 +13,9 @@ import {
 const payoutSchema = z.object({
   barberId: z.string().uuid(),
   period: z.enum(["week", "month", "all"]).default("month"),
+  expectedStart: z.iso.datetime(),
+  expectedEnd: z.iso.datetime(),
+  expectedAmountCents: z.number().int().positive().max(2147483647),
 });
 
 export async function GET(request: Request) {
@@ -33,7 +37,7 @@ export async function GET(request: Request) {
   }
 
   const [report, payouts] = await Promise.all([
-    getPayrollReport({ tenantId: auth.session.tenantId, period, barberId: barberId ?? undefined }),
+    getPayrollReport({ tenantId: auth.session.tenantId, period, barberId: barberId ?? undefined, pendingOnly: auth.session.role === "OWNER" }),
     auth.session.role === "OWNER" ? listRecentPayouts(auth.session.tenantId) : Promise.resolve([]),
   ]);
 
@@ -47,7 +51,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sin tenant asignado" }, { status: 400 });
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = payoutSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos de liquidación inválidos" }, { status: 400 });
@@ -59,10 +63,12 @@ export async function POST(request: Request) {
       barberId: parsed.data.barberId,
       period: parsed.data.period,
       actorUserId: auth.session.sub,
+      expectedStart: parsed.data.expectedStart, expectedEnd: parsed.data.expectedEnd,
+      expectedAmountCents: parsed.data.expectedAmountCents,
     });
     return NextResponse.json({ payout }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Error registrando pago";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (err instanceof PayrollConflict) return NextResponse.json({ error: err.message }, { status: 409 });
+    return NextResponse.json({ error: "No se pudo registrar la liquidación." }, { status: 500 });
   }
 }

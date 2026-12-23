@@ -26,7 +26,7 @@ import { createCheckoutLink } from "@/lib/integrations/payments";
 import { appendEntry, verifiedDepositCredit } from "@/modules/payments/ledger";
 import { redeemGiftCardInTx } from "@/modules/giftcards/service";
 import { redeemPosReward, LoyaltyPosError } from "@/modules/loyalty/pos";
-import { cashBalance } from "./cash";
+import { cashBalance, cashCloseDiscrepancy } from "./cash";
 
 export class PosError extends Error {
   constructor(message: string) {
@@ -494,7 +494,15 @@ export async function closeCashRegister(params: {
     .where(and(eq(tenants.id, params.tenantId), eq(tenants.status, "ACTIVE"))).limit(1).for("update");
   if (!tenant) throw new PosError("Barbería no disponible");
   const summary = await getCurrentShiftSummary(params.tenantId, tx);
-  const discrepancyCents = params.countedCashCents - summary.cashTotalCents - summary.cashAdjustmentCents;
+  let discrepancyCents: number;
+  try {
+    discrepancyCents = cashCloseDiscrepancy(params.countedCashCents, summary.cashTotalCents, summary.cashAdjustmentCents);
+    for (const value of [summary.salesCount, summary.cardTotalCents, summary.paymentLinkTotalCents, summary.tipsTotalCents, summary.grandTotalCents, summary.onlineRefundCents, summary.depositCollectedCents]) {
+      if (!Number.isSafeInteger(value) || value < -2147483648 || value > 2147483647) throw new Error("Acumulado de cierre fuera de rango");
+    }
+  } catch (error) {
+    throw new PosError(error instanceof Error ? error.message : "Importes de cierre inválidos");
+  }
 
   const [primaryBranch] = await tx
     .select({ id: branches.id })

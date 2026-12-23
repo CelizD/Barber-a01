@@ -2,20 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/f02-08-r2-backups]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   verify:
     name: Lint, Typecheck, Tests (PostgreSQL) & Build
-    # PostgreSQL 16 client packages are available on Ubuntu 24.04.
-    # Avoid a moving runner alias selecting a different PostgreSQL major.
+    # Certify the same PostgreSQL major used by the offsite backup worker.
     runs-on: ubuntu-24.04
 
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: vorantheus
           POSTGRES_PASSWORD: vorantheus_ci_password
@@ -57,6 +59,22 @@ jobs:
       - name: Audit dependency advisories (high and critical)
         run: pnpm audit --audit-level high
 
+      - name: Install PostgreSQL client tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --batch --yes --no-tty --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update && sudo apt-get install -y postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          /usr/lib/postgresql/17/bin/pg_restore --version
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Verify infrastructure audit controls (Node)
+        run: node --experimental-strip-types --test tests/infra-audit-local.test.mjs tests/infra-audit-existing-controls.test.mjs tests/local/*.mjs scripts/validate-tenant-export.test.mjs
+
+      - name: Create synthetic Data API roles
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN NOSUPERUSER NOBYPASSRLS; CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOBYPASSRLS;'
+
       - name: Run database migrations and local-only demo seeds
         env:
           DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
@@ -71,12 +89,23 @@ jobs:
       - name: Run full verification (lint, typecheck, test, build)
         run: pnpm check:all
 
-      - name: Install PostgreSQL client tools
+      - name: Verify PostgreSQL catalog audit on isolated fixture
+        env:
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+          INFRA_AUDIT_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+          INFRA_AUDIT_INTEGRATION: "true"
+          INFRA_AUDIT_WRITE_TEST_CONFIRM: DISPOSABLE_FIXTURE_ONLY
         run: |
-          sudo apt-get update && sudo apt-get install -y postgresql-client-16
-          /usr/lib/postgresql/16/bin/pg_dump --version
-          /usr/lib/postgresql/16/bin/pg_restore --version
-          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_infra_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/barber_release_test_infra_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm db:seed
+          node --import tsx scripts/seed-phase2.ts
+          node --import tsx scripts/seed-phase3.ts
+          node --import tsx scripts/seed-phase4.ts
+          node --import tsx scripts/seed-memberships.ts
+          node --test tests/infra-audit-db.integration.test.mjs
 
       - name: Verify Staff billing with incomplete and complete migration schemas
         run: |
@@ -96,10 +125,58 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f src/db/migrations/0049_*.sql >/dev/null
           pnpm exec vitest run tests/staff-billing-schema.integration.test.ts
 
+      - name: Verify isolated Stripe TEST billing with PostgreSQL and simulated provider
+        env:
+          STRIPE_BILLING_DB_INTEGRATION: "true"
+          STRIPE_BILLING_DB_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_billing_test_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@localhost:5432/barber_billing_test_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm exec vitest run tests/f03-07-03-stripe-postgres.integration.test.ts
+
+      - name: Verify isolated core tenant referential integrity
+        env:
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+          F03_INTEGRITY_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+          F03_INTEGRITY_INTEGRATION: "true"
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_core_fk_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/barber_release_test_core_fk_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm db:seed
+          node --import tsx scripts/seed-phase2.ts
+          node --import tsx scripts/seed-phase3.ts
+          node --import tsx scripts/seed-phase4.ts
+          node --import tsx scripts/seed-memberships.ts
+          pnpm exec vitest run tests/f03-07-05-integrity.test.ts tests/f03-core-tenant-references.test.ts tests/f04-02-tenant-references.test.ts tests/f04-20-payroll.integration.test.ts
+
       - name: Verify encrypted PostgreSQL backup and isolated recovery
         env:
           BACKUP_INTEGRATION_TEST: "true"
-        run: pnpm exec vitest run tests/backup-recovery.integration.test.ts
+          DATABASE_URL: postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/vorantheus_barber
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: |
+          pnpm exec vitest run tests/backup-recovery.integration.test.ts
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_backup_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/barber_release_test_backup_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm db:seed
+          node --import tsx scripts/seed-phase2.ts
+          node --import tsx scripts/seed-phase3.ts
+          node --import tsx scripts/seed-phase4.ts
+          node --import tsx scripts/seed-memberships.ts
+          pnpm exec vitest run tests/f04-21-full-recovery.integration.test.ts
+
+      - name: Verify signed object-storage transport and independent PostgreSQL restore in local fixture
+        env:
+          BACKUP_R2_HTTP_TEST: "true"
+          DATABASE_URL: postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/vorantheus_barber
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: pnpm exec vitest run tests/f04-21-r2-live.integration.test.ts
 
       - name: Install Chromium for end-to-end tests
         run: pnpm exec playwright install --with-deps chromium
@@ -108,4 +185,20 @@ jobs:
         env:
           APP_URL: http://127.0.0.1:3000
           COOKIE_SECURE: "false"
-        run: pnpm test:e2e
+          CRON_SECRET: ci-fixture-cron-secret-not-for-production
+          LOYALTY_SCHEDULES_ENABLED: "true"
+          LOYALTY_CAMPAIGNS_MODE: sandbox
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_browser_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/barber_release_test_browser_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm db:seed
+          node --import tsx scripts/seed-phase2.ts
+          node --import tsx scripts/seed-phase3.ts
+          node --import tsx scripts/seed-phase4.ts
+          node --import tsx scripts/seed-memberships.ts
+          node --import tsx scripts/seed-f04-e2e.ts
+          unset DEMO_SEED_CONFIRM
+          pnpm test:e2e

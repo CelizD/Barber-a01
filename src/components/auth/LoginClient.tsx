@@ -1,13 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { BrandLogo, BrandMark } from "@/components/brand/BarbertheusBrand";
 import { Check, Copy, KeyRound, ShieldCheck } from "lucide-react";
 
 export function LoginClient({ isStaffHost = false, sessionEnded = false }: { isStaffHost?: boolean; sessionEnded?: boolean }) {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [step, setStep] = useState<"credentials" | "2fa">("credentials");
@@ -61,8 +59,7 @@ export function LoginClient({ isStaffHost = false, sessionEnded = false }: { isS
         return;
       }
 
-      router.push(isStaffHost ? "/dashboard/admin" : "/dashboard");
-      router.refresh();
+      window.location.replace(isStaffHost ? "/dashboard/admin" : "/dashboard");
     } catch {
       setError("Error de conexión con el servidor de autenticación.");
     } finally {
@@ -89,8 +86,7 @@ export function LoginClient({ isStaffHost = false, sessionEnded = false }: { isS
         );
         return;
       }
-      router.push("/dashboard/admin");
-      router.refresh();
+      window.location.replace("/dashboard/admin");
     } catch {
       setError("Error de conexión al verificar el código 2FA.");
     } finally {

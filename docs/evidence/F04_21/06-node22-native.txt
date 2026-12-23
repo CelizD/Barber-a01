@@ -1,0 +1,520 @@
+(node:230) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+TAP version 13
+# (node:237) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: accepts a structurally consistent tenant export in preflight-only mode
+ok 1 - accepts a structurally consistent tenant export in preflight-only mode
+  ---
+  duration_ms: 18.129386
+  type: 'test'
+  ...
+# Subtest: rejects missing cross-record references
+ok 2 - rejects missing cross-record references
+  ---
+  duration_ms: 3.311645
+  type: 'test'
+  ...
+# Subtest: rejects camelCase and snake_case credential-like fields
+ok 3 - rejects camelCase and snake_case credential-like fields
+  ---
+  duration_ms: 3.871286
+  type: 'test'
+  ...
+# Subtest: rejects duplicate identifiers
+ok 4 - rejects duplicate identifiers
+  ---
+  duration_ms: 0.435057
+  type: 'test'
+  ...
+# Subtest: rejects unrecognized collections rather than silently importing them
+ok 5 - rejects unrecognized collections rather than silently importing them
+  ---
+  duration_ms: 0.330797
+  type: 'test'
+  ...
+# Subtest: rejects missing product references on sale items
+ok 6 - rejects missing product references on sale items
+  ---
+  duration_ms: 8.059354
+  type: 'test'
+  ...
+# (node:238) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:238) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/lib/security/db-ssl.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+# Subtest: actual DB TLS helper verifies Supabase certificate by default
+ok 7 - actual DB TLS helper verifies Supabase certificate by default
+  ---
+  duration_ms: 6.463161
+  type: 'test'
+  ...
+# Subtest: actual backup libpq config enforces verify-full remotely and rejects transaction pooler
+ok 8 - actual backup libpq config enforces verify-full remotely and rejects transaction pooler
+  ---
+  duration_ms: 5.591692
+  type: 'test'
+  ...
+# Subtest: actual encrypted archive: byte roundtrip, checksum, tamper, wrong key and nonoverwrite
+ok 9 - actual encrypted archive: byte roundtrip, checksum, tamper, wrong key and nonoverwrite
+  ---
+  duration_ms: 89.911582
+  type: 'test'
+  ...
+# (node:239) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: distinct synthetic hosted snapshots pass without exposing values
+ok 10 - distinct synthetic hosted snapshots pass without exposing values
+  ---
+  duration_ms: 24.211222
+  type: 'test'
+  ...
+# Subtest: blocks missing direct URL
+ok 11 - blocks missing direct URL
+  ---
+  duration_ms: 1.233771
+  type: 'test'
+  ...
+# Subtest: blocks TLS disabled
+ok 12 - blocks TLS disabled
+  ---
+  duration_ms: 10.1725
+  type: 'test'
+  ...
+# Subtest: blocks unsafe sslmode
+ok 13 - blocks unsafe sslmode
+  ---
+  duration_ms: 0.482327
+  type: 'test'
+  ...
+# Subtest: blocks ambiguous sslmode
+ok 14 - blocks ambiguous sslmode
+  ---
+  duration_ms: 0.432139
+  type: 'test'
+  ...
+# Subtest: blocks override host
+ok 15 - blocks override host
+  ---
+  duration_ms: 0.313221
+  type: 'test'
+  ...
+# Subtest: blocks direct transaction pooling
+ok 16 - blocks direct transaction pooling
+  ---
+  duration_ms: 6.914489
+  type: 'test'
+  ...
+# Subtest: blocks known demo secret
+ok 17 - blocks known demo secret
+  ---
+  duration_ms: 0.387771
+  type: 'test'
+  ...
+# Subtest: blocks demo seed flag
+ok 18 - blocks demo seed flag
+  ---
+  duration_ms: 0.771289
+  type: 'test'
+  ...
+# Subtest: blocks live payments
+ok 19 - blocks live payments
+  ---
+  duration_ms: 3.717416
+  type: 'test'
+  ...
+# Subtest: blocks worker credentials
+ok 20 - blocks worker credentials
+  ---
+  duration_ms: 2.479128
+  type: 'test'
+  ...
+# Subtest: blocks public secret
+ok 21 - blocks public secret
+  ---
+  duration_ms: 1.886383
+  type: 'test'
+  ...
+# Subtest: blocks insecure cookie
+ok 22 - blocks insecure cookie
+  ---
+  duration_ms: 0.253014
+  type: 'test'
+  ...
+# Subtest: blocks incorrect host
+ok 23 - blocks incorrect host
+  ---
+  duration_ms: 3.756932
+  type: 'test'
+  ...
+# Subtest: detects shared DB despite different pooler ports
+ok 24 - detects shared DB despite different pooler ports
+  ---
+  duration_ms: 0.488574
+  type: 'test'
+  ...
+# Subtest: detects shared purpose and cross-environment secrets
+ok 25 - detects shared purpose and cross-environment secrets
+  ---
+  duration_ms: 6.075745
+  type: 'test'
+  ...
+# Subtest: detects shared hosts across environments
+ok 26 - detects shared hosts across environments
+  ---
+  duration_ms: 4.955341
+  type: 'test'
+  ...
+# Subtest: local PSQL receives only sanitized loopback environment
+ok 27 - local PSQL receives only sanitized loopback environment
+  ---
+  duration_ms: 3.30505
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["INFRA_AUDIT_CONFIRM"]
+ok 28 - local guard rejects ["INFRA_AUDIT_CONFIRM"]
+  ---
+  duration_ms: 0.379277
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["NODE_ENV"]
+ok 29 - local guard rejects ["NODE_ENV"]
+  ---
+  duration_ms: 0.078109
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["VERCEL_ENV"]
+ok 30 - local guard rejects ["VERCEL_ENV"]
+  ---
+  duration_ms: 0.055972
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["PAYMENTS_MODE"]
+ok 31 - local guard rejects ["PAYMENTS_MODE"]
+  ---
+  duration_ms: 0.159274
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["DATABASE_URL"]
+ok 32 - local guard rejects ["DATABASE_URL"]
+  ---
+  duration_ms: 0.07202
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["DATABASE_URL"]
+ok 33 - local guard rejects ["DATABASE_URL"]
+  ---
+  duration_ms: 0.122818
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["DATABASE_URL"]
+ok 34 - local guard rejects ["DATABASE_URL"]
+  ---
+  duration_ms: 0.081155
+  type: 'test'
+  ...
+# Subtest: local guard rejects ["DATABASE_URL"]
+ok 35 - local guard rejects ["DATABASE_URL"]
+  ---
+  duration_ms: 0.067128
+  type: 'test'
+  ...
+# Subtest: manifest rejects missing, unknown and duplicate migration names
+ok 36 - manifest rejects missing, unknown and duplicate migration names
+  ---
+  duration_ms: 0.307214
+  type: 'test'
+  ...
+# Subtest: clean catalog remains REVIEW for metadata and TLS
+ok 37 - clean catalog remains REVIEW for metadata and TLS
+  ---
+  duration_ms: 0.242661
+  type: 'test'
+  ...
+# Subtest: catalog flags grants, RLS, stale backup, demo accounts and absent role
+ok 38 - catalog flags grants, RLS, stale backup, demo accounts and absent role
+  ---
+  duration_ms: 0.178292
+  type: 'test'
+  ...
+# Subtest: catalog rejects malformed data and mismatched DB identity/version/read-only
+ok 39 - catalog rejects malformed data and mismatched DB identity/version/read-only
+  ---
+  duration_ms: 0.285562
+  type: 'test'
+  ...
+# (node:240) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:240) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/backup/r2.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+# Subtest: protect two confirmed archives; unknown newer objects do not replace them
+ok 40 - protect two confirmed archives; unknown newer objects do not replace them
+  ---
+  duration_ms: 20.986885
+  type: 'test'
+  ...
+# Subtest: one completed backup blocks all deletion
+ok 41 - one completed backup blocks all deletion
+  ---
+  duration_ms: 3.5992
+  type: 'test'
+  ...
+# Subtest: checksum mismatch blocks deletion
+ok 42 - checksum mismatch blocks deletion
+  ---
+  duration_ms: 7.832398
+  type: 'test'
+  ...
+# Subtest: repeated pagination token fails before deletion
+ok 43 - repeated pagination token fails before deletion
+  ---
+  duration_ms: 15.490564
+  type: 'test'
+  ...
+# Subtest: malformed metadata fails closed
+ok 44 - malformed metadata fails closed
+  ---
+  duration_ms: 6.446704
+  type: 'test'
+  ...
+# Subtest: missing list flag and duplicate keys fail closed
+ok 45 - missing list flag and duplicate keys fail closed
+  ---
+  duration_ms: 2.618786
+  type: 'test'
+  ...
+# Subtest: retention below 30 days rejected without network
+ok 46 - retention below 30 days rejected without network
+  ---
+  duration_ms: 0.521624
+  type: 'test'
+  ...
+# Subtest: Staff signing requires separate read credentials
+ok 47 - Staff signing requires separate read credentials
+  ---
+  duration_ms: 8.771692
+  type: 'test'
+  ...
+# (node:241) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:241) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/backup/archive.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+# Subtest: accept disposable local target
+ok 48 - accept disposable local target
+  ---
+  duration_ms: 1.569841
+  type: 'test'
+  ...
+# Subtest: reject remote, ordinary and same-name targets
+ok 49 - reject remote, ordinary and same-name targets
+  ---
+  duration_ms: 1.957395
+  type: 'test'
+  ...
+# Subtest: encrypted roundtrip and rejection of tampering, wrong key and truncation
+ok 50 - encrypted roundtrip and rejection of tampering, wrong key and truncation
+  ---
+  duration_ms: 120.113203
+  type: 'test'
+  ...
+# (node:247) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:247) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/payroll/window.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+# Subtest: first payout respects chosen lookback
+ok 51 - first payout respects chosen lookback
+  ---
+  duration_ms: 1.775168
+  type: 'test'
+  ...
+# Subtest: next payout is consecutive despite changing report filter
+ok 52 - next payout is consecutive despite changing report filter
+  ---
+  duration_ms: 0.221378
+  type: 'test'
+  ...
+# Subtest: replayed or backward cutoff cannot create a window
+ok 53 - replayed or backward cutoff cannot create a window
+  ---
+  duration_ms: 0.118827
+  type: 'test'
+  ...
+# Subtest: historical earnings window remains unchanged
+ok 54 - historical earnings window remains unchanged
+  ---
+  duration_ms: 0.246909
+  type: 'test'
+  ...
+# (node:248) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:248) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/pos/cash.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+# Subtest: cash discrepancy and bounds
+ok 55 - cash discrepancy and bounds
+  ---
+  duration_ms: 2.491266
+  type: 'test'
+  ...
+# Subtest: recovery format abcd-2345
+ok 56 - recovery format abcd-2345
+  ---
+  duration_ms: 1.353692
+  type: 'test'
+  ...
+# Subtest: recovery format  ABCD2345 
+ok 57 - recovery format  ABCD2345 
+  ---
+  duration_ms: 0.653702
+  type: 'test'
+  ...
+# Subtest: recovery format ABCD--2345
+ok 58 - recovery format ABCD--2345
+  ---
+  duration_ms: 0.63692
+  type: 'test'
+  ...
+# Subtest: recovery format ABCD23456
+ok 59 - recovery format ABCD23456
+  ---
+  duration_ms: 0.267685
+  type: 'test'
+  ...
+# Subtest: recovery format ABCI2345
+ok 60 - recovery format ABCI2345
+  ---
+  duration_ms: 0.260665
+  type: 'test'
+  ...
+# Subtest: recovery format ABCD2340
+ok 61 - recovery format ABCD2340
+  ---
+  duration_ms: 0.215284
+  type: 'test'
+  ...
+# Subtest: recovery format 
+ok 62 - recovery format 
+  ---
+  duration_ms: 0.5878
+  type: 'test'
+  ...
+# Subtest: email HTML escaping
+ok 63 - email HTML escaping
+  ---
+  duration_ms: 0.636181
+  type: 'test'
+  ...
+# Subtest: email subject safety
+ok 64 - email subject safety
+  ---
+  duration_ms: 1.874901
+  type: 'test'
+  ...
+# Subtest: support input 
+ok 65 - support input 
+  ---
+  duration_ms: 0.767012
+  type: 'test'
+  ...
+# Subtest: support input https://example.com/a
+ok 66 - support input https://example.com/a
+  ---
+  duration_ms: 0.17716
+  type: 'test'
+  ...
+# Subtest: support input http://example.com
+ok 67 - support input http://example.com
+  ---
+  duration_ms: 0.482355
+  type: 'test'
+  ...
+# Subtest: support input javascript:alert(1)
+ok 68 - support input javascript:alert(1)
+  ---
+  duration_ms: 0.1078
+  type: 'test'
+  ...
+# Subtest: support input https://a:b@example.com
+ok 69 - support input https://a:b@example.com
+  ---
+  duration_ms: 0.084096
+  type: 'test'
+  ...
+# Subtest: support input not-url
+ok 70 - support input not-url
+  ---
+  duration_ms: 0.108131
+  type: 'test'
+  ...
+# Subtest: support input https://example.com/a b
+ok 71 - support input https://example.com/a b
+  ---
+  duration_ms: 0.06273
+  type: 'test'
+  ...
+# Subtest: stripe TEST gated
+ok 72 - stripe TEST gated
+  ---
+  duration_ms: 0.543747
+  type: 'test'
+  ...
+# Subtest: read-only R2 configuration rejects worker credential reuse
+ok 73 - read-only R2 configuration rejects worker credential reuse
+  ---
+  duration_ms: 2.960737
+  type: 'test'
+  ...
+# (node:259) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:259) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/scratch/75eaab0bdff3/review/src/modules/backup/manifest.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /workspace/scratch/75eaab0bdff3/review/package.json.
+# Subtest: authenticated manifest and local archive recover without source DB access
+ok 74 - authenticated manifest and local archive recover without source DB access
+  ---
+  duration_ms: 56.395903
+  type: 'test'
+  ...
+# Subtest: R2 archive transfer streams and verifies, rejects corruption and never overwrites
+ok 75 - R2 archive transfer streams and verifies, rejects corruption and never overwrites
+  ---
+  duration_ms: 52.97888
+  type: 'test'
+  ...
+# Subtest: missing objects and inaccessible storage are not reported available
+ok 76 - missing objects and inaccessible storage are not reported available
+  ---
+  duration_ms: 4.442941
+  type: 'test'
+  ...
+# Subtest: retention verifies both manifests before deletion and records intent before removing archive
+ok 77 - retention verifies both manifests before deletion and records intent before removing archive
+  ---
+  duration_ms: 11.363525
+  type: 'test'
+  ...
+# Subtest: independent R2 recovery roundtrip with authenticated manifest and empty local cache
+ok 78 - independent R2 recovery roundtrip with authenticated manifest and empty local cache
+  ---
+  duration_ms: 27.424226
+  type: 'test'
+  ...
+# Subtest: a failed delete leaves durable pending intent and does not declare expiration
+ok 79 - a failed delete leaves durable pending intent and does not declare expiration
+  ---
+  duration_ms: 5.191164
+  type: 'test'
+  ...
+1..79
+# tests 79
+# suites 0
+# pass 79
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1010.766645

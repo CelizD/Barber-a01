@@ -1,0 +1,10 @@
+$ vitest run
+
+ RUN  v4.1.12 /workspace/scratch/a635cb4c825d/barber-repo
+
+
+ Test Files  82 passed | 1 skipped (83)
+      Tests  372 passed | 1 skipped (373)
+   Start at  15:29:04
+   Duration  133.53s (transform 5.60s, setup 0ms, import 67.65s, tests 43.13s, environment 12ms)
+

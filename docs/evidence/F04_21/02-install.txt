@@ -1,0 +1,7 @@
+? Verifying lockfile against supply-chain policies (622 entries)...
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +453
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+✗ Lockfile failed supply-chain policy check (622 entries in 378ms)
+[ERR_PNPM_NO_OFFLINE_META] Failed to resolve @adobe/css-tools in package mirror /home/agent/.cache/pnpm/v11/metadata-full/registry.npmjs.org/@adobe/css-tools.jsonl

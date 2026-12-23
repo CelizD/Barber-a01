@@ -1,0 +1,70 @@
+{
+  "scope": "LOCAL_DISPOSABLE_DATABASE",
+  "controls": [
+    {
+      "control": "migration_manifest",
+      "status": "PASS",
+      "detail": "Expected: 55; pending: 0; unknown: 0."
+    },
+    {
+      "control": "RLS",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "PUBLIC grants",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "Data API effective grants",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "Elevated API roles",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "Schema CREATE",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "Sequence access",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "SECURITY DEFINER exposure",
+      "status": "PASS",
+      "detail": "0 finding(s)."
+    },
+    {
+      "control": "Default ACL exposure",
+      "status": "BLOCK",
+      "detail": "8 finding(s)."
+    },
+    {
+      "control": "api_roles_present",
+      "status": "PASS",
+      "detail": "Both synthetic anon/authenticated roles are needed to prove effective role ACL checks."
+    },
+    {
+      "control": "fixture_inventory",
+      "status": "PASS",
+      "detail": "Demo candidates: 0; active: 0; tenants: 0. Never delete automatically."
+    },
+    {
+      "control": "backup_metadata",
+      "status": "BLOCK",
+      "detail": "Recent completed metadata: 0; recent restore metadata: 0. Does not verify archives or provider recovery."
+    },
+    {
+      "control": "tls",
+      "status": "REVIEW",
+      "detail": "Local connection deliberately has no TLS; remote certificate validation pending."
+    }
+  ]
+}

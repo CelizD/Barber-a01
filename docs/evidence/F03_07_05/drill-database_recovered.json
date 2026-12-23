@@ -1,0 +1,56 @@
+{
+  "health": "UP",
+  "database": "UP",
+  "snapshot": {
+    "status": "WARNING",
+    "signals": [
+      {
+        "code": "BACKUP_EVIDENCE_OVERDUE",
+        "severity": "WARNING",
+        "count": 1
+      },
+      {
+        "code": "RESTORE_EVIDENCE_OVERDUE",
+        "severity": "REVIEW",
+        "count": 1
+      },
+      {
+        "code": "CRON_NO_EVIDENCE",
+        "severity": "REVIEW",
+        "count": 1,
+        "job": "reminders"
+      },
+      {
+        "code": "CRON_NO_EVIDENCE",
+        "severity": "REVIEW",
+        "count": 1,
+        "job": "memberships-renew"
+      },
+      {
+        "code": "CRON_NO_EVIDENCE",
+        "severity": "REVIEW",
+        "count": 1,
+        "job": "google-wallet"
+      },
+      {
+        "code": "CRON_LAST_UNHEALTHY",
+        "severity": "WARNING",
+        "count": 1,
+        "job": "apple-wallet"
+      },
+      {
+        "code": "CRON_NO_EVIDENCE",
+        "severity": "REVIEW",
+        "count": 1,
+        "job": "loyalty-campaigns"
+      },
+      {
+        "code": "CRON_LAST_UNHEALTHY",
+        "severity": "WARNING",
+        "count": 1,
+        "job": "payment-readiness"
+      }
+    ],
+    "observedAt": "2026-12-23T00:31:35.444Z"
+  }
+}

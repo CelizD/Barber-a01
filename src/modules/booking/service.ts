@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, lt, lte, notExists } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, lte, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
@@ -181,6 +181,19 @@ export async function createPublicBooking(params: {
 
   try {
     const result = await db.transaction(async (tx) => {
+      // Serialize contenders for the same tenant/barber before any CRM or
+      // voucher writes. The exclusion constraint remains the final DB guard.
+      // Two int4 keys use a dedicated namespace; hash collisions only serialize.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(41032, hashtext(${tenant.id + ":" + barber.id}))`);
+      const [occupied] = await tx.select({ id: appointments.id }).from(appointments)
+        .where(and(
+          eq(appointments.tenantId, tenant.id),
+          eq(appointments.barberId, barber.id),
+          inArray(appointments.status, ["PENDING", "CONFIRMED", "IN_PROGRESS"]),
+          lt(appointments.startsAt, endsAt),
+          gt(appointments.endsAt, startsAt),
+        )).limit(1);
+      if (occupied) throw new BookingConflictError();
       // A public booking is not proof of identity. Reuse the tenant's phone
       // index for scheduling, but never modify a historical profile from this flow.
       const findByPhone = () => tx.select().from(clients)

@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RuntimeMetricsPanel } from "./RuntimeMetricsPanel";
 import { useDashboardMobileNav } from "./DashboardShell";
+import type { ContinuitySnapshot } from "@/lib/observability/continuity";
 import type { RuntimeSnapshot } from "@/lib/observability/runtime";
 import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
 interface ObservabilityPayload {
   scope: string;
   runtime: RuntimeSnapshot;
+  continuity?: ContinuitySnapshot | null;
   metrics: {
     dbLatencyMs: number;
     openAlertsCount: number;
@@ -106,6 +108,21 @@ export function StaffObservabilityPanel() {
       {data && (
         <>
           <RuntimeMetricsPanel snapshot={data.runtime} />
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold">Continuidad operativa</h3>
+            {!data.continuity ? <p role="status" className="text-amber-300 text-xs">Sin evidencia disponible; no se puede confirmar la continuidad.</p> :
+              <>
+                <p className="text-xs">Estado: <span className={data.continuity.status === "CRITICAL" ? "text-red-300" : "text-amber-300"}>{data.continuity.status}</span> · {new Date(data.continuity.observedAt).toLocaleString("es-MX")}</p>
+                {data.continuity.signals.length === 0 ? <p className="text-xs text-emerald-400">Sin señales pendientes en la captura.</p> :
+                  <ul className="text-xs divide-y divide-white/[0.08]">
+                    {data.continuity.signals.map(signal => <li key={signal.code + (signal.job ?? "")} className="py-2 flex justify-between gap-2">
+                      <span>{signal.code}{signal.job ? " · " + signal.job : ""}</span>
+                      <span className={signal.severity === "CRITICAL" ? "text-red-300" : "text-amber-300"}>{signal.severity} · {signal.count}</span>
+                    </li>)}
+                  </ul>}
+              </>
+            }
+          </section>
           <div className="grid grid-cols-2 lg:grid-cols-6 border-y border-white/[0.1] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.1] text-xs">
             <div className="py-4 lg:px-3 first:lg:pl-0">
               <p className="text-[#86868b]">Latencia DB</p>

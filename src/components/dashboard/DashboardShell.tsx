@@ -1,9 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { BrandMark } from "@/components/brand/BarbertheusBrand";
-import { useRouter } from "next/navigation";
 import { ExternalLink, LogOut, Menu, QrCode, ShieldAlert, X, ChevronRight, Monitor } from "lucide-react";
 import { PwaControls } from "@/components/pwa/PwaControls";
 import { DashboardNavigation } from "./DashboardNavigation";
@@ -43,7 +41,6 @@ interface Props {
   children: React.ReactNode;
 }
 export function DashboardShell({ title, roleLabel, userName, publicSlug, expectedSessionScope, impersonatedByAdminEmail, children }: Props) {
-  const router = useRouter();
   const [supportExitError, setSupportExitError] = useState<string | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -136,8 +133,7 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
     try {
       const response = await fetch("/api/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error("No se pudo cerrar la sesión. Intenta nuevamente.");
-      router.push("/login");
-      router.refresh();
+      window.location.replace("/login");
     } catch {
       setLogoutError("No se pudo cerrar la sesión. Intenta nuevamente.");
     }
@@ -162,7 +158,7 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
     <p role="alert">La sesión Staff ya no está activa. No se muestran datos de la barbería.</p>
     <button type="button" onClick={handleExitSupport} className="btn-gold rounded-lg px-4 py-2">Salir de soporte</button>
     {supportExitError && <p role="alert">{supportExitError}</p>}
-    <Link href="/login" className="block text-sm underline">Volver al inicio de sesión</Link>
+    <a href="/login" className="block text-sm underline">Volver al inicio de sesión</a>
   </main>;
 
   return (
@@ -179,9 +175,10 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
         <header className="sticky top-0 z-30 border-b border-white/10 bg-[#101116]">
           <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
-              <Link href="/" aria-label="Inicio Barbertheus" className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-[#18191f]">
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- a document navigation resets the owner camera policy */}
+              <a href="/" aria-label="Inicio Barbertheus" className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-[#18191f]">
                 <BrandMark staff={roleLabel.startsWith("Staff")} className="size-10" />
-              </Link>
+              </a>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold sm:text-base">{title}</p>
                 <p className="truncate text-xs text-[#b1b1bd]"><span className="font-medium text-[#e9c782]">{roleLabel}</span> · {userName}</p>
@@ -191,7 +188,7 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
             <div className="hidden shrink-0 items-center gap-3 lg:flex">
               <PwaControls tenantSlug={publicSlug} compact />
               {expectedSessionScope && !impersonatedByAdminEmail && <button type="button" onClick={() => setDevicesOpen(true)} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs"><Monitor aria-hidden="true" className="size-4" /> Dispositivos</button>}
-              {publicSlug && <Link href={`/b/${publicSlug}`} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs">Portal público <ExternalLink aria-hidden="true" className="size-4" /></Link>}
+              {publicSlug && <a href={`/b/${publicSlug}`} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs">Portal público <ExternalLink aria-hidden="true" className="size-4" /></a>}
               <button type="button" onClick={handleLogout} className="btn-ghost flex items-center gap-2 rounded-lg px-3 py-2 text-xs"><LogOut aria-hidden="true" className="size-4" /> Salir</button>
             </div>
             <button ref={menuButton} type="button" onClick={() => setMobileMenuOpen(true)} aria-label="Abrir menú" aria-expanded={mobileMenuOpen} aria-controls="dashboard-mobile-menu"
@@ -218,8 +215,8 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
               <PwaControls tenantSlug={publicSlug} />
               {expectedSessionScope && !impersonatedByAdminEmail && <button type="button" onClick={() => { closeMenu(); setDevicesOpen(true); }} className="btn-ghost flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-sm">Dispositivos <Monitor aria-hidden="true" className="size-4" /></button>}
               {publicSlug && <>
-                <Link href={`/b/${publicSlug}`} onClick={() => closeMenu()} className="btn-ghost flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm">Portal público <ExternalLink aria-hidden="true" className="size-4" /></Link>
-                <Link href={`/b/${publicSlug}/walkin`} onClick={() => closeMenu()} className="btn-ghost flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm">Fila Walk-in <QrCode aria-hidden="true" className="size-4" /></Link>
+                <a href={`/b/${publicSlug}`} onClick={() => closeMenu()} className="btn-ghost flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm">Portal público <ExternalLink aria-hidden="true" className="size-4" /></a>
+                <a href={`/b/${publicSlug}/walkin`} onClick={() => closeMenu()} className="btn-ghost flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm">Fila Walk-in <QrCode aria-hidden="true" className="size-4" /></a>
               </>}
               <button type="button" onClick={handleLogout} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-red-400/25 bg-red-500/10 text-sm font-medium text-red-200"><LogOut aria-hidden="true" className="size-4" /> Cerrar sesión</button>
             </div>
@@ -235,8 +232,8 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
           {mobileNav && <aside className="sticky top-16 hidden h-[calc(100dvh-4rem)] w-[250px] shrink-0 flex-col border-r border-white/10 bg-[#0e0f13] lg:flex xl:w-[272px]">
             <DashboardNavigation nav={mobileNav} onNavigate={navigate} />
             {publicSlug && <div className="space-y-1 border-t border-white/10 p-3 text-sm">
-              <Link href={`/b/${publicSlug}`} className="flex items-center justify-between rounded-lg px-3 py-2 text-[#b9b9c2] hover:bg-white/5 hover:text-white">Portal público <ExternalLink aria-hidden="true" className="size-4 text-[#e9c782]" /></Link>
-              <Link href={`/b/${publicSlug}/walkin`} className="flex items-center justify-between rounded-lg px-3 py-2 text-[#b9b9c2] hover:bg-white/5 hover:text-white">Fila Walk-in <QrCode aria-hidden="true" className="size-4 text-[#e9c782]" /></Link>
+              <a href={`/b/${publicSlug}`} className="flex items-center justify-between rounded-lg px-3 py-2 text-[#b9b9c2] hover:bg-white/5 hover:text-white">Portal público <ExternalLink aria-hidden="true" className="size-4 text-[#e9c782]" /></a>
+              <a href={`/b/${publicSlug}/walkin`} className="flex items-center justify-between rounded-lg px-3 py-2 text-[#b9b9c2] hover:bg-white/5 hover:text-white">Fila Walk-in <QrCode aria-hidden="true" className="size-4 text-[#e9c782]" /></a>
             </div>}
           </aside>}
           <main id="dashboard-main" ref={main} tabIndex={-1} className={`min-w-0 flex-1 px-4 pb-10 pt-6 sm:px-6 xl:px-9 ${mobileNav ? "" : "mx-auto max-w-7xl"}`}>

@@ -2095,25 +2095,31 @@ describe("B2/B3 local payment lifecycle", () => {
     }
   });
   it("B7 normal rotation requires old TOTP and does not enable the pending secret", async () => {
-    const i = await financialOwner();
-    await expect(
-      maintainOwnerFinancialMfa(i, { action: "rotate_start", password: "wrong", code: i.code }),
-    ).rejects.toMatchObject({ status: 401 });
-    expect(
-      (
-        await maintainOwnerFinancialMfa(i, {
-          action: "rotate_start",
-          password: i.password,
-          code: i.code,
-        })
-      ).qrDataUrl,
-    ).toContain("data:image/");
-    expect(
-      openTotpSecret(
-        (await db.select().from(users).where(eq(users.id, a.owner.id)))[0].totpSecret!,
-        a.owner.id,
-      ),
-    ).toBe(i.secret);
+    // Both attempts must use the same TOTP window; do not weaken strict validation.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      const i = await financialOwner();
+      await expect(
+        maintainOwnerFinancialMfa(i, { action: "rotate_start", password: "wrong", code: i.code }),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(
+        (
+          await maintainOwnerFinancialMfa(i, {
+            action: "rotate_start",
+            password: i.password,
+            code: i.code,
+          })
+        ).qrDataUrl,
+      ).toContain("data:image/");
+      expect(
+        openTotpSecret(
+          (await db.select().from(users).where(eq(users.id, a.owner.id)))[0].totpSecret!,
+          a.owner.id,
+        ),
+      ).toBe(i.secret);
+    } finally {
+      clock.mockRestore();
+    }
   });
   it("Staff resolves only verified discrepancies and does not repeat monetary execution", async () => {
     const s = await sale();

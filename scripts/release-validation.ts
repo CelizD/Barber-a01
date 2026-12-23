@@ -66,8 +66,8 @@ function isolatedDatabase(raw: string | undefined) {
 function checkBackupTools() {
   for (const tool of ["pg_dump", "pg_restore"]) {
     const result = spawnSync(tool, ["--version"], { encoding: "utf8" });
-    if (result.error || result.status !== 0 || !/\(PostgreSQL\) 16\./.test(result.stdout ?? "")) {
-      throw new Error("POSTGRESQL_16_CLIENT_REQUIRED: " + tool);
+    if (result.error || result.status !== 0 || !/\(PostgreSQL\) 17\./.test(result.stdout ?? "")) {
+      throw new Error("POSTGRESQL_17_CLIENT_REQUIRED: " + tool);
     }
   }
 }
@@ -79,7 +79,7 @@ async function inspectDatabase(url: string, expected?: string[]) {
     } = await p.query(
       "SELECT current_database() AS name, current_setting('server_version_num')::int AS version",
     );
-    if (db.version < 160000 || db.version >= 170000) throw new Error("POSTGRESQL_16_REQUIRED");
+    if (db.version < 170000 || db.version >= 180000) throw new Error("POSTGRESQL_17_REQUIRED");
     if (db.name !== new URL(url).pathname.slice(1)) throw new Error("DATABASE_MISMATCH");
     if (expected) {
       const { rows } = await p.query("SELECT name FROM public._migrations ORDER BY name");

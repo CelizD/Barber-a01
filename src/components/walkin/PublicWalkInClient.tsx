@@ -262,8 +262,9 @@ export function PublicWalkInClient({
             </div>
 
             <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Servicio</label>
+              <label htmlFor="walkin-service" className="block text-xs text-[#a19d94] mb-1">Servicio</label>
               <select
+                id="walkin-service"
                 value={serviceId}
                 onChange={(e) => setServiceId(e.target.value)}
                 className="input-dark w-full rounded-md px-3 py-2.5 text-sm"
@@ -277,8 +278,9 @@ export function PublicWalkInClient({
             </div>
 
             <div>
-              <label className="block text-xs text-[#a19d94] mb-1">Preferencia de barbero</label>
+              <label htmlFor="walkin-barber" className="block text-xs text-[#a19d94] mb-1">Preferencia de barbero</label>
               <select
+                id="walkin-barber"
                 value={preferredBarberId}
                 onChange={(e) => setPreferredBarberId(e.target.value)}
                 className="input-dark w-full rounded-md px-3 py-2.5 text-sm"

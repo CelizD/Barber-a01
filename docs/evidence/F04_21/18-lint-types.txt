@@ -1,0 +1,3 @@
+ESLint complete: exit 0
+TypeScript check final: exit 0
+Additional R2 test/fixture lint: exit 0

@@ -21,6 +21,9 @@ describe("F02.08 backup job database invariants", () => {
       const { rows: [row] } = await client.query("SELECT status,restore_verified_at FROM saas_backup_snapshots WHERE id=$1",[id]);
       expect(row.status).toBe("COMPLETED");
       expect(row.restore_verified_at).toBeNull();
+      await client.query("UPDATE saas_backup_snapshots SET status='RETENTION_PENDING' WHERE id=$1",[id]);
+      await client.query("UPDATE saas_backup_snapshots SET status='EXPIRED' WHERE id=$1",[id]);
+      expect((await client.query("SELECT status FROM saas_backup_snapshots WHERE id=$1",[id])).rows[0].status).toBe("EXPIRED");
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
 });

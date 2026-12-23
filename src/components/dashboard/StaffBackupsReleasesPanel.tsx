@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Database, GitBranch } from "lucide-react";
+import { Database, Download, GitBranch } from "lucide-react";
 
 interface BackupRow {
   id: string;
@@ -13,6 +13,7 @@ interface BackupRow {
   checksumSha256: string;
   createdAt: string;
   archiveBytes: number | null;
+  archiveFormat: string | null;
   restoreVerifiedAt: string | null;
   failureCode: string | null;
 }
@@ -35,6 +36,8 @@ export function StaffBackupsReleasesPanel() {
   const [busy, setBusy] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [downloadsEnabled, setDownloadsEnabled] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   async function load() {
     const res = await fetch("/api/admin/backups");
@@ -42,6 +45,7 @@ export function StaffBackupsReleasesPanel() {
       const d = await res.json();
       setBackups(d.backups ?? []);
       setEnabled(d.backupRequestsEnabled === true);
+      setDownloadsEnabled(d.backupDownloadsEnabled === true);
       setReleases(d.releases ?? []);
     }
   }
@@ -67,6 +71,38 @@ export function StaffBackupsReleasesPanel() {
       setFeedback("No se pudo solicitar el respaldo.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleDownloadBackup(id: string) {
+    if (downloadingId) return;
+    setDownloadingId(id);
+    setFeedback("");
+    try {
+      const res = await fetch(`/api/admin/backups/${encodeURIComponent(id)}/download`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data.url !== "string") {
+        setFeedback(typeof data.error === "string" ? data.error : "No se pudo emitir la descarga temporal.");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = data.url;
+      link.download = typeof data.filename === "string" ? data.filename : `backup-${id}.pgdump.enc`;
+      link.rel = "noopener noreferrer";
+      link.referrerPolicy = "no-referrer";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setFeedback("Enlace de descarga temporal emitido y auditado. Expira en cinco minutos.");
+    } catch {
+      setFeedback("No se pudo iniciar la descarga temporal.");
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -102,6 +138,24 @@ export function StaffBackupsReleasesPanel() {
           </p>
         </div>
 
+        <div className="grid gap-3 sm:grid-cols-3 text-xs">
+          <div className="rounded-xl border border-white/[0.08] p-3">
+            <p className="text-[#86868b]">Almacenamiento objetivo</p>
+            <p className="mt-1 font-semibold text-[#f5f5f7]">Cloudflare R2 privado</p>
+          </div>
+          <div className="rounded-xl border border-white/[0.08] p-3">
+            <p className="text-[#86868b]">Frecuencia objetivo</p>
+            <p className="mt-1 font-semibold text-[#f5f5f7]">Cada 6 horas</p>
+          </div>
+          <div className="rounded-xl border border-white/[0.08] p-3">
+            <p className="text-[#86868b]">Retención objetivo</p>
+            <p className="mt-1 font-semibold text-[#f5f5f7]">30 días · mínimo 2 copias</p>
+          </div>
+        </div>
+        <div className="rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs leading-5 text-amber-100/80">
+          Las descargas emiten enlaces R2 de solo lectura que expiran en cinco minutos y registran cada emisión en auditoría. Se descarga únicamente el archivo cifrado; la restauración desde esta interfaz permanece deshabilitada y los ensayos se ejecutan en un destino aislado.
+        </div>
+
         <form onSubmit={handleRunBackup} className="flex flex-wrap gap-3">
           <input
             required
@@ -132,10 +186,17 @@ export function StaffBackupsReleasesPanel() {
                     {b.status === "COMPLETED" && b.archiveBytes !== null ? `${(b.archiveBytes / 1024 / 1024).toFixed(2)} MB · SHA-256: ${b.checksumSha256.slice(0, 16)}…` : b.status === "LEGACY_UNVERIFIED" ? "Registro histórico sin archivo restaurable" : b.failureCode ?? "Sin archivo verificado"}
                   </p>
                 </div>
-                <span className={`text-[11px] ${b.status === "COMPLETED" ? "text-emerald-400" : b.status === "FAILED" ? "text-red-400" : "text-amber-300"}`}>
-                  {({ COMPLETED: "Archivo verificado", QUEUED: "En cola", RUNNING: "En ejecución", FAILED: "Fallido", LEGACY_UNVERIFIED: "Histórico no verificado" } as Record<string, string>)[b.status] ?? b.status} · {new Date(b.createdAt).toLocaleString("es-MX")}
-                  {b.restoreVerifiedAt && <span className="block">Ensayo restaurado: {new Date(b.restoreVerifiedAt).toLocaleString("es-MX")}</span>}
-                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className={`text-[11px] ${b.status === "COMPLETED" ? "text-emerald-400" : b.status === "FAILED" ? "text-red-400" : "text-amber-300"}`}>
+                    {({ COMPLETED: "Archivo verificado", QUEUED: "En cola", RUNNING: "En ejecución", FAILED: "Fallido", LEGACY_UNVERIFIED: "Histórico no verificado", RETENTION_PENDING: "Retención pendiente de reconciliar", EXPIRED: "Vencido y eliminado" } as Record<string, string>)[b.status] ?? b.status} · {new Date(b.createdAt).toLocaleString("es-MX")}
+                    {b.restoreVerifiedAt && <span className="block">Ensayo restaurado: {new Date(b.restoreVerifiedAt).toLocaleString("es-MX")}</span>}
+                  </span>
+                  {downloadsEnabled && b.status === "COMPLETED" && b.archiveFormat === "PG_CUSTOM_AES256GCM_V1" && (
+                    <button type="button" onClick={() => void handleDownloadBackup(b.id)} disabled={downloadingId !== null} className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-3 py-1.5 text-[11px] text-[#dfbe7a] disabled:opacity-50">
+                      <Download className="h-3.5 w-3.5" /> {downloadingId === b.id ? "Preparando…" : "Descargar cifrado"}
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}
