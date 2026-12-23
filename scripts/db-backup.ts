@@ -1,5 +1,6 @@
 // Dedicated trusted host only. No database credentials or archive access on Vercel.
 import { Pool } from "pg";
+import { randomUUID } from "node:crypto";
 import { readFile, unlink, writeFile, access } from "node:fs/promises";
 import { r2Config, putR2Object, downloadR2Object, pruneR2Backups } from "../src/modules/backup/r2";
 import { archivePath, backupKey, decryptArchive, discard, FORMAT, pgEnvironment, runPg, verifyArchive, writeEncryptedArchive } from "../src/modules/backup/archive";
@@ -19,6 +20,8 @@ async function main() {
     ssl: env.PGSSLMODE === "disable" ? false : { rejectUnauthorized: true,
       ...(process.env.BACKUP_TLS_CA_FILE ? { ca: await readFile(process.env.BACKUP_TLS_CA_FILE, "utf8") } : {}) },
     max: 1, connectionTimeoutMillis: 10000,
+    // Enforce read-only mode at PostgreSQL for restore drills, not merely by convention.
+    ...(process.argv[2] === "--restore-drill" ? { options: "-c default_transaction_read_only=on" } : {}),
   });
   try {
     if (process.argv[2] === "--restore-drill") {
@@ -44,17 +47,25 @@ async function main() {
         child.stdout.resume();
         try { await Promise.all([decryptArchive(path,key,child.stdin,job.checksum_sha256),done]); }
         catch (e) { child.kill(); await done.catch(() => {}); throw e; }
-        await drill.query("SELECT count(*) FROM public.tenants");
-        await drill.query("SELECT count(*) FROM public._migrations");
+        const [{ rows: tenantRows }, { rows: migrationRows }, { rows: tableRows }] = await Promise.all([
+          drill.query("SELECT count(*)::int AS count FROM public.tenants"),
+          drill.query("SELECT count(*)::int AS count FROM public._migrations"),
+          drill.query("SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_%' AND c.relkind IN ('r','p')"),
+        ]);
+        if (tenantRows[0].count < 1 || migrationRows[0].count < 1 || tableRows[0].count < 1)
+          throw new Error("DRILL_RESTORE_CONTENT_INCOMPLETE");
         // Restore drills are strictly read-only against the source database.
         // Persist evidence only on the isolated worker filesystem; never update
         // production snapshot metadata or audit_logs from a recovery exercise.
-        const evidencePath = await archivePath(directory, id).then(path => path + ".restore-verified.json");
+        const evidencePath = await archivePath(directory, id).then(path => path + ".restore-verified-" + randomUUID() + ".json");
         await writeFile(evidencePath, JSON.stringify({
           snapshotId: id,
           checksumSha256: job.checksum_sha256,
           verifiedAt: new Date().toISOString(),
           targetDatabase: targetEnv.PGDATABASE,
+          restoredTenantCount: tenantRows[0].count,
+          restoredMigrationCount: migrationRows[0].count,
+          restoredTableCount: tableRows[0].count,
           result: "RESTORE_VERIFIED",
         }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
         console.log("Restauración aislada verificada; evidencia guardada localmente.");

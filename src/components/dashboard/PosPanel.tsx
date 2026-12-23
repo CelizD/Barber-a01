@@ -77,6 +77,22 @@ export function PosPanel({
   const [sales, setSales] = useState(initialSales);
   const [fulfilling, setFulfilling] = useState<string | null>(null);
   const [fulfillmentMessage, setFulfillmentMessage] = useState("");
+  const [showBackupReminder, setShowBackupReminder] = useState(false);
+  const [backupReminderMessage, setBackupReminderMessage] = useState("Revisa la protección de datos de tu barbería.");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/pos/close", { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!controller.signal.aborted && typeof data.backupReminder?.message === "string") {
+          setBackupReminderMessage(data.backupReminder.message);
+          setShowBackupReminder(true);
+        }
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [tenantId]);
 
   const chargeableAppointments = appointments.filter(
     (a) => a.status === "CONFIRMED" || a.status === "PENDING" || a.status === "IN_PROGRESS",
@@ -394,6 +410,8 @@ export function PosPanel({
       setFeedback(
         `Cierre de caja registrado (${data.close.salesCount} ventas · diferencia: ${diff}).`,
       );
+      setBackupReminderMessage(data.backupReminder?.message ?? "El cierre quedó registrado. Revisa la protección de datos de tu barbería.");
+      setShowBackupReminder(true);
     } finally {
       setClosing(false);
     }
@@ -435,6 +453,12 @@ export function PosPanel({
         </div>
       </div>
 
+      {showBackupReminder && (
+        <div role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-100 flex items-start justify-between gap-3">
+          <div><p className="font-semibold">Cierre registrado. Protección de datos.</p><p className="mt-1 text-amber-100/75">{backupReminderMessage} El aviso no bloquea operaciones ni modifica el cierre.</p></div>
+          <button type="button" onClick={() => setShowBackupReminder(false)} className="shrink-0 underline underline-offset-2">Cerrar</button>
+        </div>
+      )}
       {feedback && (
         <div className="rounded-md border border-[#c9a45c]/35 bg-[#c9a45c]/10 px-4 py-2.5 text-xs text-[#dfbe7a] space-y-1">
           <p>{feedback}</p>

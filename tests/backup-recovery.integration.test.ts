@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Pool } from "pg";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -33,6 +33,7 @@ describe.skipIf(!enabled)("F02.08 real PostgreSQL dump and isolated restore", ()
       await src.query(`CREATE TABLE public.tenants(id int primary key, name text);
         INSERT INTO public.tenants VALUES(1,'Recovery fixture');
         CREATE TABLE public._migrations(name text primary key);
+        INSERT INTO public._migrations VALUES('fixture_migration');
         CREATE TABLE public.audit_logs(action text, entity_type text, entity_id text);
         CREATE TABLE public.saas_backup_snapshots(id uuid default gen_random_uuid() primary key, label text, type text, status varchar(20) default 'COMPLETED',
         size_kb int default 0, checksum_sha256 varchar(128) not null, created_at timestamptz default now());
@@ -47,7 +48,9 @@ describe.skipIf(!enabled)("F02.08 real PostgreSQL dump and isolated restore", ()
       dst = new Pool({connectionString:testUrl(target)});
       expect((await dst.query("SELECT name FROM public.tenants WHERE id=1")).rows[0].name).toBe("Recovery fixture");
       expect((await src.query("SELECT restore_verified_at FROM public.saas_backup_snapshots WHERE id=$1",[job.id])).rows[0].restore_verified_at).toBeNull();
-      expect((await readFile(join(directory, job.id + ".pgdump.enc.restore-verified.json"), "utf8"))).toContain('"RESTORE_VERIFIED"');
+      const evidence = (await readdir(directory)).filter(name => name.startsWith(job.id + ".pgdump.enc.restore-verified-") && name.endsWith(".json"));
+      expect(evidence).toHaveLength(1);
+      expect(JSON.parse(await readFile(join(directory, evidence[0]), "utf8"))).toMatchObject({ result: "RESTORE_VERIFIED", restoredTenantCount: 1, restoredMigrationCount: 1 });
       await expect(worker("--restore-drill",job.id)).rejects.toThrow(); // not empty, never overwrite
     } finally {
       await src?.end(); await dst?.end();

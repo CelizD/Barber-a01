@@ -14,6 +14,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
   BarChart3,
+  Database,
   BellRing,
   Building2,
   Calendar,
@@ -74,6 +75,7 @@ const BillingReceiptsPanel = dynamic(() => import("./BillingReceiptsPanel").then
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TenantLocationSettings } from "./TenantLocationSettings";
 import { SupportCenterPanel } from "./SupportCenterPanel";
+import { OwnerBackupsPanel } from "./OwnerBackupsPanel";
 
 interface AppointmentRow {
   id: string;
@@ -258,6 +260,7 @@ type Tab =
   | "branches"
   | "settings"
   | "support"
+  | "backups"
   | "audit" | "permissions" | "plan";
 
 export function OwnerDashboardClient({
@@ -423,6 +426,7 @@ export function OwnerDashboardClient({
     { id: "rankings", label: "Ranking & Reseñas", icon: <Star className="h-4 w-4" /> },
     { id: "branches", label: "Sucursales", icon: <Building2 className="h-4 w-4" /> },
     { id: "settings", label: "Configuración", icon: <Settings className="h-4 w-4" /> },
+    ...(!isReception ? [{ id: "backups" as const, label: "Respaldos y datos", icon: <Database className="h-4 w-4" /> }] : []),
     ...(!isReception ? [{ id: "plan" as const, label: "Mi plan y consumo", icon: <Wallet className="h-4 w-4" /> }] : []),
     ...(!isReception ? [{ id: "permissions" as const, label: "Permisos del equipo", icon: <Users className="h-4 w-4" /> }] : []),
     ...(!isReception ? [{ id: "audit" as const, label: "Registro de actividad", icon: <FileText className="h-4 w-4" /> }] : []),
@@ -448,7 +452,7 @@ export function OwnerDashboardClient({
           },
           {
             title: "Administración",
-            ids: ["reports", "settings", "permissions", "audit", "plan", "support"],
+            ids: ["reports", "settings", "backups", "permissions", "audit", "plan", "support"],
           },
         ];
 
@@ -874,6 +878,7 @@ export function OwnerDashboardClient({
 
       {/* TAB: VORANTHEUS SUPPORT */}
       {tab === "support" && !isReception && <SupportCenterPanel />}
+      {tab === "backups" && !isReception && <OwnerBackupsPanel tenantName={tenant.name} />}
 
       {/* TAB: SETTINGS */}
       {tab === "settings" && (
