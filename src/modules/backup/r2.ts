@@ -66,13 +66,12 @@ async function request(config: R2Config, method: string, key: string, body?: Buf
 }
 export async function putR2Object(config: R2Config, key: string, body: Buffer, checksum: string) {
   const signed = signedRequest(config, "PUT", key, body);
-  const response = await fetch(signed.url, { method: "PUT", headers: {
-    ...signed.headers, "x-amz-meta-sha256": checksum, "content-type": "application/octet-stream",
-  }, body });
+  const response = await fetch(signed.url, { method: "PUT", headers: signed.headers, body });
   if (!response.ok) throw new Error("R2_UPLOAD_FAILED:" + response.status);
   const head = await request(config, "HEAD", key);
-  if (Number(head.headers.get("content-length")) !== body.length ||
-      head.headers.get("x-amz-meta-sha256") !== checksum) throw new Error("R2_UPLOAD_VERIFY_FAILED");
+  if (Number(head.headers.get("content-length")) !== body.length) throw new Error("R2_UPLOAD_VERIFY_FAILED");
+  const downloaded = await getR2Object(config, key);
+  if (sha256(downloaded) !== checksum) throw new Error("R2_UPLOAD_CHECKSUM_MISMATCH");
 }
 export async function getR2Object(config: R2Config, key: string): Promise<Buffer> {
   return Buffer.from(await (await request(config, "GET", key)).arrayBuffer());
