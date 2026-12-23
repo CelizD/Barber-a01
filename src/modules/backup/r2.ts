@@ -56,7 +56,8 @@ function signedRequest(config: R2Config, method: string, key: string, body?: Buf
   const signature = createHmac("sha256", kSigning).update(stringToSign).digest("hex");
   const authorization = "AWS4-HMAC-SHA256 Credential=" + config.accessKeyId + "/" + scope + ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
   const url = "https://" + host + canonicalUri + (query ? "?" + query : "");
-  return { url, headers: { ...headers, Authorization: authorization } };
+  const { host: _host, ...wireHeaders } = headers;
+  return { url, headers: { ...wireHeaders, Authorization: authorization } };
 }
 async function request(config: R2Config, method: string, key: string, body?: Buffer, query = "") {
   const signed = signedRequest(config, method, key, body, query);
