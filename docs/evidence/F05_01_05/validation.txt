@@ -1,0 +1,50 @@
+BARBERTHEUS — F05.01.05 — evidencias locales sanitizadas
+Fecha: 2026-12-24, Tijuana.
+HEAD main remoto/local: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+CI #158 success para base (no para cambios locales).
+Cambios F05.01.01/02/03/04 conservados. No AGENTS.md.
+Node 22.24.0, pnpm 12.21.0, PostgreSQL 17.12, Vitest 4.1.12.
+Antes: 65 migraciones; 20/24 Wallet aprobaron, 4 regresiones nuevas fallaron:
+  cuenta inactiva, prueba de correo retirada, claim rechazado, cliente desvinculado:
+  card_id continuaba asociado cuando debía pasar a NULL con obligación pendiente.
+Primera corrección: 66 migraciones, 24/24 Wallet.
+Suite final: 27/27 Google Wallet (7 nuevas), 464 Vitest aprobadas, 12 condicionales
+omitidas en esta corrida, 95 archivos aprobados, 9 condicionales, 0 fallos, 130.44 s.
+Incluye revocación con identidad recuperada antes del worker, nuevo ID, ledger intacto,
+aislamiento, endpoint con proveedor deshabilitado, idempotencia, prioridad, 429 y
+recuperación, rollback, ACL, bloqueo concurrente registro versus identidad.
+66/66 migraciones aplicadas de cero en bases general y browser independientes.
+Actualización incremental 0065 -> 0066 mediante migrador oficial:
+  identidad inválida, revisión 4/4 -> 5/4 PENDING, razón IDENTITY_RECONCILIATION,
+  registro de revocación y enlace NULL. Identidad válida suspendida y fila
+  histórica desvinculada mantienen huella de datos original y metadata NULL.
+  Ledger conserva 80 puntos (40 por tenant). Exit 0.
+ESLint: exit 0. Prettier de archivos tocados: aprobado. git diff --check aprobado.
+pnpm typecheck: exit 0. Build Next.js 15.5.31 completado, 99/99 páginas estáticas.
+Preflight sintético: ok=true, providerContacted=false, providerCertified=false.
+Infraestructura Node: 80/80 aprobadas.
+Instalación congelada en copia desechable: exit 0, lockfile sin cambios,
+política supply-chain válida en caché.
+Auditoría high/critical: aprobada, 0 alta/crítica; 1 moderada preexistente.
+Integraciones aisladas de CI (PG 17 desechable):
+  Catálogo/ACL: 1/1 Node.
+  Staff billing schema: 1/1 + 1/1 + 1/1.
+  Stripe simulado: 1/1.
+  Integridad multiempresa y nómina: 6/6.
+  Backup cifrado/restauración PostgreSQL: 1/1 + 1/1.
+  R2 HTTP firmado simulado: 1/1, no Cloudflare.
+  Consentimiento legal/versionado: 1/1.
+  Monitoreo: 2/2.
+  Todas las etapas aisladas aprobaron (incluye 12 condicionales de suite general).
+Playwright: 30/30 aprobadas, 0 reintentos, 0 fallos, 1.4 min; general_exit=0 e2e_exit=0.
+Chromium headless 156.0.8078.159 con override existente. Nueva prueba:
+  portal cliente, emisión deshabilitada, cancelación conserva enlace,
+  confirmación registra PENDING/CLIENT_REQUEST y elimina acción de revocación.
+Aviso standalone preexistente no bloqueante; 503 de scanner no disponible en
+prueba fail-closed de soporte, esperado. Clústeres de esta fase detenidos y eliminados.
+HEAD final: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+Sin credenciales reales, sin conexión Google real, sin cambios productivos, sin publicar.
+No cambios a migraciones históricas, lockfile, workflows, catálogo, cron ni Vercel.
+Decisión: F05.01.05 CERRADA EN ALCANCE LOCAL (Google Wallet simulado).
+NO-GO para activación real, proveedor, dispositivos y producción.
+F05.01.06 no iniciada.

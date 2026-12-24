@@ -1,0 +1,45 @@
+BARBERTHEUS — F05.01.07 — evidencias locales sanitizadas
+Fecha: 2026-12-24, Tijuana.
+HEAD main remoto/local: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+CI #158 success para commit base (no para cambios locales).
+F05.01.01–06 conservadas. No AGENTS.md. Sin nueva migración.
+Node 22.24.0, pnpm 12.21.0, PostgreSQL 17.12, Vitest 4.1.12.
+Antes de corrección: compilación previa de F05.01.06, 66 migraciones, prueba
+Playwright Pixel 7 emulado ejecutada con retries=0: 1 fallo reproducido.
+Esperado mensaje "Enlace inválido", se navegó a ruta inesperada en dominio
+Google; navegación completamente interceptada; no se contactó proveedor.
+Corrección: ruta canónica de guardado + forma de JWT compacto; límite 8192,
+rechazo de URL no textual/malformada; no seguir redirecciones de emisión,
+no-store. No se cambian backend, firma, modos, permisos ni schema.
+TypeScript exit 0. ESLint exit 0. git diff --check aprobado.
+Preflight sintético exit 0, ok=true, providerContacted=false, providerCertified=false.
+80/80 pruebas Node infraestructura.
+Instalación congelada en copia desechable exit 0, lockfile intacto;
+verificación supply-chain válida en caché. Auditoría high/critical exit 0,
+una vulnerabilidad moderada preexistente.
+Integraciones aisladas de CI (PG17 local): todas aprobaron, catálogo/ACL 1/1 Node;
+Staff billing 1/1 + 1/1 + 1/1; Stripe simulado 1/1; integridad/nómina 6/6;
+backup/restauración 1/1 + 1/1; R2 HTTP firmado simulado 1/1;
+consentimiento legal 1/1; monitoreo 2/2.
+Suite general: 95 archivos, 467 aprobadas, 12 condicionales omitidas y luego
+aprobadas en etapas aisladas, 0 fallos, 123.61 s; Wallet backend 30/30.
+66/66 migraciones desde cero en bases general/browser independientes.
+Build Next.js 15.5.31 finalizado, 99/99 páginas estáticas.
+Pruebas móviles de la corrida integral final:
+  Pixel 7 emulado (891 ms): ruta incorrecta rechazada, sin navegación.
+  Galaxy S24 emulado (2.3 s): 10 entradas inválidas rechazadas, HTTP 503
+  con recuperación y botón reutilizable; una única navegación al enlace de
+  referencia firmado sintéticamente, interceptada en Playwright.
+  Ambas: login y crecimiento de portal real local, sin scroll horizontal,
+  API real Wallet desactivada sin enlace y cache no-store.
+  Navegación externa bloqueada/servida de forma sintética; no se ejecutó app
+  nativa de Wallet ni se contactó Google. Service worker deshabilitado sólo
+  en esos contextos de prueba. No credenciales ni pases reales.
+
+Cierre de la corrida integral:
+  Playwright: 32/32 aprobadas (1.5 min), sin reintentos.
+  general_exit=0 e2e_exit=0.
+  Soporte: el HTTP 503 esperado del escáner simulado no impidió aprobar la regresión.
+  Los clústeres desechables de esta corrida fueron detenidos por la limpieza del script.
+  Decisión: F05.01.07 cerrada en alcance local; certificación física y proveedor real pendientes.
+  F05.01.08 no iniciada; sin publicar, sin modificar producción.

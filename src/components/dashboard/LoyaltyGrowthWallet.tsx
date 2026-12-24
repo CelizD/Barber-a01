@@ -11,7 +11,7 @@ type Data = {
     birthdayOptIn: boolean;
     recoveryOptIn: boolean;
   };
-  wallet: { apple: boolean; google: boolean };
+  wallet: { apple: boolean; google: boolean; googleRevocable: boolean };
 };
 export function LoyaltyGrowthWallet({
   tenantId,
@@ -24,7 +24,8 @@ export function LoyaltyGrowthWallet({
     [code, setCode] = useState(""),
     [qr, setQr] = useState<{ token: string; expiresAt: string; qrDataUrl: string } | null>(null),
     [feedback, setFeedback] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [confirmRevoke, setConfirmRevoke] = useState(false);
   const scope = { tenantId, clientId };
   async function action(payload: Record<string, unknown>) {
     if (busy) return;
@@ -57,13 +58,26 @@ export function LoyaltyGrowthWallet({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...scope, provider }),
+        redirect: "error",
+        cache: "no-store",
       });
       if (!r.ok) throw Error((await r.json()).error);
       if (provider === "google") {
-        const v = await r.json(),
-          u = new URL(v.url);
-        if (u.origin !== "https://pay.google.com") throw Error("Enlace inválido");
-        window.location.assign(u.href);
+        const v: unknown = await r.json().catch(() => null);
+        const url = v && typeof v === "object" && "url" in v ? v.url : null;
+        // Only the exact reference-only handoff produced by the server. No
+        // arbitrary paths, credentials, encoded separators, queries or fragments.
+        // This is a navigation guard, not signature or provider verification.
+        if (
+          typeof url !== "string" ||
+          url.length > 8192 ||
+          url !== url.trim() ||
+          !/^https:\/\/pay\.google\.com\/gp\/v\/save\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(
+            url,
+          )
+        )
+          throw Error("Enlace inválido");
+        window.location.assign(url);
       } else {
         const blob = await r.blob(),
           url = URL.createObjectURL(blob);
@@ -75,6 +89,30 @@ export function LoyaltyGrowthWallet({
       }
     } catch (e) {
       setFeedback(e instanceof Error ? e.message : "Wallet no disponible");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function revokeGoogle() {
+    if (busy) return;
+    setBusy(true);
+    setFeedback("");
+    try {
+      const r = await fetch("/api/client/loyalty/wallet", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...scope, provider: "google" }),
+      });
+      if (!r.ok) throw Error((await r.json()).error);
+      setData((current) =>
+        current ? { ...current, wallet: { ...current.wallet, googleRevocable: false } } : current,
+      );
+      setConfirmRevoke(false);
+      setFeedback(
+        "Solicitud registrada. La tarjeta se desactivará al sincronizar; tus puntos no cambian.",
+      );
+    } catch (e) {
+      setFeedback(e instanceof Error ? e.message : "No se pudo registrar la solicitud");
     } finally {
       setBusy(false);
     }
@@ -116,6 +154,42 @@ export function LoyaltyGrowthWallet({
               Guardar / actualizar Google Wallet
             </button>
           </div>
+          {data.wallet.googleRevocable &&
+            (confirmRevoke ? (
+              <div className="rounded-lg border border-white/10 p-3 space-y-2">
+                <p className="text-sm">
+                  La tarjeta anterior quedará invalidada al sincronizar. Tus puntos se conservan y
+                  podrás solicitar otra tarjeta.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="btn-ghost rounded px-3 py-2"
+                    onClick={() => void revokeGoogle()}
+                  >
+                    Confirmar revocación
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="btn-ghost rounded px-3 py-2"
+                    onClick={() => setConfirmRevoke(false)}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                className="btn-ghost rounded px-3 py-2 text-sm"
+                onClick={() => setConfirmRevoke(true)}
+              >
+                Revocar Google Wallet
+              </button>
+            ))}
           {(!data.wallet.apple || !data.wallet.google) && (
             <p className="text-xs text-[#a19d94]">
               Los proveedores no habilitados aparecerán disponibles cuando se configure la emisión

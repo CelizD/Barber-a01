@@ -24,6 +24,19 @@ type Counts = {
   campaign_email_failed?: number;
   support_overdue?: number;
   db_saturated?: number;
+  wallet_due?: number;
+  wallet_overdue?: number;
+  wallet_failed?: number;
+  wallet_expired_leases?: number;
+  wallet_revocations_pending?: number;
+  wallet_revocations_failed?: number;
+  wallet_restore_quarantined?: number;
+  wallet_revocations_overdue?: number;
+  wallet_revocations_age_unknown?: number;
+  wallet_uncertain_writes?: number;
+  wallet_guard_open?: number;
+  wallet_guard_saturated?: number;
+  wallet_guard_tenants_limited?: number;
 };
 type Run = { job_key: CronKey; status: string; age_minutes: number };
 export type OperationalEvidence = {
@@ -31,6 +44,8 @@ export type OperationalEvidence = {
   backups: { latestCompletedAt: string | null; latestRestoreEvidenceAt: string | null; retentionPending: number;
     r2LatestCompletedAt: string | null; r2LatestFailedAt: string | null; recordedR2ArchiveBytes: string; providerAvailability: "UNKNOWN" };
   stripe: { billingEvents24h: number; paymentEvents24h: number; latestBillingEventAt: string | null; providerAvailability: "UNKNOWN" };
+  googleWallet: { due: number; overdue: number; failed: number; expiredLeases: number; revocationsPending: number; revocationsFailed: number; restoreQuarantined: number; revocationsOverdue: number; revocationsAgeUnknown: number; uncertainWrites: number; providerAvailability: "UNKNOWN" };
+  googleWalletGuard: { issued: string; denied: string; circuitsOpenOrProbing: number; saturatedIssuers: number; limitedTenants: number; activeSlots: number; trips: string };
   resend: { requestAccepted24h: number; sandbox24h: number; failed24h: number; campaignAccepted24h: number;
     campaignFailedOrUncertain24h: number; deliveryVerification: "UNKNOWN" };
 };
@@ -74,6 +89,17 @@ export function evaluateContinuity(
   add("CAMPAIGN_EMAIL_FAILED_OR_UNCERTAIN_24H", "WARNING", counts.campaign_email_failed ?? 0);
   add("SUPPORT_FIRST_RESPONSE_OVERDUE", "WARNING", counts.support_overdue ?? 0);
   add("POSTGRES_CONNECTION_CAPACITY_HIGH", "WARNING", counts.db_saturated ?? 0);
+  add("GOOGLE_WALLET_QUEUE_OVERDUE", "WARNING", counts.wallet_overdue ?? 0);
+  add("GOOGLE_WALLET_LEASE_EXPIRED", "WARNING", counts.wallet_expired_leases ?? 0);
+  add("GOOGLE_WALLET_FAILED", "WARNING", counts.wallet_failed ?? 0);
+  add("GOOGLE_WALLET_REVOCATION_FAILED", "CRITICAL", counts.wallet_revocations_failed ?? 0);
+  add("GOOGLE_WALLET_RESTORE_QUARANTINED", "CRITICAL", counts.wallet_restore_quarantined ?? 0);
+  add("GOOGLE_WALLET_REVOCATION_OVERDUE", "CRITICAL", counts.wallet_revocations_overdue ?? 0);
+  add("GOOGLE_WALLET_REVOCATION_AGE_UNKNOWN", "REVIEW", counts.wallet_revocations_age_unknown ?? 0);
+  add("GOOGLE_WALLET_WRITE_UNCERTAIN", "WARNING", counts.wallet_uncertain_writes ?? 0);
+  add("GOOGLE_WALLET_CIRCUIT_OPEN_OR_PROBING", "WARNING", counts.wallet_guard_open ?? 0);
+  add("GOOGLE_WALLET_ISSUER_LIMIT", "WARNING", counts.wallet_guard_saturated ?? 0);
+  add("GOOGLE_WALLET_TENANT_LIMIT", "REVIEW", counts.wallet_guard_tenants_limited ?? 0);
   for (const job of cronKeys) {
     const run = runs.find((r) => r.job_key === job);
     const limit = expectedMinutes[job];
@@ -81,6 +107,8 @@ export function evaluateContinuity(
       if (limit) add("CRON_NO_EVIDENCE", "REVIEW", 1, job);
       continue;
     }
+    if (!Number.isFinite(run.age_minutes) || run.age_minutes < 0)
+      add("CRON_TIMESTAMP_INVALID", "WARNING", 1, job);
     if (run.status === "RUNNING" && run.age_minutes >= 15)
       add("CRON_STALE_RUNNING", "CRITICAL", 1, job);
     else if (["FAILED", "DEGRADED", "ABANDONED"].includes(run.status))
@@ -114,8 +142,33 @@ export async function readContinuity(pool: Pick<Pool, "query">): Promise<Continu
         count(*) FILTER (WHERE d.status IN ('FAILED','UNCERTAIN') AND j.mode='live')::int AS failed
       FROM public.loyalty_campaign_deliveries d JOIN public.loyalty_campaign_jobs j ON (d.tenant_id,d.campaign_id)=(j.tenant_id,j.id)
       WHERE j.channel='EMAIL' AND d.finished_at BETWEEN now()-interval '24 hours' AND now()
+    ), wallet AS (
+      SELECT count(*) FILTER (WHERE status IN ('PENDING','SYNCED') AND next_attempt_at<=now())::int AS wallet_due,
+        count(*) FILTER (WHERE status IN ('PENDING','SYNCED') AND next_attempt_at<=now()-interval '45 minutes')::int AS wallet_overdue,
+        count(*) FILTER (WHERE status='FAILED')::int AS wallet_failed,
+        count(*) FILTER (WHERE status='PROCESSING' AND lease_until<=now())::int AS wallet_expired_leases,
+        count(*) FILTER (WHERE card_id IS NULL AND (last_state IS DISTINCT FROM 'INACTIVE' OR desired_version<>synced_version OR status<>'SYNCED' OR last_balance IS DISTINCT FROM 0 OR last_synced_at IS NULL OR last_synced_at>now() OR last_error IS NOT NULL))::int AS wallet_revocations_pending,
+        count(*) FILTER (WHERE card_id IS NULL AND status='FAILED')::int AS wallet_revocations_failed,
+        count(*) FILTER (WHERE card_id IS NULL AND revoked_at<=now()-interval '45 minutes'
+          AND (last_state IS DISTINCT FROM 'INACTIVE' OR desired_version<>synced_version OR status<>'SYNCED' OR last_balance IS DISTINCT FROM 0 OR last_synced_at IS NULL OR last_synced_at>now() OR last_error IS NOT NULL))::int AS wallet_revocations_overdue,
+        count(*) FILTER (WHERE card_id IS NULL AND revoked_at IS NULL
+          AND (last_state IS DISTINCT FROM 'INACTIVE' OR desired_version<>synced_version OR status<>'SYNCED' OR last_balance IS DISTINCT FROM 0 OR last_synced_at IS NULL OR last_synced_at>now() OR last_error IS NOT NULL))::int AS wallet_revocations_age_unknown,
+        count(*) FILTER (WHERE last_error IN ('REMOTE_WRITE_UNCERTAIN','NETWORK'))::int AS wallet_uncertain_writes
+      FROM public.loyalty_google_sync
+    ), wallet_guard AS (
+      SELECT coalesce(sum(issued) FILTER (WHERE issue_window >= date_bin(interval '15 minutes',now(),'1970-01-01 UTC'::timestamptz)),0)::text AS wallet_guard_issued,
+        coalesce(sum(denied) FILTER (WHERE issue_window >= date_bin(interval '15 minutes',now(),'1970-01-01 UTC'::timestamptz)),0)::text AS wallet_guard_denied,
+        count(*) FILTER (WHERE open_until IS NOT NULL)::int AS wallet_guard_open,
+        count(*) FILTER (WHERE issued>=240 AND issue_window >= date_bin(interval '15 minutes',now(),'1970-01-01 UTC'::timestamptz))::int AS wallet_guard_saturated,
+        coalesce(sum(trips),0)::text AS wallet_guard_trips
+      FROM public.loyalty_google_issuer_guard
     )
-    SELECT now() AS observed_at,
+    SELECT now() AS observed_at, wallet.*, wallet_guard.*,
+      (current_database() ~ '^barber_restore_' OR NOT EXISTS (
+        SELECT 1 FROM public.loyalty_google_restore_quarantine WHERE singleton AND NOT blocked
+      ))::int AS wallet_restore_quarantined,
+      (SELECT count(*)::int FROM public.loyalty_google_tenant_guard WHERE issued>=60 AND issue_window>=date_bin(interval '15 minutes',now(),'1970-01-01 UTC'::timestamptz)) AS wallet_guard_tenants_limited,
+      (SELECT count(*)::int FROM public.loyalty_google_transport_slots WHERE expires_at>now()) AS wallet_guard_slots,
       client_connections, ordinary_capacity, (ordinary_capacity>0 AND client_connections::numeric/nullif(ordinary_capacity,0) >= .8)::int AS db_saturated,
       email.accepted AS email_accepted,email.sandbox AS email_sandbox,email.failed AS email_failed,
       campaigns.accepted AS campaign_email_accepted,campaigns.failed AS campaign_email_failed,
@@ -142,10 +195,11 @@ export async function readContinuity(pool: Pick<Pool, "query">): Promise<Continu
       (SELECT count(*)::int FROM public.saas_backup_snapshots WHERE (status='RUNNING' AND coalesce(started_at,created_at) < now()-interval '1 hour') OR (status='QUEUED' AND created_at < now()-interval '1 hour')) AS stuck_backup,
       coalesce((SELECT (status='FAILED')::int FROM public.saas_backup_snapshots WHERE status IN ('FAILED','COMPLETED') ORDER BY coalesce(finished_at,created_at) DESC,id DESC LIMIT 1),0) AS failed_backup,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('job_key',job_key,'status',status,'age_minutes',extract(epoch FROM now()-started_at)/60)), '[]'::jsonb)
-       FROM (SELECT DISTINCT ON(job_key) job_key,status,started_at FROM public.cron_job_runs ORDER BY job_key,started_at DESC,id DESC) latest) AS runs FROM connections CROSS JOIN email CROSS JOIN campaigns`,
+       FROM (SELECT DISTINCT ON(job_key) job_key,status,started_at FROM public.cron_job_runs ORDER BY job_key,started_at DESC,id DESC) latest) AS runs FROM connections CROSS JOIN email CROSS JOIN campaigns CROSS JOIN wallet CROSS JOIN wallet_guard`,
   };
   const result = await pool.query<Counts & {
     runs: Run[]; observed_at: Date; client_connections: number; ordinary_capacity: number;
+    wallet_guard_issued: string; wallet_guard_denied: string; wallet_guard_trips: string; wallet_guard_slots: number;
     email_accepted: number; email_sandbox: number; campaign_email_accepted: number;
     latest_backup: Date | null; latest_restore: Date | null; latest_r2_backup: Date | null; latest_r2_failure: Date | null;
     r2_bytes: string; latest_stripe_billing_event: Date | null; stripe_billing_events: number; stripe_payment_events: number;
@@ -162,6 +216,14 @@ export async function readContinuity(pool: Pick<Pool, "query">): Promise<Continu
       recordedR2ArchiveBytes: row.r2_bytes, providerAvailability: "UNKNOWN" },
     stripe: { billingEvents24h: row.stripe_billing_events, paymentEvents24h: row.stripe_payment_events,
       latestBillingEventAt: iso(row.latest_stripe_billing_event), providerAvailability: "UNKNOWN" },
+    googleWallet: { due: row.wallet_due ?? 0, overdue: row.wallet_overdue ?? 0, failed: row.wallet_failed ?? 0,
+      expiredLeases: row.wallet_expired_leases ?? 0, revocationsPending: row.wallet_revocations_pending ?? 0,
+      revocationsFailed: row.wallet_revocations_failed ?? 0, restoreQuarantined: row.wallet_restore_quarantined ?? 0,
+      revocationsOverdue: row.wallet_revocations_overdue ?? 0, revocationsAgeUnknown: row.wallet_revocations_age_unknown ?? 0,
+      uncertainWrites: row.wallet_uncertain_writes ?? 0, providerAvailability: "UNKNOWN" },
+    googleWalletGuard: { issued: row.wallet_guard_issued, denied: row.wallet_guard_denied,
+      circuitsOpenOrProbing: row.wallet_guard_open ?? 0, saturatedIssuers: row.wallet_guard_saturated ?? 0,
+      limitedTenants: row.wallet_guard_tenants_limited ?? 0, activeSlots: row.wallet_guard_slots, trips: row.wallet_guard_trips },
     resend: { requestAccepted24h: row.email_accepted, sandbox24h: row.email_sandbox, failed24h: row.email_failed ?? 0,
       campaignAccepted24h: row.campaign_email_accepted, campaignFailedOrUncertain24h: row.campaign_email_failed ?? 0, deliveryVerification: "UNKNOWN" },
   };

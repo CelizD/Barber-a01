@@ -1,6 +1,6 @@
 import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
-import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, notLike, sql } from "drizzle-orm";
 import { getRuntimeSnapshot } from "@/lib/observability/runtime";
 import { probeDatabase } from "@/lib/observability/health";
 import { z } from "zod";
@@ -17,6 +17,7 @@ import {
   userSessions,
 } from "@/db/schema";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
+import { WALLET_ISSUE_RATE_PREFIX } from "@/lib/auth/rate-limit";
 import { sessionScopeKey } from "@/lib/auth/jwt";
 
 const patchSchema = z.object({
@@ -50,7 +51,7 @@ async function handleGET() {
       .from(paymentWebhookEvents)
       .orderBy(desc(paymentWebhookEvents.processedAt))
       .limit(30),
-    db.select({ count: sql<number>`count(*)::int` }).from(authLoginAttempts).where(gt(authLoginAttempts.lockedUntil, now)),
+    db.select({ count: sql<number>`count(*)::int` }).from(authLoginAttempts).where(and(gt(authLoginAttempts.lockedUntil, now), notLike(authLoginAttempts.identifier, WALLET_ISSUE_RATE_PREFIX + "%"))),
     db.select({ count: sql<number>`count(*)::int` }).from(userSessions).where(and(isNull(userSessions.revokedAt), gt(userSessions.expiresAt, now))),
     db
       .select({

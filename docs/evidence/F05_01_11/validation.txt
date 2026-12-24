@@ -1,0 +1,36 @@
+F05.01.11 — QA local de contención PostgreSQL
+Fecha: 2026-12-24 Tijuana. Base: dbeda6402a49521bedd32da7f3828d008b3d08e2
+(PR #71), conservando cambios no publicados de F05.01.10.
+Rama: local/f05-01-10-wallet-guard.
+Entorno: PostgreSQL 17.12 desechable en loopback, Node 24.24.0,
+pnpm 11.25.0 y Vitest 4.1.12 (CI usa Node 22/pnpm 12).
+67/67 migraciones aplicadas de cero; ninguna nueva. Fixture inicial
+rechazado por falta de password explícito en URL local: control de seed
+correcto; repetir con password sintético de laboratorio, sin alterar
+el control, completó seeds base, fases 2–4 y membresías.
+Suite dirigida Wallet, guard, config y continuidad: 67/67, exit 0.
+Nuevas regresiones: 3/3 en dicha suite.
+- Fila emisor retenida por segunda conexión: SQLSTATE 55P03 real,
+  reserva/permiso/conclusión rechazan con mensaje sanitizado; otro
+  emisor admite, no se incrementa cuota/denegaciones/circuito y se
+  puede concluir/reanudar tras desbloqueo.
+- LOCK ACCESS EXCLUSIVE en auth_login_attempts: segundo DELETE de
+  cleanup bloqueado; rollback restaura la fila de negocio borrada
+  por primer DELETE; recuperación posterior limpia la fila.
+- Ruta real autenticada devuelve 503, Retry-After 5, no-store,
+  sin URL, sin fila nueva, sin contactos simulados; posterior éxito.
+80/80 Node infraestructura. Preflight sintético aprobado sin Google.
+Auditoría alta/crítica sin hallazgos; auditoría producción sin vulnerabilidades
+conocidas. Advertencia moderada preexistente de dependencia dev esbuild,
+no se cambian dependencias o lockfile.
+ESLint, TypeScript, build Next.js y git diff --check: exit 0.
+Build: 99/99 páginas estáticas. Chromium portátil 158.0.8127.0 en
+segunda base local recién migrada y sembrada; Playwright dirigido Wallet,
+revocación y Staff continuidad: 4/4, exit 0. No se repite suite completa
+de 32 E2E ni condicionales de backup/restore en esta subfase.
+Regresión general: 96 archivos aprobados, 483 pruebas aprobadas,
+12 condicionales omitidas, 0 fallos, exit 0 (128.46 s). No sumar
+la suite dirigida: está contenida en la regresión general.
+No commit, push, PR, despliegue ni credenciales o datos reales.
+
+Clústeres y binarios temporales de QA eliminados; cambios locales conservados.

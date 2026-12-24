@@ -1,0 +1,49 @@
+F05.01.16 — Evidencia local sanitizada — 2026-12-24 (America/Tijuana)
+Base: dbeda6402a49521bedd32da7f3828d008b3d08e2
+Rama de trabajo: local/f05-01-10-wallet-guard
+Sin commits, push, deploy ni acceso a Google Wallet/R2/Supabase reales.
+PostgreSQL server 17.12; pg_dump y pg_restore 17.12; datos sintéticos loopback.
+
+RESTORE FÍSICO: 1/1 opt-in (ensayo final dirigido); 0069 y 0070 cifrados.
+- Origen sintético destruido; no dependencia de conexión al origen.
+- Copia antigua ACTIVE/31 puntos frente al registro posterior del origen de
+  revocación/20 puntos. No se reconstruye ni se reaplica ese cambio.
+- Ledger 69 intacto; upgrade 70 confirmado; archivo 0070 conserva 70.
+- 8 comprobaciones ACL denegadas (anon y authenticated).
+- Modificación del archive, destinos ocupados y conexiones existentes rechazados.
+- Segunda restauración rechazada; marcador persistente tras renombrar y migrar.
+- Claim SQL anterior bloqueado por read-only; no es ejecución de binario antiguo.
+- Emisión/registro/worker bloqueados, cero llamadas a proveedor falso.
+- Diagnóstico offline NO_GO; sin certificación externa.
+Núcleo de evidencia del ensayo:
+[wallet-restore] {"sourceDestroyed":true,"migrationsRestored":69,"migrationsAfterUpgrade":70,"readOnlyRollbackBlocked":true,"renamedCloneBlocked":true,"providerContacted":false,"corruptArchiveRejected":true,"currentSchemaRestored":70,"occupiedAndConnectedTargetRejected":true,"aclDenied":8}
+
+QA DIRIGIDA
+10 archivos, 90/90 aprobadas, 89.12 s.
+Incluye concurrencia, carga, admisión, recuperación de procesos y cron,
+seguridad, backup/restore, capacidad y piloto.
+Backup histórico F02.08/F04.21: 1/1 aprobado (pg_dump/pg_restore reales).
+Catálogo PostgreSQL F03.07.02: 1/1 aprobado, migración 70; detección de
+permisos, secuencias, funciones inseguras y default ACL inyectados, luego
+retirados. Base exclusiva local. Primer arranque del runner tsx falló por
+restricción IPC; repetición con node --import tsx aprobada.
+
+QA ESTÁTICA Y COMPILACIÓN
+ESLint, TypeScript, Prettier de TS/TSX modificados y git diff --check: OK.
+Typecheck inicial detectó tipado del fixture NODE_ENV; corregido, final OK.
+Instalación lockfile congelada: OK.
+Preflight Wallet sintético: OK; providerContacted=false, providerCertified=false.
+Auditoría pnpm completa y producción: sin vulnerabilidades conocidas reportadas.
+Suite Node: 80/80; 0 fallidas, 0 omitidas en selección no opt-in.
+Build Next.js: OK; 99/99 páginas generadas.
+Playwright Chromium: 32/32 aprobadas (1.4 min), incluyendo controles Staff/MFA,
+sesiones, aislamiento multi-tenant, navegador/QR, y soporte con 503 esperado.
+Base navegador nueva: 70 migraciones y fixtures sintéticos.
+Vitest general: 99 archivos aprobados, 10 omitidos (109); 501 aprobadas,
+20 omitidas/opt-in (521); 0 fallidas, 137.23 s.
+No sumar como pruebas únicas las suites que se superponen.
+Los opt-in de Wallet restore/carga/crash y backup histórico se ejercitaron
+por separado; no implica ejecución de todo opt-in externo.
+
+Las tres instancias PostgreSQL desechables fueron apagadas y eliminadas.
+HEAD sin cambios; sin commit/push/deploy. Hashes del código y pruebas verificados.

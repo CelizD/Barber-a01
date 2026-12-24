@@ -2,6 +2,8 @@
  * Inspect an explicitly supplied environment snapshot. Never loads .env files,
  * contacts services or prints secret values. Not proof of deployed Vercel values.
  */
+import { validateGoogleWalletConfig } from "../src/modules/loyalty/google-wallet-config";
+
 export type AuditResult = {
   variable: string;
   status: "OK" | "MISSING" | "REVIEW" | "BLOCK";
@@ -74,11 +76,17 @@ export function auditProductionEnv(env: Record<string, string | undefined>): Aud
     );
   }
   const gateFlag = env.STAFF_GATE_ENABLED?.trim().toLowerCase();
-  add("STAFF_GATE_ENABLED", gateFlag === "true" ? "OK" : gateFlag === "false" ? "REVIEW" : "MISSING",
-    "Enable the Staff gate deliberately; explicit false requires review.");
+  add(
+    "STAFF_GATE_ENABLED",
+    gateFlag === "true" ? "OK" : gateFlag === "false" ? "REVIEW" : "MISSING",
+    "Enable the Staff gate deliberately; explicit false requires review.",
+  );
   for (const name of ["STAFF_BASIC_USER", "STAFF_BASIC_PASS"]) {
-    add(name, env[name]?.trim() ? "OK" : gateFlag === "true" ? "BLOCK" : "REVIEW",
-      "Required when Staff gate is enabled; values are never displayed.");
+    add(
+      name,
+      env[name]?.trim() ? "OK" : gateFlag === "true" ? "BLOCK" : "REVIEW",
+      "Required when Staff gate is enabled; values are never displayed.",
+    );
   }
   for (const name of [
     "SAAS_BILLING_ENABLED",
@@ -108,6 +116,34 @@ export function auditProductionEnv(env: Record<string, string | undefined>): Aud
       "Test/worker-only; keep absent from the production web environment.",
     );
   }
+  for (const [name, safe] of [
+    ["LOYALTY_WALLET_ENABLED", "false"],
+    ["GOOGLE_WALLET_SYNC_MODE", "disabled"],
+    ["LOYALTY_SCHEDULES_ENABLED", "false"],
+  ] as const) {
+    add(
+      name,
+      env[name] === safe ? "OK" : !env[name] ? "REVIEW" : "BLOCK",
+      "Wallet launch is not authorized; keep transport and scheduled jobs explicitly paused.",
+    );
+  }
+  const hasWalletConfig = [
+    "GOOGLE_WALLET_ISSUER_ID",
+    "GOOGLE_WALLET_CLASS_ID",
+    "GOOGLE_WALLET_SERVICE_EMAIL",
+    "GOOGLE_WALLET_PRIVATE_KEY",
+  ].some((name) => Boolean(env[name]?.trim()));
+  const walletConfig = hasWalletConfig ? validateGoogleWalletConfig(env) : undefined;
+  add(
+    "GOOGLE_WALLET_CONFIG",
+    walletConfig && !walletConfig.ok ? "BLOCK" : "REVIEW",
+    "Offline structural validation only; real issuer, class, service account rights and device verification are required.",
+  );
+  add(
+    "NEXT_PUBLIC_GOOGLE_WALLET_PRIVATE_KEY",
+    env.NEXT_PUBLIC_GOOGLE_WALLET_PRIVATE_KEY ? "BLOCK" : "OK",
+    "Never expose Wallet signing credentials to browser bundles.",
+  );
   add(
     "COOKIE_SECURE",
     env.COOKIE_SECURE === "false" ? "BLOCK" : env.COOKIE_SECURE === "true" ? "OK" : "REVIEW",

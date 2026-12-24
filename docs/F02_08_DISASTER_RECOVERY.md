@@ -27,3 +27,9 @@ Use a newly created EMPTY database named barber_restore_<unique> on a local, ind
 
 ## Automated acceptance and pending certification
 CI includes archive cryptographic tests, SQL state/uniqueness tests, native tenant-export preflight tests via Vitest and a separate real pg_dump/pg_restore fixture using disposable PostgreSQL. Remote R2, PostgreSQL 17 restoration, browser reminder persistence, real Staff account and tenant import remain to be certified. No production changes or migration are authorized by this branch.
+
+**F05.01.16 (local):** restore drills now quarantine the destination, set it
+read-only by default and reapply restrictive public ACLs. Do not point an
+application or an older binary at the restored database; physical restore
+verification is not authorization to replay external effects.
+See [Wallet restore and rollback](ROADMAP_V3_F05_01_16_WALLET_RESTORE_ROLLBACK.md).

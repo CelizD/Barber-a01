@@ -93,6 +93,8 @@ describe("F02.09 durable cron coordination", () => {
   });
   it("classifies safe failure states without recording provider details", () => {
     expect(classifyResult({ error: "secret" })).toBe("FAILED");
+    expect(classifyResult({ degraded: true, retried: 1, failed: 0 })).toBe("DEGRADED");
+    expect(classifyResult({ googleWallet: { degraded: true, retried: 1 } })).toBe("DEGRADED");
     expect(classifyResult({ accounts: { failed: 1 } })).toBe("DEGRADED");
     expect(classifyResult({ disabled: true })).toBe("SKIPPED");
     expect(classifyResult({ googleWallet: { skipped: "stale_requires_review" } })).toBe("DEGRADED");

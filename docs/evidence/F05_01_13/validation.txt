@@ -1,0 +1,79 @@
+F05.01.13 — QA local de contención, aislamiento y multiproceso
+Fecha 2026-12-24 (Tijuana). Base dbeda6402a49521bedd32da7f3828d008b3d08e2.
+Rama local/f05-01-10-wallet-guard; cambios previos .10–.12 conservados.
+PostgreSQL 17.12 desechable loopback, Node 24.24.0, pnpm 11.25.0,
+Vitest 4.1.12. CI declara Node 22/pnpm 12; no se certifica ese entorno aquí.
+67/67 migraciones aplicadas de cero; semillas base, fases 2–4 y membresías.
+
+Instalación: el primer intento --offline rechazó metadatos no disponibles
+por política de supply chain; instalación de lockfile normal y congelada
+posterior aprobadas, sin desactivar políticas. Override selectivo de esbuild
+0.18.20 a 0.25.12 en @esbuild-kit/core-utils. Diff del lockfile elimina los
+binarios antiguos y cambia esa resolución; no hay upgrades de runtime.
+Drizzle Kit CLI export offline de esquema: exit 0; no genera migración ni
+escribe DB. pnpm audit --audit-level low y --prod --audit-level low:
+No known vulnerabilities found; ambos exit 0. Preflight Wallet sintético
+ok=true, providerContacted=false, providerCertified=false, exit 0.
+80/80 Node infraestructura/local, exit 0. Lint y TypeScript iniciales exit 0.
+
+Primera ejecución dirigida: 52 aprobadas, 1 falló por expectativa .12 de
+CIRCUIT_OPEN para todas las solicitudes; con el bulkhead algunas se difieren
+antes del guard como TRANSPORT_BUSY. Se actualiza el criterio para ambos
+estados, exige al menos un CIRCUIT_OPEN y cero sincronizaciones, reintentos
+ni llamadas adicionales durante apertura/half-open. Sin debilitar la prueba
+atómica ni cambiar la lógica de circuito. Repetición dirigida final:
+53/53, 3 archivos, 49.89 s (incluye 4 opt-in .12/.13). Los casos unitarios
+de cola local y bloqueo real de fila con 32 solicitudes verificaron que
+pool.waitingCount=0, como máximo dos conexiones prestadas (incluye la
+conexión del fixture que mantiene el bloqueo), consulta general y emisor
+independiente funcionan, sin cobro de cuota y recuperación posterior.
+
+Agregados de primera ejecución multiproceso (antes de ampliar el check
+con intervalos de despacho):
+[wallet-multiprocess-active] {"processes":4,"poolMax":5,"successful":12,"balance":5,"busy":120,"elapsedMs":1929}
+[wallet-multiprocess-active] {"processes":4,"poolMax":5,"successful":12,"balance":8,"busy":134,"elapsedMs":1897}
+[wallet-multiprocess-admission] {"processes":4,"poolMax":5,"admitted":240,"denied":160,"elapsedMs":1747}
+Agregados de la repetición dirigida final (con otros checks de CI en
+paralelo; latencia orientativa y no comparable como microbenchmark):
+[wallet-capacity-local] {"rows":1000,"processed":150,"workers":2,"batches":50,"elapsedMs":7071.24,"p50Ms":263.96,"p95Ms":328.09,"p99Ms":351.39,"providerContacted":false}
+[wallet-queue-load] {"total":600,"due":120,"successful":120,"providerCalls":124,"peakConcurrent":3,"simulatedProviderDelayMs":20,"workers":8,"denied429":24,"denied503":24,"busy":70,"rounds":14,"drainMs":6126.25,"elapsedMs":6677.81,"samples":112,"p50Ms":0.032,"p95Ms":469.798,"maxMs":909.36,"providerContacted":false}
+[wallet-multiprocess-active] {"processes":4,"poolMax":5,"successful":12,"peakConcurrent":2,"balance":5,"busy":122,"elapsedMs":2193}
+[wallet-multiprocess-active] {"processes":4,"poolMax":5,"successful":12,"peakConcurrent":3,"balance":8,"busy":131,"elapsedMs":1897}
+[wallet-admission-load] {"concurrency":1,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":2.085,"p95Ms":4.208,"maxMs":15.545,"p99Ms":9.574,"elapsedMs":976.04,"operationsPerSecond":409.82,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":8,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":17.524,"p95Ms":37.227,"maxMs":86.924,"p99Ms":76.012,"elapsedMs":1052.94,"operationsPerSecond":379.89,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":32,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":76.762,"p95Ms":91.798,"maxMs":95.435,"p99Ms":94.519,"elapsedMs":961.17,"operationsPerSecond":416.16,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-multiprocess-admission] {"processes":4,"poolMax":5,"admitted":240,"denied":160,"elapsedMs":1918}
+
+Build Next 15.5.31: 99/99 páginas estáticas, exit 0. TypeScript y lint
+finales exit 0; Prettier de archivos exactos de .13 exit 0 (una invocación
+posterior con glob incluyó un archivo inexistente, no un defecto de formato).
+Git diff --check exit 0. Chromium portátil 158.0.8127.0, otro clúster local
+migrado y sembrado, cuatro E2E dirigidos 4/4, 9.8 s, sin reintentos:
+Staff MFA/continuidad agregada, dos handoffs móviles simulados y revocación.
+Primera ronda dirigida solamente; luego se amplía a los 32 E2E completos.
+No se repiten condicionales de backup/restauración.
+
+Regresión general final: 97 archivos aprobados, 9 condicionales omitidos,
+486 pruebas aprobadas, 16 omitidas (12 preexistentes + 4 opt-in .12/.13),
+0 fallos, 145.93 s. Repetición dirigida de .13: 3/3 (2 opt-in multiproceso
+más bloqueo real), 11.57 s. No sumar las pruebas dirigidas de regresión
+que ya se encuentran en la suite general. Los procesos comparten un host
+local, el tamaño 5 de pool de producción por PID, datos sintéticos y el
+proveedor simulado. No certificar capacidad sostenida ni producción.
+[wallet-multiprocess-active] {"processes":4,"poolMax":5,"successful":12,"peakConcurrent":2,"balance":5,"busy":138,"elapsedMs":1857}
+[wallet-multiprocess-active] {"processes":4,"poolMax":5,"successful":12,"peakConcurrent":3,"balance":8,"busy":133,"elapsedMs":1631}
+[wallet-multiprocess-admission] {"processes":4,"poolMax":5,"admitted":240,"denied":160,"elapsedMs":1631}
+
+Primera extensión E2E completa: 31/32 en 1.3 min; campañas falló porque
+la invocación omitió CRON_SECRET, comprobación explícita del fixture.
+No se modificó código de campañas ni sus comprobaciones. Repetir con
+las variables sintéticas de CI (cron, sandbox campañas, soporte SLA y
+antivirus simulado), en una base nueva. Resultados abajo.
+Repetición E2E final en base nueva con flags sintéticos de CI: 32/32,
+1.3 min, 0 fallos, sin reintentos. Ejecuta campañas sandbox, soporte SLA
+con antivirus simulado (503 esperado fail-closed sin scanner), seguridad,
+reservas, POS, sesiones, roles, Wallet, dashboards, Staff y demás flujos.
+Los servicios de Google no fueron contactados; no certifica antivirus real
+ni proveedor. No commit, push, PR, merge, despliegue ni datos reales.
+
+Clústeres desechables apagados y binarios/fixtures temporales eliminados.

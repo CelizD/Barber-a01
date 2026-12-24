@@ -1,0 +1,51 @@
+BARBERTHEUS — F05.01.06 — evidencias locales sanitizadas
+Fecha: 2026-12-24, Tijuana.
+HEAD main remoto/local: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+CI #158 success para base (no para cambios locales).
+F05.01.01–05 conservadas. No AGENTS.md. Sin nueva migración.
+Node 22.24.0, pnpm 12.21.0, PostgreSQL 17.12, Vitest 4.1.12.
+Antes: 26/28 pruebas Wallet aprobaron; dos regresiones fallaron:
+  Resultado synced:1 con fila PENDING.
+  Rollback de confirmación: attempts=0, esperado 1.
+Después de primera corrección: 29/29.
+Segunda corrida específica: 30/30, exit 0, 14.50 s; incluyen:
+  Ocho confirmaciones perdidas (rollback inducido sobre PostgreSQL real) -> FAILED;
+  conserva card_id NULL, última actividad y metadata de revocación; no reintenta
+  aunque la fecha esté vencida. Staff ve señal CRITICAL y conteos sin IDs ni PII.
+  Recuperación manual optimista local: versión antigua y repetición no modifican,
+  versión exacta reencola una fila; INACTIVE/0, metadata intacta, alerta desaparece.
+  Deadline compartido abortado entre PATCH y POST: no hay tercera llamada.
+  Cron real autenticado: 429 simulado, registro DEGRADED/PARTIAL_FAILURE,
+  recuperación posterior SUCCEEDED; controles de autorización y flag intactos.
+Prueba de capacidad funcional (no benchmark ni certificación de proveedor):
+  500 obligaciones sintéticas, antes due=10 overdue=10 failed=2 expiredLeases=3
+  revocationsPending=20 revocationsFailed=2; después due=7 overdue=7 failed=2,
+  expiredLeases=3 revocationsPending=17 revocationsFailed=2.
+  Solicitado limit=99; llamadas simuladas=3, resultado synced=3 failed=0 retried=0.
+  Las tres revocaciones reconciliadas INACTIVE/0. providerAvailability=UNKNOWN.
+  Primera invocación CLI tsx bloqueada por IPC local EPERM; se repitió el mismo
+  ensayo vía node --import tsx con runner PostgreSQL loopback: exit 0.
+ESLint exit 0. TypeScript pnpm typecheck exit 0. git diff --check aprobado.
+Preflight sintético ok=true, providerContacted=false, providerCertified=false.
+80/80 pruebas Node de infraestructura.
+Instalación congelada en copia desechable exit 0; lockfile existente y supply-chain
+válido en caché. Auditoría high/critical exit 0, 1 moderada preexistente.
+Integraciones aisladas CI (PostgreSQL desechable): todas aprobaron.
+  Catálogo/ACL 1/1 Node; Staff billing 1/1 + 1/1 + 1/1; Stripe simulado 1/1;
+  integridad multiempresa/nómina 6/6; backup/restauración 1/1 + 1/1,
+  R2 HTTP firmado simulado 1/1; consentimiento legal 1/1; monitoreo 2/2.
+Suite general: 95 archivos, 467 aprobadas, 12 condicionales omitidas y aprobadas
+en etapas aisladas, 0 fallos, 140.49 s; general_exit=0.
+66/66 migraciones aplicadas de cero en bases independientes general/browser.
+Build Next.js 15.5.31 exit 0, 99/99 páginas estáticas.
+Playwright: 30/30 aprobadas, sin reintentos, 1.4 min; e2e_exit=0.
+Panel Staff: requiere MFA, acceso de owner/anónimo denegado, evidencia agregada
+Wallet visible y providerAvailability UNKNOWN. Revocación del cliente pasó.
+Chromium 156.0.8078.159 override existente; aviso standalone preexistente;
+503 de prueba fail-closed de scanner de soporte esperado.
+Clústeres desechables de esta fase detenidos y eliminados.
+HEAD final: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+Sin publicación, credenciales reales, llamadas Google reales ni producción.
+Sin modificaciones a migraciones históricas, lockfile, workflows, catálogo o Vercel.
+Decisión: F05.01.06 CERRADA EN ALCANCE LOCAL. NO-GO proveedor/dispositivos/producción.
+F05.01.07 no iniciada.

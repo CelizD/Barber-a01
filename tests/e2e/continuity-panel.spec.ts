@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { db } from "../../src/db";
 import { generateCurrentTotpCode } from "../../src/lib/auth/totp";
 
 test("continuity panel requires Staff MFA and exposes only aggregate signals",async({browser,request})=>{
@@ -27,7 +30,32 @@ test("continuity panel requires Staff MFA and exposes only aggregate signals",as
     const {continuity}=await res.json();
     expect(["OK","REVIEW","WARNING","CRITICAL"]).toContain(continuity.status);
     expect(Array.isArray(continuity.signals)).toBe(true);
+    await expect(page.getByRole("heading",{name:"Google Wallet · cola local"})).toBeVisible();
+    expect(continuity.evidence.googleWallet).toEqual({
+      due:expect.any(Number),overdue:expect.any(Number),failed:expect.any(Number),
+      expiredLeases:expect.any(Number),revocationsPending:expect.any(Number),
+      revocationsFailed:expect.any(Number),restoreQuarantined:expect.any(Number),revocationsOverdue:expect.any(Number),revocationsAgeUnknown:expect.any(Number),uncertainWrites:expect.any(Number),providerAvailability:"UNKNOWN"
+    });
+    await expect(page.getByRole("heading",{name:"Google Wallet · protección local"})).toBeVisible();
+    expect(continuity.evidence.googleWalletGuard).toEqual({
+      issued:expect.any(String),denied:expect.any(String),circuitsOpenOrProbing:expect.any(Number),
+      saturatedIssuers:expect.any(Number),limitedTenants:expect.any(Number),activeSlots:expect.any(Number),trips:expect.any(String)
+    });
     for(const s of continuity.signals) expect(Object.keys(s).every(k=>["code","severity","count","job"].includes(k))).toBe(true);
+    // Wallet consumption throttling must not inflate access lockout counts.
+    const baseline=(await (await staff.request.get(path)).json()).metrics.activeLockoutsCount;
+    const walletKey="wallet-issue:v1:"+randomUUID();
+    const loginKey="login-account:v2:"+randomUUID();
+    try {
+      await db.execute(sql`INSERT INTO public.auth_login_attempts(identifier,failed_count,window_started_at,locked_until,updated_at)
+        VALUES (${walletKey},12,now(),now()+interval '15 minutes',now()),
+          (${loginKey},8,now(),now()+interval '15 minutes',now())`);
+      const snapshot=await (await staff.request.get(path)).json();
+      expect(snapshot.metrics.activeLockoutsCount).toBe(baseline+1);
+      expect(JSON.stringify(snapshot)).not.toContain(walletKey);
+    } finally {
+      await db.execute(sql`DELETE FROM public.auth_login_attempts WHERE identifier IN (${walletKey},${loginKey})`);
+    }
     expect(errors).toEqual([]);
   } finally {await owner.close();await staff.close();}
 });

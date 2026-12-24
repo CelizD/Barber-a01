@@ -11,7 +11,7 @@ function fixture() {
       services: [{ id: 'service-1' }], barberServices: [{ id: 'link-1', barberId: 'barber-1', serviceId: 'service-1' }],
       clients: [{ id: 'client-1' }], appointments: [{ id: 'appointment-1', branchId: 'branch-1', barberId: 'barber-1', clientId: 'client-1', serviceId: 'service-1' }],
       sales: [{ id: 'sale-1', branchId: 'branch-1', barberId: 'barber-1', clientId: 'client-1', appointmentId: 'appointment-1' }],
-      saleItems: [{ id: 'item-1', saleId: 'sale-1' }], cashRegisterCloses: rows(), inventoryProducts: [{ id: 'product-1' }],
+      saleItems: [{ id: 'item-1', saleId: 'sale-1', productId: 'product-1' }], cashRegisterCloses: rows(), inventoryProducts: [{ id: 'product-1' }],
       inventoryMovements: [{ id: 'movement-1', productId: 'product-1', saleId: 'sale-1' }],
     },
   };

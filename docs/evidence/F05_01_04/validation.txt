@@ -1,0 +1,54 @@
+BARBERTHEUS — F05.01.04 — evidencias locales sanitizadas
+Fecha: 2026-12-24, Tijuana.
+HEAD main remoto y local: 2a6d205b8b6b7b850d421251f99f697cad091e5f; CI #158 success.
+Conservados cambios locales F05.01.01/02/03.
+Node 22.24.0, pnpm 12.21.0, PG 17.12, Vitest 4.1.12.
+Antes: 64 migraciones; 16/18 aprobadas, 2 regresiones nuevas fallaron:
+  W06 next_attempt_at posterior a vencimiento de lote (false en vez de true).
+  W07 cambio de plan conservaba SYNCED (esperado PENDING).
+Después de primera corrección: migraciones 65/65 desde cero, 18/18 pruebas Google Wallet.
+Se ampliaron dos casos y se agregaron dos adicionales para reloj real, cambio durante
+I/O, rollback y ACL. Las pruebas de cierre se ejecutan contra la versión final.
+Suite general final, componente Wallet: 20/20 aprobadas (4 nuevas de esta fase).
+Caducidad por reloj real de PostgreSQL sin EXPIRE previo ni forzar la cola; saldo 23,
+después dos llamadas a expireBalance mantienen 23 con el mismo objeto.
+Plan/subscripción/programa/tenant: reencolado duradero, INACTIVE/0 y reactivación
+con saldo 30; flag no Wallet no causa reencolado. Cambio durante I/O preserva revisión.
+Rollback y ACL anon/authenticated aprobados.
+Prueba incremental adicional: 64 migraciones previas y tarjeta sintética SYNCED
+revisión 4/4 y ledger 40. Migrador oficial saltó las 64 registradas y aplicó 0065;
+huella de fila previa/posterior idéntica, ledger 40. Suspensión posterior reencoló
+la revisión 5/4 conservando la confirmación histórica 40; 65 migraciones.
+ESLint: exit 0. Prettier en archivos tocados: aprobado. git diff --check aprobado.
+Preflight sintético: aprobado, providerContacted=false, providerCertified=false.
+Infraestructura Node: 80/80 aprobadas.
+Instalación congelada en copia desechable idéntica: exit 0; lockfile existente,
+verificación supply-chain válida en caché de la fase anterior, sin cambios.
+Auditoría high/critical: exit 0, 0 alta/crítica, 1 moderada dev preexistente.
+Integraciones aisladas de CI (PG 17 desechable):
+  Catálogo/ACL: 1/1 Node.
+  Staff billing schema: 1/1 + 1/1 + 1/1.
+  Stripe simulado: 1/1.
+  Integridad multiempresa y nómina: 6/6.
+  Backup cifrado/restauración PostgreSQL: 1/1 + 1/1.
+  R2 HTTP firmado simulado: 1/1, no Cloudflare.
+  Consentimiento legal/versionado: 1/1.
+  Monitoreo: 2/2.
+  Todas las etapas aisladas aprobaron.
+Suite general: 95 archivos aprobados, 9 condicionales omitidos; 457 aprobadas,
+12 omitidas, 0 fallos, 128.09 s. Se aprobaron las condicionales en etapas aisladas.
+TypeScript pnpm typecheck: exit 0; build compiló y generó 99/99 páginas estáticas.
+65 migraciones aplicadas desde cero en bases independientes general/browser.
+Build Next.js 15.5.31: exit 0, 99/99 páginas estáticas.
+Playwright: 29/29 aprobadas, 0 reintentos, 0 fallos, 1.5 min, exit 0.
+Chromium headless 156.0.8078.159 mediante override preexistente; sin cambios de pruebas.
+Aviso preexistente next start/output standalone no bloqueante; HTTP 503 del scanner
+no disponible en prueba fail-closed de adjuntos, esperado.
+Clústeres desechables de esta fase detenidos y eliminados, confirmados.
+HEAD final: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+Sin credenciales reales, sin llamadas Google reales, sin publicar, sin tocar producción.
+No se activan cron, Vercel, Supabase, Stripe LIVE, Cloudflare ni cambian precios.
+Sin alteraciones a migraciones históricas: sólo 0065 nueva en local, lockfile y workflows intactos.
+Decisión: F05.01.04 CERRADA EN ALCANCE LOCAL (sincronización simulada).
+NO-GO certificación real, revocación integral, capacidad de scheduler y lanzamiento.
+F05.01.05 no iniciada.

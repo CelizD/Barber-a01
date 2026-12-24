@@ -1,0 +1,61 @@
+F05.01.14 / Barber-a01 / 2026-12-24, America/Tijuana
+Local only. Base HEAD dbeda6402a49521bedd32da7f3828d008b3d08e2
+Branch local/f05-01-10-wallet-guard; preserves uncommitted F05.01.10–13.
+PostgreSQL 17.12, separate disposable loopback databases; mock provider.
+No production credentials, Google writes, deploy, commit or push.
+
+Database:
+  Fresh migration 68/68 PASS.
+  Upgrade 0067 -> 0068 with existing PROCESSING/attempts=8, desired_version=4:
+    claimed_version NULL; old lease retained; anonymous and authenticated
+    SELECT denied (42501), claimed_version=5 rejected (23514).
+    migration ledger 68 entries; second invocation skipped all migrations.
+  First upgrade harness invocation failed due to pg Pool default connection
+    rather than the explicit fixture DB URL; corrected test harness and
+    repeated successfully. No application change required.
+
+Targeted wallet regression (first opt-in run):
+  3 files, 57/57 PASS, 69.37 s.
+  Includes .12 and .13 load tests, .14 same revision/newer revocation,
+  legacy NULL, ten active membership waves, eight actual worker SIGKILLs.
+  Sustained waves: 10 x 12 successful=120, 4 processes/wave, 17,020 ms
+    including startup and polling, peak transport concurrency <=3,
+    correct balance/version by wave, no duplicated success within a wave,
+    no residual slots, no provider contact.
+  Crashes: 8 killedProcesses, 0 unexpectedDispatches, 1 terminalFailures,
+    1 operatorRecoveries, 6,334 ms, no provider contact.
+    PostgreSQL logs show abrupt connections closed with open transactions.
+  Fixtures advance their lease/slot expirations; not a wall-time soak test.
+
+General regression:
+  pnpm test: 98 files passed, 9 skipped; 490 passed, 19 skipped (509),
+    136.65 s. 7 opt-in load tests exercised separately, 12 preexisting
+    conditional tests not executed. The 7 opt-ins include prior phases.
+  Node test suite: 80/80 PASS.
+  ESLint: PASS. TypeScript: PASS. Wallet preflight: PASS.
+  pnpm audit: no known vulnerabilities, exit 0.
+  pnpm audit --prod: no known vulnerabilities, exit 0.
+  Scoped Prettier: PASS. git diff --check: PASS.
+  Production build: 99/99 pages generated, exit 0.
+  Capacity planner: normal/degraded, missed cron, zero capacity, zero
+    margin, validation of negative/fractional/nonfinite/out-of-bounds inputs.
+
+Limitations: no external Google Wallet service, Android physical device,
+multi-host deployments, live secrets, production DB, hours/days of real load,
+actual provider tariff or published SLA. Test targets overlap; do not sum
+all test counts as unique coverage. Dependency audit is point-in-time.
+
+Final F05.01.14 focused repetition:
+  5/5 PASS (41 other cases filtered), 29.02 s.
+  120 successful in ten waves, 18,263 ms, <=3 concurrent transports.
+  Eight killed workers, no ninth dispatch, one terminal state, one explicit
+    fixture recovery, 6,233 ms.
+  One additional worker killed during cron claim; 2 pre-review blocks,
+    unconfirmed recovery rejected, duplicate recovery rejected,
+    1 audit event, 1 new revocation reconciled.
+
+Full E2E in Chromium, production build, separate fresh local database:
+  32/32 PASS in 1.3m. Included mobile simulated Google handoff, revocation,
+  Staff MFA, session/security headers, cross-tenant checks, support SLA and
+  simulated attachment scanner (intentional unavailable-scanner 503).
+  No production or Google credentials. Browser DB applied 68 migrations.

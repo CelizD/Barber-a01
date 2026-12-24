@@ -12,3 +12,5 @@ Implementación local. Requiere 0030, 0031 y 0032 en orden antes de publicar. Ap
 - Para diagnóstico administrativo, revisar la tabla privada public.loyalty_google_sync (estado, intentos, last_error, próxima ejecución). Tras corregir una causa permanente, el administrador SQL puede reencolar una fila específica con status='PENDING', attempts=0, next_attempt_at=now() WHERE id=... AND status='FAILED'. No exponer esta tabla a clientes. Rotar claves del mismo emisor es posible; cambiar emisor/clase requiere plan de migración y revocación previa de los objetos antiguos.
 - F01.06D no estaba publicado cuando se creó F02. Si existieran objetos emitidos con el flujo anterior, requieren migración explícita; no se asume su existencia ni se crean duplicados intencionalmente.
 - Prueba local usa claves generadas y un proveedor simulado; no se ha verificado recepción en teléfono ni aprobación por Google.
+
+Diagnóstico local de lanzamiento y criterios GO/NO-GO: [F05.01.17](ROADMAP_V3_F05_01_17_WALLET_RELEASE_READINESS.md).

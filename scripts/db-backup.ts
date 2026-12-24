@@ -6,6 +6,7 @@ import { r2Config, r2DownloadConfig, putR2Object, putR2File, getR2Object, downlo
 import { archivePath, backupKey, decryptArchive, discard, FORMAT, pgEnvironment, runPg, validateDrillTarget, verifyArchive, writeEncryptedArchive } from "../src/modules/backup/archive";
 
 import { makeRecoveryManifest, verifyRecoveryManifest, manifestObjectKey, writeRecoveryManifest } from "../src/modules/backup/manifest";
+import { assertEmptyRestoreTarget, isolateRestoreTarget, sealRestoredDatabase } from "../src/modules/backup/restore-quarantine";
 
 async function main() {
   if (process.env.BACKUP_WORKER_ENABLED !== "true") throw new Error("BACKUP_WORKER_DISABLED");
@@ -36,6 +37,8 @@ async function main() {
       const id = process.argv[3];
       const target = process.env.BACKUP_DRILL_URL;
       if (!id || !target || process.env.BACKUP_DRILL_CONFIRM !== "ISOLATED_EMPTY_DATABASE") throw new Error("DRILL_CONFIRMATION_REQUIRED");
+      const targetUrl = new URL(target);
+      if (targetUrl.search || targetUrl.hash) throw new Error("DRILL_TARGET_NOT_ISOLATED");
       const targetEnv = pgEnvironment(target);
       const path = await archivePath(directory, id);
       const storage = useR2 ? r2DownloadConfig() : null;
@@ -50,21 +53,25 @@ async function main() {
       }
       if ((await stat(path)).size !== manifest.archiveBytes) throw new Error("RECOVERY_ARCHIVE_SIZE_MISMATCH");
       await decryptArchive(path, key, discard(), manifest.checksumSha256);
-      const drill = new Pool({ host: targetEnv.PGHOST, port: Number(targetEnv.PGPORT), database: targetEnv.PGDATABASE, user: targetEnv.PGUSER, password: targetEnv.PGPASSWORD, ssl: false, max: 1, idleTimeoutMillis: 0, connectionTimeoutMillis: 10000 });
+      const drill = new Pool({ host: targetEnv.PGHOST, port: Number(targetEnv.PGPORT), database: targetEnv.PGDATABASE, user: targetEnv.PGUSER, password: targetEnv.PGPASSWORD, ssl: false, max: 1, idleTimeoutMillis: 0, connectionTimeoutMillis: 10000, options: "-c default_transaction_read_only=off" });
       try {
+        const session = await drill.connect();
+        try {
         // Serialize cooperating restore workers on the same disposable target.
-        await drill.query("SELECT pg_advisory_lock(41033, 21)");
-        const { rows: [empty] } = await drill.query("SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_%' AND c.relkind IN ('r','p','v','m','S','f')");
-        if (empty.n !== 0) throw new Error("DRILL_TARGET_NOT_EMPTY");
-        const { child, done } = runPg("pg_restore", ["--dbname", targetEnv.PGDATABASE, "--no-password", "--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges"], targetEnv);
+        const lock = await session.query("SELECT pg_try_advisory_lock(41033, 21) AS acquired");
+        if (lock.rows[0].acquired !== true) throw new Error("DRILL_ALREADY_ACTIVE");
+        await assertEmptyRestoreTarget(session);
+        await isolateRestoreTarget(session, targetEnv.PGDATABASE);
+        // Only this dedicated restore process may override the target's default
+        // read-only state. All new application connections remain read-only.
+        const { child, done } = runPg("pg_restore", ["--dbname", targetEnv.PGDATABASE, "--no-password", "--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges"], { ...targetEnv, PGOPTIONS: "-c default_transaction_read_only=off" });
         child.stdout.resume();
         try { await Promise.all([decryptArchive(path,key,child.stdin,manifest.checksumSha256),done]); }
         catch (e) { child.kill(); await done.catch(() => {}); throw e; }
-        const [{ rows: tenantRows }, { rows: migrationRows }, { rows: tableRows }] = await Promise.all([
-          drill.query("SELECT count(*)::int AS count FROM public.tenants"),
-          drill.query("SELECT count(*)::int AS count FROM public._migrations"),
-          drill.query("SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_%' AND c.relkind IN ('r','p')"),
-        ]);
+        await sealRestoredDatabase(session);
+        const { rows: tenantRows } = await session.query("SELECT count(*)::int AS count FROM public.tenants");
+        const { rows: migrationRows } = await session.query("SELECT count(*)::int AS count FROM public._migrations");
+        const { rows: tableRows } = await session.query("SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_%' AND c.relkind IN ('r','p')");
         if (tenantRows[0].count < 1 || migrationRows[0].count < 1 || tableRows[0].count < 1)
           throw new Error("DRILL_RESTORE_CONTENT_INCOMPLETE");
         // Recovery never contacts the source database.
@@ -76,6 +83,9 @@ async function main() {
           checksumSha256: manifest.checksumSha256,
           verifiedAt: new Date().toISOString(),
           sourceDatabaseIndependent: true,
+          walletQuarantined: true,
+          databaseReadOnlyByDefault: true,
+          publicAclRestricted: true,
           archiveVerifiedAt: manifest.verifiedAt,
           targetDatabase: targetEnv.PGDATABASE,
           restoredTenantCount: tenantRows[0].count,
@@ -84,6 +94,7 @@ async function main() {
           result: "RESTORE_VERIFIED",
         }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
         console.log("Restauración aislada verificada; evidencia guardada localmente.");
+        } finally { session.release(); }
       } finally { await drill.end(); }
       return;
   }

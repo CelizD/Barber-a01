@@ -9,6 +9,12 @@ const MAX_ATTEMPTS = 8;
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 
+// Independent namespace; Wallet quota must never lock login/MFA.
+export const WALLET_ISSUE_RATE_PREFIX = "wallet-issue:v1:";
+export function walletIssueRateKey(userId: string): string {
+  return WALLET_ISSUE_RATE_PREFIX + createHmac("sha256", getJwtSecretString()).update(userId).digest("hex");
+}
+
 export function loginAccountKey(email: string): string {
   return "login-account:v2:" + createHmac("sha256", getJwtSecretString()).update(email.trim().toLowerCase()).digest("hex");
 }

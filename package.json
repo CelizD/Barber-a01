@@ -23,6 +23,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "check:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "wallet:preflight": "node --import tsx scripts/google-wallet-preflight.ts",
+    "wallet:pilot:local": "node --import tsx scripts/wallet-pilot-check.ts",
     "cron:recover": "tsx scripts/cron-recover.ts",
     "audit:production-env": "tsx scripts/audit-production-env.ts",
     "validate:release": "tsx scripts/release-validation.ts",
@@ -35,7 +37,8 @@
     "obs:smoke:local": "node --import tsx scripts/observability-local-smoke.ts",
     "perf:load:local": "node --import tsx scripts/performance-load.ts",
     "security:smoke:local": "node --import tsx scripts/security-local-smoke.ts",
-    "continuity:local": "tsx scripts/continuity-local.ts"
+    "continuity:local": "tsx scripts/continuity-local.ts",
+    "wallet:launch:local": "node --import tsx scripts/wallet-launch-check.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

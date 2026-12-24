@@ -1,0 +1,32 @@
+BARBERTHEUS Roadmap V3 F05.01.02 — cierre local, segunda validación
+Fecha: 2026-12-24, Tijuana.
+HEAD main remoto y local 2a6d205b8b6b7b850d421251f99f697cad091e5f; CI #158 de base aprobado.
+Sin cambios de runtime desde las correcciones documentadas en validation.txt.
+Node 22.24.0 (paquete oficial, integridad SHA-512 comprobada), pnpm 12.21.0, PostgreSQL 17.12.
+Playwright 1.66.1; Chromium headless Debian 156.0.8078.159 (SHA-256 de paquetes verificado
+contra índice Debian). El CDN de Playwright falló; se utilizó sólo el override preexistente.
+Prueba de arranque y página local correcta. Sin cambios a Playwright ni sus pruebas.
+Instalación congelada: exit 0, directorio desechable sin secretos; lock/manifiestos idénticos.
+Almacén virtual: lock idéntico y sets de directorios de paquetes idénticos al repositorio.
+Se conservó verificación de certificados TLS, usando CA de confianza del entorno.
+Auditoría pnpm audit --audit-level high: exit 0; 0 altas, 0 críticas.
+Auditoría completa: exit 1 por 1 moderada; esbuild 0.18.20 de desarrollo,
+  .>drizzle-kit>@esbuild-kit/esm-loader>@esbuild-kit/core-utils>esbuild
+  GHSA-67mh-4wv8-2f99 (parche >=0.25.0); deuda explícita, no cambiar lock sin pruebas.
+Preflight sintético: aprobado, providerContacted=false, providerCertified=false.
+Infraestructura Node: 80/80 aprobadas.
+PostgreSQL: clúster exclusivo loopback, 2 bases sintéticas independientes, 64/64 migraciones cada una.
+Suite general final: 95 archivos aprobados, 9 condicionales omitidos; 449 aprobadas, 12 omitidas,
+  exit 0, 125.14 s. Las 12 condicionales se aprobaron en las etapas aisladas de validation.txt.
+  Incluidas las 12 pruebas Google Wallet y las 15 de configuración.
+Build Next: exit 0; lint y tipos integrados aprobados, 99/99 páginas estáticas.
+Playwright: 29/29 aprobadas, 0 reintentos, 0 fallos, exit 0, 1.5 minutos.
+  Verificados cinco roles, sesiones/MFA, navegación, permisos, agenda, caja, fidelización,
+  campañas, legal, QR, soporte/SLA/adjuntos (simulador de antivirus), recuperación de notificaciones.
+  El 503 inicial de adjuntos sin scanner fue la respuesta esperada de fail-closed.
+  Advertencia no bloqueante preexistente next start/output standalone; no se alteró config.
+Clúster detenido; sin uso de datos productivos, secretos de proveedor ni servicios reales.
+No commit, push, PR, merge o modificación de Supabase/Vercel/Stripe/producción.
+Conclusión: GO para continuar desarrollo LOCAL F05.01.03.
+Google Wallet Demo real/Android físico, emisor/permisos y condiciones reales de concurrencia
+y capacidad del proveedor pendientes; NO-GO para activación real o lanzamiento.

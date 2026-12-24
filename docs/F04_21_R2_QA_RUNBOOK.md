@@ -26,3 +26,9 @@ unset R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_DOWNLOAD_ACCESS_KEY
 The suite verifies read-token PUT denial, three complete encrypted uploads and manifests, independent hash/manifest validation, retention of two protected archives, expiration of only one synthetic archive, then restoration into empty PostgreSQL after dropping the synthetic source. Recovery uses a separate empty directory and read token only. The future reference date is synthetic for the retention test; never run this on a shared bucket.
 
 Report only sanitized test summary and exit code; never send credentials, signed URLs, or recovery keys. No real provider result is claimed without this evidence.
+
+F05.01.16 adds an irreversible application-level Wallet quarantine and
+read-only-by-default destination to the isolated restore drill. Restored
+ACLs are intentionally restricted, not production ACL certification.
+Do not reopen a drill database for service or replay remote effects after
+a snapshot; see [restore and rollback runbook](ROADMAP_V3_F05_01_16_WALLET_RESTORE_ROLLBACK.md).
