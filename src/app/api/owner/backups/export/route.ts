@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -25,7 +26,7 @@ import { hasSameRequestOrigin } from "@/lib/security/browser-request";
  * backup: it contains only allow-listed business records and never includes
  * authentication secrets, platform billing, other tenants, or backup archives.
  */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (auth.session.impersonatedByAdminId) {
@@ -97,3 +98,5 @@ export async function POST(request: Request) {
     },
   });
 }
+
+export const POST = observeRoute("POST /api/owner/backups/export", handlePOST);

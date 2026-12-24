@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -8,7 +9,7 @@ import { requireRole } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
@@ -28,3 +29,5 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     .orderBy(asc(saasTicketMessages.createdAt));
   return NextResponse.json({ messages: messages.map(m => ({ ...m, canAttach: !!m.canAttach && attachmentsEnabled() && !auth.session.impersonatedByAdminId && ["OPEN","IN_PROGRESS"].includes(ticket.status), createdAt: m.createdAt.toISOString() })) }, { headers: { "Cache-Control": "private, no-store" } });
 }
+
+export const GET = observeRoute("GET /api/support/tickets/[id]/messages", handleGET);

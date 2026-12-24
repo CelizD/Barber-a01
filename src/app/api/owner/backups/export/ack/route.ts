@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -12,7 +13,7 @@ const schema = z.object({
 });
 
 /** Confirms bytes only when a matching export was issued to this tenant/user. */
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (auth.session.impersonatedByAdminId) {
@@ -56,3 +57,5 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
 }
+
+export const POST = observeRoute("POST /api/owner/backups/export/ack", handlePOST);

@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { isStaffBillingSchemaReady } from "@/modules/admin/service";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -17,7 +18,7 @@ const schema = z.discriminatedUnion("action", [
     confirm: z.literal(true),
   }),
 ]);
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
   if (!hasSameRequestOrigin(request))
@@ -36,3 +37,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Revisión de conciliación necesaria" }, { status: 409 });
   }
 }
+
+export const POST = observeRoute("POST /api/admin/billing/stripe", handlePOST);

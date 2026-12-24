@@ -1,9 +1,10 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/session";
 import { listSupportActivity, parseActivityCursor } from "@/lib/support/activity";
 
 export const dynamic = "force-dynamic";
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId)
@@ -14,3 +15,5 @@ export async function GET(request: Request) {
   if (!activity) return NextResponse.json({ error: "Cursor fuera de rango" }, { status: 400 });
   return NextResponse.json(activity, { headers: { "Cache-Control": "private, no-store" } });
 }
+
+export const GET = observeRoute("GET /api/support/tickets/activity", handleGET);

@@ -8,6 +8,8 @@ const failureNames = {
   AUDIT_WRITE_FAILED: "Escritura de auditoría fallida",
   NOTIFICATION_PROVIDER_FAILED: "Proveedor de notificaciones",
   DB_IDLE_CLIENT_ERROR: "Conexión PostgreSQL inactiva",
+  SHARED_METRICS_FLUSH_FAILED: "Agregación compartida no confirmada",
+  RESEND_REQUEST_FAILED: "Solicitud de correo Resend fallida",
 } as const;
 
 export function RuntimeMetricsPanel({ snapshot }: { snapshot: RuntimeSnapshot }) {

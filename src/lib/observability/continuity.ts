@@ -19,12 +19,26 @@ type Counts = {
   stale_restore: number;
   stuck_backup: number;
   failed_backup: number;
+  retention_pending?: number;
+  email_failed?: number;
+  campaign_email_failed?: number;
+  support_overdue?: number;
+  db_saturated?: number;
 };
 type Run = { job_key: CronKey; status: string; age_minutes: number };
+export type OperationalEvidence = {
+  database: { clientConnections: number; ordinaryCapacity: number; utilizationPercent: number | null };
+  backups: { latestCompletedAt: string | null; latestRestoreEvidenceAt: string | null; retentionPending: number;
+    r2LatestCompletedAt: string | null; r2LatestFailedAt: string | null; recordedR2ArchiveBytes: string; providerAvailability: "UNKNOWN" };
+  stripe: { billingEvents24h: number; paymentEvents24h: number; latestBillingEventAt: string | null; providerAvailability: "UNKNOWN" };
+  resend: { requestAccepted24h: number; sandbox24h: number; failed24h: number; campaignAccepted24h: number;
+    campaignFailedOrUncertain24h: number; deliveryVerification: "UNKNOWN" };
+};
 export type ContinuitySnapshot = {
   status: "OK" | "REVIEW" | "WARNING" | "CRITICAL";
   signals: Signal[];
   observedAt: string;
+  evidence?: OperationalEvidence;
 };
 
 // Only expected schedules declared in the repository: cadence plus grace, not proof of Vercel registration.
@@ -55,6 +69,11 @@ export function evaluateContinuity(
   add("BACKUP_LATEST_FAILED", "CRITICAL", counts.failed_backup);
   add("BACKUP_EVIDENCE_OVERDUE", "WARNING", counts.stale_backup);
   add("RESTORE_EVIDENCE_OVERDUE", "REVIEW", counts.stale_restore);
+  add("BACKUP_RETENTION_PENDING", "WARNING", counts.retention_pending ?? 0);
+  add("EMAIL_REQUEST_FAILED_24H", "WARNING", counts.email_failed ?? 0);
+  add("CAMPAIGN_EMAIL_FAILED_OR_UNCERTAIN_24H", "WARNING", counts.campaign_email_failed ?? 0);
+  add("SUPPORT_FIRST_RESPONSE_OVERDUE", "WARNING", counts.support_overdue ?? 0);
+  add("POSTGRES_CONNECTION_CAPACITY_HIGH", "WARNING", counts.db_saturated ?? 0);
   for (const job of cronKeys) {
     const run = runs.find((r) => r.job_key === job);
     const limit = expectedMinutes[job];
@@ -80,7 +99,36 @@ export function evaluateContinuity(
 export async function readContinuity(pool: Pick<Pool, "query">): Promise<ContinuitySnapshot> {
   const query = {
     query_timeout: 5000,
-    text: `SELECT now() AS observed_at,
+    text: `WITH connections AS (
+      SELECT count(*) FILTER (WHERE backend_type='client backend')::int AS client_connections,
+        greatest(0,current_setting('max_connections')::int-current_setting('superuser_reserved_connections')::int-
+          coalesce(current_setting('reserved_connections',true),'0')::int) AS ordinary_capacity
+      FROM pg_catalog.pg_stat_activity
+    ), email AS (
+      SELECT count(*) FILTER (WHERE status='SENT')::int AS accepted,
+        count(*) FILTER (WHERE status='SENT_SANDBOX')::int AS sandbox,
+        count(*) FILTER (WHERE status='FAILED')::int AS failed
+      FROM public.notification_logs WHERE channel='EMAIL' AND created_at BETWEEN now()-interval '24 hours' AND now()
+    ), campaigns AS (
+      SELECT count(*) FILTER (WHERE d.status='ACCEPTED' AND j.mode='live')::int AS accepted,
+        count(*) FILTER (WHERE d.status IN ('FAILED','UNCERTAIN') AND j.mode='live')::int AS failed
+      FROM public.loyalty_campaign_deliveries d JOIN public.loyalty_campaign_jobs j ON (d.tenant_id,d.campaign_id)=(j.tenant_id,j.id)
+      WHERE j.channel='EMAIL' AND d.finished_at BETWEEN now()-interval '24 hours' AND now()
+    )
+    SELECT now() AS observed_at,
+      client_connections, ordinary_capacity, (ordinary_capacity>0 AND client_connections::numeric/nullif(ordinary_capacity,0) >= .8)::int AS db_saturated,
+      email.accepted AS email_accepted,email.sandbox AS email_sandbox,email.failed AS email_failed,
+      campaigns.accepted AS campaign_email_accepted,campaigns.failed AS campaign_email_failed,
+      (SELECT count(*)::int FROM public.saas_support_tickets WHERE status IN ('OPEN','IN_PROGRESS') AND first_response_at IS NULL AND first_response_due_at<=now()) AS support_overdue,
+      (SELECT count(*)::int FROM public.saas_backup_snapshots WHERE status='RETENTION_PENDING') AS retention_pending,
+      (SELECT max(finished_at) FROM public.saas_backup_snapshots WHERE status='COMPLETED' AND finished_at<=now()) AS latest_backup,
+      (SELECT max(restore_verified_at) FROM public.saas_backup_snapshots WHERE status='COMPLETED' AND restore_verified_at<=now()) AS latest_restore,
+      (SELECT max(finished_at) FROM public.saas_backup_snapshots WHERE status='COMPLETED' AND storage_mode='R2' AND finished_at<=now()) AS latest_r2_backup,
+      (SELECT max(finished_at) FROM public.saas_backup_snapshots WHERE status='FAILED' AND storage_mode='R2' AND finished_at<=now()) AS latest_r2_failure,
+      (SELECT coalesce(sum(archive_bytes),0)::text FROM public.saas_backup_snapshots WHERE storage_mode='R2' AND status IN ('COMPLETED','RETENTION_PENDING')) AS r2_bytes,
+      (SELECT max(processed_at) FROM public.saas_stripe_events WHERE processed_at<=now()) AS latest_stripe_billing_event,
+      (SELECT count(*)::int FROM public.saas_stripe_events WHERE processed_at BETWEEN now()-interval '24 hours' AND now()) AS stripe_billing_events,
+      (SELECT count(*)::int FROM public.payment_webhook_events WHERE lower(provider)='stripe' AND processed_at BETWEEN now()-interval '24 hours' AND now()) AS stripe_payment_events,
       (SELECT count(*)::int FROM public.saas_system_events WHERE severity='CRITICAL' AND status<>'RESOLVED') AS critical_events,
       (SELECT count(*)::int FROM public.payment_webhook_jobs WHERE status='DEAD') AS dead_webhooks,
       (SELECT count(*)::int FROM public.payment_webhook_jobs WHERE status='PENDING' AND next_attempt_at < now()-interval '5 minutes') AS overdue_webhooks,
@@ -94,10 +142,28 @@ export async function readContinuity(pool: Pick<Pool, "query">): Promise<Continu
       (SELECT count(*)::int FROM public.saas_backup_snapshots WHERE (status='RUNNING' AND coalesce(started_at,created_at) < now()-interval '1 hour') OR (status='QUEUED' AND created_at < now()-interval '1 hour')) AS stuck_backup,
       coalesce((SELECT (status='FAILED')::int FROM public.saas_backup_snapshots WHERE status IN ('FAILED','COMPLETED') ORDER BY coalesce(finished_at,created_at) DESC,id DESC LIMIT 1),0) AS failed_backup,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('job_key',job_key,'status',status,'age_minutes',extract(epoch FROM now()-started_at)/60)), '[]'::jsonb)
-       FROM (SELECT DISTINCT ON(job_key) job_key,status,started_at FROM public.cron_job_runs ORDER BY job_key,started_at DESC,id DESC) latest) AS runs`,
+       FROM (SELECT DISTINCT ON(job_key) job_key,status,started_at FROM public.cron_job_runs ORDER BY job_key,started_at DESC,id DESC) latest) AS runs FROM connections CROSS JOIN email CROSS JOIN campaigns`,
   };
-  const result = await pool.query<Counts & { runs: Run[]; observed_at: Date }>(query);
+  const result = await pool.query<Counts & {
+    runs: Run[]; observed_at: Date; client_connections: number; ordinary_capacity: number;
+    email_accepted: number; email_sandbox: number; campaign_email_accepted: number;
+    latest_backup: Date | null; latest_restore: Date | null; latest_r2_backup: Date | null; latest_r2_failure: Date | null;
+    r2_bytes: string; latest_stripe_billing_event: Date | null; stripe_billing_events: number; stripe_payment_events: number;
+  }>(query);
   const row = result.rows[0];
   if (!row) throw new Error("CONTINUITY_UNAVAILABLE");
-  return evaluateContinuity(row, row.runs, row.observed_at.toISOString());
+  const iso = (date: Date | null) => date?.toISOString() ?? null;
+  const snapshot = evaluateContinuity(row, row.runs, row.observed_at.toISOString());
+  snapshot.evidence = {
+    database: { clientConnections: row.client_connections, ordinaryCapacity: row.ordinary_capacity,
+      utilizationPercent: row.ordinary_capacity > 0 ? Math.round(row.client_connections/row.ordinary_capacity*1000)/10 : null },
+    backups: { latestCompletedAt: iso(row.latest_backup), latestRestoreEvidenceAt: iso(row.latest_restore),
+      retentionPending: row.retention_pending ?? 0, r2LatestCompletedAt: iso(row.latest_r2_backup), r2LatestFailedAt: iso(row.latest_r2_failure),
+      recordedR2ArchiveBytes: row.r2_bytes, providerAvailability: "UNKNOWN" },
+    stripe: { billingEvents24h: row.stripe_billing_events, paymentEvents24h: row.stripe_payment_events,
+      latestBillingEventAt: iso(row.latest_stripe_billing_event), providerAvailability: "UNKNOWN" },
+    resend: { requestAccepted24h: row.email_accepted, sandbox24h: row.email_sandbox, failed24h: row.email_failed ?? 0,
+      campaignAccepted24h: row.campaign_email_accepted, campaignFailedOrUncertain24h: row.campaign_email_failed ?? 0, deliveryVerification: "UNKNOWN" },
+  };
+  return snapshot;
 }

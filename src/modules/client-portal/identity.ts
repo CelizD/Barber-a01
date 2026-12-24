@@ -1,3 +1,4 @@
+import { reportInternalFailure } from "@/lib/observability/internal";
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -53,6 +54,7 @@ export async function sendClientCode(session: SessionPayload) {
     });
     if (!response.ok) throw new Error("Email delivery failed");
   } catch {
+    reportInternalFailure("RESEND_REQUEST_FAILED");
     await db.update(proof).set({ codeHash: null }).where(and(eq(proof.userId, id), eq(proof.nonce, nonce)));
     throw new IdentityError("No se pudo enviar el código; intenta más tarde", 503);
   }

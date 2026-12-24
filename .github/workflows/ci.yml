@@ -190,6 +190,17 @@ jobs:
           pnpm db:seed
           pnpm exec vitest run tests/f04-13-legal.integration.test.ts
 
+      - name: Verify shared observability and provider evidence in isolated PostgreSQL
+        env:
+          F04_15_MONITORING_INTEGRATION: "true"
+          F04_15_MONITORING_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_monitoring_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/barber_release_test_monitoring_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm exec vitest run tests/f04-15-monitoring.integration.test.ts
+
       - name: Install Chromium for end-to-end tests
         run: pnpm exec playwright install --with-deps chromium
 

@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { isSafeSupportAttachment } from "@/lib/support/input";
 import { NextResponse } from "next/server";
 import { asc, eq, sql } from "drizzle-orm";
@@ -19,7 +20,7 @@ const replySchema = z.object({
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffPermission("support:read");
   if ("error" in auth) return auth.error;
 
@@ -56,7 +57,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   );
 }
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
@@ -84,3 +85,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     { status: result.status },
   );
 }
+
+export const GET = observeRoute("GET /api/admin/tickets/[id]/messages", handleGET);
+
+export const POST = observeRoute("POST /api/admin/tickets/[id]/messages", handlePOST);

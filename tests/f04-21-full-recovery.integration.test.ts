@@ -53,8 +53,9 @@ describe.skipIf(!enabled)("F04.21 full migrated PostgreSQL recovery", () => {
       await control.query(`CREATE DATABASE "${target}"`);
       src = new Pool({ connectionString: urlFor(source) });
       await run(["--enqueue"]);
-      const {rows:[job]} = await src.query("SELECT id,checksum_sha256 FROM public.saas_backup_snapshots WHERE status='COMPLETED' ORDER BY created_at DESC LIMIT 1");
+      const {rows:[job]} = await src.query("SELECT id,checksum_sha256,storage_mode FROM public.saas_backup_snapshots WHERE status='COMPLETED' ORDER BY created_at DESC LIMIT 1");
       expect(job.id).toBeTruthy();
+      expect(job.storage_mode).toBe("LOCAL");
       await src.end(); src = undefined;
       await control.query(`DROP DATABASE "${source}"`);
       // Simulate a legacy archive with externally retained checksum and no manifest.

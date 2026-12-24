@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { desc,eq,sql } from "drizzle-orm";
 import { z } from "zod";
@@ -12,11 +13,11 @@ const schema=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),id:z.string().uuid(),reviewReference:z.string().trim().min(3).max(200),confirmed:z.literal(true)}).strict(),
 ]);
 const headers={"Cache-Control":"private, no-store"};
-export async function GET(){
+async function handleGET(){
   const auth=await requireStaffPermission("settings:write");if("error" in auth)return auth.error;
   return NextResponse.json({documents:await db.select().from(legalDocuments).orderBy(desc(legalDocuments.version)).limit(100),publicationEnabled:process.env.LEGAL_PUBLICATION_ENABLED==="true" && auth.staffRole==="SUPER_ADMIN"},{headers});
 }
-export async function POST(request:Request){
+async function handlePOST(request:Request){
   const auth=await requireStaffPermission("settings:write");if("error" in auth)return auth.error;
   const data=schema.safeParse(await request.json().catch(()=>null));if(!data.success)return NextResponse.json({error:"Datos inválidos"},{status:400,headers});
   const input=data.data;
@@ -41,3 +42,7 @@ export async function POST(request:Request){
     return NextResponse.json({ok:true},{headers});
   });
 }
+
+export const GET = observeRoute("GET /api/admin/legal", handleGET);
+
+export const POST = observeRoute("POST /api/admin/legal", handlePOST);
