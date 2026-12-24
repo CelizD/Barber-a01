@@ -1,0 +1,77 @@
+BARBERTHEUS — F05.01.10 — evidencia de QA local sanitizada
+Fecha de referencia: 2026-12-24, Tijuana.
+Base: dbeda6402a49521bedd32da7f3828d008b3d08e2 (PR #71 F05.01.01–09).
+Rama local: local/f05-01-10-wallet-guard. No commit/push/PR.
+Entorno: PostgreSQL 17.12 desechable, Node 24.24.0, pnpm 11.25.0,
+Vitest 4.1.12, Next 15.5.31. CI usa Node 22/pnpm 12; no se certifica CI remoto.
+
+Migraciones 67/67 aplicadas de cero (general, navegador y fixtures
+condicionales), segunda ejecución 67/67 omitidas por registro existente.
+Sin cambios a las migraciones anteriores. Roles anon/authenticated
+sintéticos: RLS y ausencia de permisos de tabla verificados; SELECT real
+rechazado con 42501 para ambos roles en las tres tablas nuevas.
+
+F05.01.10: concurrencia PostgreSQL desde pool de conexiones múltiples:
+- 1 reserva inicial + 75 concurrentes: 59 concurrentes admitidas y 16
+  rechazadas, acumulado 60 admisiones. No descontar del emisor al denegar
+  por negocio. 180 admisiones adicionales cruzando 3 negocios; total 240.
+  20 solicitudes de negocios nuevos rechazadas sin filas nuevas.
+- 12 admisiones simultáneas de emisión: 2 permisos, 10 rechazadas por
+  capacidad; conciliación conserva tercer permiso. Expiración/token
+  antiguos no cambian el reemplazo. 16 intentos de probe: exactamente uno.
+- Fallos transitorios, apertura al tercero, 429 inmediato, aislamiento de
+  otro emisor, éxito tardío ignorado, probe fallido/reapertura y recuperación.
+  Retry-After de segundos y fecha acotado; error sanitizado.
+- Ruta real autenticada con proveedor estrictamente simulado: 429 remoto,
+  circuito rechaza sin aumentar reintentos ni llamar a proveedor, recuperación,
+  429 de límite de emisor con no-store/Retry-After sin URL. Revocación local
+  sigue disponible. Cron DEGRADED mientras circuito abierto y SUCCEEDED después.
+- Lease vencido entre admisión y despacho: cero llamadas, cero intentos
+  consumidos, lease liberado, próximo procesamiento exitoso. Diagnóstico
+  PERMIT_LOST corregido y regresión específica repetida: 1/1 aprobada.
+- Limpieza 200 por lote, preserva bloqueos activos, contadores de login,
+  claves Wallet malformadas y contador reciente. Monitor Staff agregado sin
+  hashes/tokens/credenciales; pruebas de acceso y aislamiento conservadas.
+
+Primera corrida dirigida 45/50: se detectó conversión de timestamptz
+de Drizzle; corregida. Se adaptó la regresión cron al enfriamiento real.
+Corrida general posterior: 96 archivos aprobados, 478 pruebas aprobadas,
+12 condicionales omitidas, 0 fallos, exit 0 (134.24 s). Dos regresiones
+adicionales de Retry-After y fencing de lease se añadieron después.
+Suite dirigida final Wallet/config/guard/continuidad: 64/64, exit 0.
+Tras ajuste de nombre PERMIT_LOST, regresión específica: 1/1, exit 0;
+repetición de toda la suite dirigida sobre código definitivo: 64/64, exit 0.
+Suite Node infra: 80/80, exit 0.
+Fixtures condicionales: 9/9 integridad, legal y monitoreo (incluye una
+prueba no condicional repetida) + 1/1 Stripe simulado: 9 de 12 condicionales
+cubiertas. 3 condicionales de recuperación/backup/R2 no ejecutadas por
+falta de pg_dump/pg_restore 17; también falta psql para el auditor de
+catálogo Node independiente. ACL específico de 0067 sí validado en BD real.
+
+Preflight Wallet sintético: ok=true, providerContacted=false,
+providerCertified=false. Sin llamadas a Google o Stripe real.
+pnpm audit --audit-level high exit 0: 0 altas/críticas; 1 moderada
+preexistente de esbuild 0.18.20, transitiva de drizzle-kit (dev).
+pnpm audit --prod --audit-level low exit 0: sin vulnerabilidades conocidas.
+No se alteró package.json ni lockfile; pendiente actualizacion de
+herramienta dev fuera de alcance Wallet.
+
+Build producción inicial exit 0: 99/99 páginas estáticas. Lint exit 0,
+typecheck exit 0 en corrida secuencial (primera corrida solapó build y tsc
+que regeneraban .next/types; se repitió correctamente).
+Chromium preinstalado sin binario; se recuperó temporalmente 158.0.8127.0
+por npm fuera del repositorio; no se agregaron dependencias. E2E dirigido:
+4/4 aprobadas. Primer E2E completo con Chromium recuperado: 31/32,
+la única falla fue flag LOYALTY_SCHEDULES_ENABLED ausente en entorno
+local; se reintentó en base desechable nueva con flags sandbox del CI.
+
+E2E completo repetido en fixture nuevo con flags sandbox del CI: 32/32
+aprobadas, exit 0 (1.4 min); HTTP 503 del escáner de soporte esperado.
+Durante QA se refinó únicamente el código de diagnóstico PERMIT_LOST
+(no cambia la autorización ni el comportamiento de transporte); prueba
+específica aprobada. Build final exit 0, 99/99 estáticas, typecheck exit 0,
+ESLint exit 0 y git diff --check exit 0. Repetición de cuatro escenarios
+Wallet/Staff en build definitivo: 4/4 aprobados, exit 0.
+No cambios a GitHub, main, configuración o datos de producción.
+
+Clústeres y binarios temporales QA eliminados; rama y cambios locales conservados.

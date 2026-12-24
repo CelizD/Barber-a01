@@ -24,7 +24,7 @@ import {
   GoogleWalletProvider,
   issueGoogleWallet,
   GoogleSyncError,
-  processGoogleWalletJobs,
+  processGoogleWalletJobs as guardedQueue,
   registerGoogleCard,
   saveGoogleLink,
   type GoogleConfig,
@@ -35,6 +35,22 @@ import { getJwtSecretString, type SessionPayload } from "@/lib/auth/jwt";
 import { signRecordedSession } from "./helpers/recorded-session";
 import { POST as issueWallet, DELETE as revokeWallet } from "@/app/api/client/loyalty/wallet/route";
 import { GET as walletCron } from "@/app/api/cron/google-wallet/route";
+
+import { walletIssuerKey } from "@/modules/loyalty/google-wallet-guard";
+import * as walletGuard from "@/modules/loyalty/google-wallet-guard";
+
+// Historical queue-mechanics tests deliberately bypass the circuit in test mode;
+// route and new guard integration tests use the real admission path.
+const processGoogleWalletJobs = (
+  c: Parameters<typeof guardedQueue>[0],
+  provider: Parameters<typeof guardedQueue>[1],
+  limit?: number,
+  onlyId?: string,
+) => guardedQueue(c, provider, limit, onlyId, null);
+const resetGuard = () =>
+  db.execute(
+    sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${walletIssuerKey(config.issuer)}`,
+  );
 
 const cookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("next/headers", () => ({
@@ -58,7 +74,9 @@ function objectResponse(id: string, extra: Record<string, unknown> = {}) {
     state: "ACTIVE",
     classId: config.classId,
     loyaltyPoints: { balance: { int: state.balance } },
-    barcode: { value: "BARBERTHEUS-CARD:" + state.cardId },
+    barcode: { type: "QR_CODE", value: "BARBERTHEUS-CARD:" + state.cardId },
+    accountName: state.shopName,
+    linksModuleData: { uris: [{ id: "portal", uri: config.url }] },
     ...extra,
   });
 }
@@ -121,6 +139,26 @@ it.each<[Record<string, unknown>, string]>([
   [{ id: "other" }, "OBJECT_ID_MISMATCH"],
   [{ state: "INACTIVE" }, "OBJECT_STATE_MISMATCH"],
   [{ loyaltyPoints: { balance: { int: 0 } } }, "OBJECT_BALANCE_MISMATCH"],
+  [
+    { barcode: { type: "TEXT_ONLY", value: "BARBERTHEUS-CARD:" + state.cardId } },
+    "OBJECT_BARCODE_MISMATCH",
+  ],
+  [{ accountName: "wrong business" }, "OBJECT_ACCOUNT_NAME_MISMATCH"],
+  [
+    { linksModuleData: { uris: [{ id: "portal", uri: "https://other.invalid" }] } },
+    "OBJECT_PORTAL_LINK_MISMATCH",
+  ],
+  [
+    {
+      linksModuleData: {
+        uris: [
+          { id: "portal", uri: config.url },
+          { id: "portal", uri: config.url },
+        ],
+      },
+    },
+    "OBJECT_PORTAL_LINK_MISMATCH",
+  ],
 ])("rejects a mismatched remote object (%s)", async (extra, code) => {
   const id = config.issuer + ".bt_test";
   const mock = vi
@@ -474,6 +512,7 @@ async function withIssuanceTransport(
     unexpected.push(method + " unexpected transport target");
     throw new Error("Unexpected fixture transport");
   });
+  await resetGuard();
   vi.stubGlobal("fetch", fake);
   try {
     // The live code branch is selected only inside this process, after installing
@@ -491,6 +530,7 @@ async function withIssuanceTransport(
     cookie.value = "";
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    await resetGuard();
   }
 }
 const walletRequest = (p: object, origin = "https://example.invalid") =>
@@ -1334,6 +1374,14 @@ it("F05.01.06 records retrying cron as DEGRADED and subsequent recovery as SUCCE
         await db.execute(
           sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now() WHERE id=${id}::uuid`,
         );
+        const callsBeforeRecovery = sim.calls.length;
+        expect(await (await walletCron(request(true))).json()).toMatchObject({
+          result: { deferred: "CIRCUIT_OPEN", retried: 0, degraded: true },
+        });
+        expect(sim.calls).toHaveLength(callsBeforeRecovery);
+        await db.execute(
+          sql`UPDATE public.loyalty_google_issuer_guard SET open_until=now()-interval '1 second' WHERE issuer_key=${walletIssuerKey(qaConfig.issuer)}`,
+        );
         sim.oauthStatus = undefined;
         expect(await (await walletCron(request(true))).json()).toMatchObject({
           result: { synced: 1, degraded: false },
@@ -1599,3 +1647,1150 @@ it("F05.01.09 durably limits concurrent Google issuance per authenticated user w
     });
   });
 });
+
+it("F05.01.10 defers actual issuance after 429, preserves retries, recovers once and allows revocation at the issuer cap", async () => {
+  await withGoogleFixture(async ({ t, s, p }) => {
+    await withIssuanceTransport(async (sim) => {
+      cookie.value = await signRecordedSession(s);
+      sim.oauthStatus = 429;
+      expect((await issueWallet(walletRequest(p))).status).toBe(503);
+      const initial = (await issuanceRows(t.id))[0];
+      expect(initial).toMatchObject({ status: "PENDING", attempts: 1, last_error: "HTTP_429" });
+      const calls = sim.calls.length;
+      await db.execute(
+        sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now() WHERE id=${initial.id}::uuid`,
+      );
+      expect((await issueWallet(walletRequest(p))).status).toBe(503);
+      expect((await issuanceRows(t.id))[0]).toMatchObject({
+        status: "PENDING",
+        attempts: 1,
+        last_error: "HTTP_429",
+      });
+      expect(sim.calls).toHaveLength(calls);
+      await db.execute(
+        sql`UPDATE public.loyalty_google_issuer_guard SET open_until=now()-interval '1 second' WHERE issuer_key=${walletIssuerKey(qaConfig.issuer)}`,
+      );
+      sim.oauthStatus = undefined;
+      expect(await referenceFrom(await issueWallet(walletRequest(p)))).toBeTruthy();
+      expect((await issuanceRows(t.id))[0]).toMatchObject({ status: "SYNCED" });
+      await db.execute(
+        sql`UPDATE public.loyalty_google_issuer_guard SET issued=240 WHERE issuer_key=${walletIssuerKey(qaConfig.issuer)}`,
+      );
+      const before = sim.calls.length;
+      const limited = await issueWallet(walletRequest(p));
+      expect(limited.status).toBe(429);
+      expect(limited.headers.get("cache-control")).toBe("no-store");
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(await limited.json()).not.toHaveProperty("url");
+      const revoked = await revokeWallet(
+        new Request("https://example.invalid/api/client/loyalty/wallet", {
+          method: "DELETE",
+          headers: { origin: "https://example.invalid", "content-type": "application/json" },
+          body: JSON.stringify({ ...p, provider: "google" }),
+        }),
+      );
+      expect(revoked.status).toBe(200);
+      expect((await issuanceRows(t.id))[0]).toMatchObject({
+        card_id: null,
+        revocation_reason: "CLIENT_REQUEST",
+      });
+      expect(sim.calls).toHaveLength(before);
+    });
+  });
+});
+
+it("F05.01.10 parses and bounds HTTP Retry-After without exposing provider content", async () => {
+  for (const [header, expected] of [
+    ["120", 120],
+    ["999999", 3600],
+    ["invalid", undefined],
+  ] as const) {
+    const mock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response("private response", { status: 429, headers: { "retry-after": header } }),
+      );
+    await expect(
+      new GoogleWalletProvider(config, mock).sync("123456.bt_test", state),
+    ).rejects.toMatchObject({
+      code: "HTTP_429",
+      retryable: true,
+      retryAfterSeconds: expected,
+      message: "HTTP_429",
+    });
+    expect(mock).toHaveBeenCalledTimes(1);
+  }
+  const date = new Date(Date.now() + 180000).toUTCString();
+  const mock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ access_token: "fake", expires_in: 3600 }))
+    .mockResolvedValueOnce(
+      new Response("private response", { status: 429, headers: { "retry-after": date } }),
+    );
+  try {
+    await new GoogleWalletProvider(config, mock).sync("123456.bt_test", state);
+    throw new Error("Expected provider rejection");
+  } catch (e) {
+    expect(e).toBeInstanceOf(GoogleSyncError);
+    expect((e as GoogleSyncError).retryAfterSeconds).toBeGreaterThanOrEqual(178);
+    expect((e as GoogleSyncError).retryAfterSeconds).toBeLessThanOrEqual(180);
+  }
+});
+
+it("F05.01.10 fences a permit expiring after admission and returns the claimed job without spending retries", async () => {
+  await withGoogleFixture(async ({ t, s, p }) => {
+    await resetGuard();
+    const id = await registerGoogleCard(s, p, config);
+    const original = walletGuard.beginWalletTransport;
+    const spy = vi
+      .spyOn(walletGuard, "beginWalletTransport")
+      .mockImplementationOnce(async (...args) => {
+        const admission = await original(...args);
+        if ("permit" in admission) {
+          await db.execute(sql`UPDATE public.loyalty_google_transport_slots SET expires_at=now()-interval '1 second'
+          WHERE token=${admission.permit.token}::uuid`);
+        }
+        return admission;
+      });
+    const provider = { sync: vi.fn(async () => {}) };
+    try {
+      expect(await guardedQueue(config, provider, 1, id)).toMatchObject({
+        synced: 0,
+        retried: 0,
+        failed: 0,
+        deferred: "PERMIT_LOST",
+      });
+      expect(provider.sync).not.toHaveBeenCalled();
+      expect((await issuanceRows(t.id))[0]).toMatchObject({
+        status: "PENDING",
+        attempts: 0,
+        lease_token: null,
+        lease_until: null,
+      });
+      expect(await guardedQueue(config, provider, 1, id)).toMatchObject({ synced: 1 });
+      expect(provider.sync).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      await resetGuard();
+    }
+  });
+});
+
+it("F05.01.11 returns sanitized 503 during issuer contention without creating a job or contacting Google", async () => {
+  await withGoogleFixture(async ({ t, s, p }) => {
+    await withIssuanceTransport(async (sim) => {
+      cookie.value = await signRecordedSession(s);
+      await walletGuard.reserveWalletIssuance(qaConfig.issuer, p.tenantId);
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query(
+          "SELECT 1 FROM public.loyalty_google_issuer_guard WHERE issuer_key=$1 FOR UPDATE",
+          [walletIssuerKey(qaConfig.issuer)],
+        );
+        const response = await issueWallet(walletRequest(p));
+        expect(response.status).toBe(503);
+        expect(response.headers.get("retry-after")).toBe("5");
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.json()).toEqual({
+          error: "Servicio Wallet temporalmente ocupado; intenta más tarde",
+        });
+        expect(sim.calls).toHaveLength(0);
+        expect(await issuanceRows(t.id)).toEqual([]);
+      } finally {
+        await c.query("ROLLBACK");
+        c.release();
+      }
+      expect(await referenceFrom(await issueWallet(walletRequest(p)))).toBeTruthy();
+      expect((await issuanceRows(t.id))[0]).toMatchObject({ status: "SYNCED" });
+    });
+  });
+});
+
+it.skipIf(process.env.WALLET_LOAD_QA !== "1")(
+  "F05.01.12 drains protected backlog after simulated 429 and 503 without duplicate success or touching future work",
+  async () => {
+    const { localPerformanceDatabase, summarizeTimings } =
+      await import("../scripts/performance-baseline-utils");
+    localPerformanceDatabase(process.env.DATABASE_URL, process.env.DEMO_SEED_CONFIRM);
+    await withGoogleFixture(async ({ t, s, p }) => {
+      const issuer = BigInt("0x" + randomUUID().replace(/-/g, "").slice(0, 16)).toString();
+      const c = { ...config, issuer, classId: issuer + ".load" };
+      const key = walletIssuerKey(issuer);
+      const total = 600,
+        due = 120;
+      const queued = await db.execute(sql`INSERT INTO public.loyalty_google_sync
+      (tenant_id,client_id,user_id,issuer_id,class_id,status,last_state,desired_version,synced_version,next_attempt_at)
+      SELECT ${t.id}::uuid,${p.clientId}::uuid,${s.sub}::uuid,${issuer},${c.classId},
+      CASE WHEN i<=${due} THEN 'PENDING' ELSE 'SYNCED' END,
+      CASE WHEN i<=${due} THEN 'ACTIVE' ELSE 'INACTIVE' END,2,
+      CASE WHEN i<=${due} THEN 1 ELSE 2 END,
+      CASE WHEN i<=${due} THEN now()-interval '1 hour' ELSE now()+interval '1 day' END
+      FROM generate_series(1,${total}) i RETURNING id`);
+      expect(queued.rowCount).toBe(total);
+      let active = 0,
+        peak = 0,
+        calls = 0;
+      let error: GoogleSyncError | undefined = new GoogleSyncError("HTTP_429", true, 120);
+      const successes = new Set<string>();
+      const latencies: number[] = [];
+      let holdProbe: (() => Promise<void>) | undefined;
+      const provider = {
+        sync: async (id: string, state: WalletState) => {
+          calls++;
+          active++;
+          peak = Math.max(peak, active);
+          try {
+            await holdProbe?.();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            if (error) throw error;
+            expect(state).toMatchObject({ state: "INACTIVE", balance: 0 });
+            expect(successes.has(id)).toBe(false);
+            successes.add(id);
+          } finally {
+            active--;
+          }
+        },
+      };
+      const process = async () => {
+        const start = performance.now();
+        try {
+          return await guardedQueue(c, provider, 3, undefined, "worker");
+        } finally {
+          latencies.push(performance.now() - start);
+        }
+      };
+      const expire = async () => {
+        // Advance only fixture scheduling, not the operating clock.
+        await db.execute(
+          sql`UPDATE public.loyalty_google_issuer_guard SET open_until=now()-interval '1 second' WHERE issuer_key=${key}`,
+        );
+        await db.execute(sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now()
+        WHERE issuer_id=${issuer} AND class_id=${c.classId} AND status='PENDING' AND last_error IS NOT NULL`);
+      };
+      const openBurst = async () => {
+        const before = calls;
+        const res = await Promise.all(Array.from({ length: 24 }, process));
+        expect(
+          res.every(
+            (r) =>
+              (r.deferred === "CIRCUIT_OPEN" || r.deferred === "TRANSPORT_BUSY") &&
+              r.synced === 0 &&
+              r.retried === 0 &&
+              r.failed === 0,
+          ),
+        ).toBe(true);
+        // .13 can deny excess invocations before distributed admission. At
+        // least one must observe the actual circuit; none can claim work.
+        expect(res.some((r) => r.deferred === "CIRCUIT_OPEN")).toBe(true);
+        expect(calls).toBe(before);
+        return res.length;
+      };
+      const started = performance.now();
+      try {
+        expect(await process()).toMatchObject({ retried: 1, synced: 0 });
+        const denied429 = await openBurst();
+        expect((await issuanceRows(t.id)).filter((r) => r.attempts === 1)).toHaveLength(1);
+        await expire();
+        error = undefined;
+        // The half-open proof is one call even with competing workers.
+        const beforeProbe = calls;
+        let entered!: () => void, release!: () => void;
+        const entering = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        holdProbe = async () => {
+          entered();
+          await gate;
+        };
+        const firstProbe = guardedQueue(c, provider, 1, undefined, "worker");
+        try {
+          await Promise.race([
+            entering,
+            firstProbe.then(() => {
+              throw new Error("Probe never dispatched");
+            }),
+          ]);
+          const blocked = await Promise.all(
+            Array.from({ length: 7 }, () => guardedQueue(c, provider, 1, undefined, "worker")),
+          );
+          expect(
+            blocked.every(
+              (r) =>
+                (r.deferred === "CIRCUIT_OPEN" || r.deferred === "TRANSPORT_BUSY") &&
+                r.synced === 0 &&
+                r.retried === 0,
+            ),
+          ).toBe(true);
+          expect(blocked.some((r) => r.deferred === "CIRCUIT_OPEN")).toBe(true);
+          expect(calls - beforeProbe).toBe(1);
+        } finally {
+          release();
+          holdProbe = undefined;
+          await firstProbe;
+        }
+        expect(await firstProbe).toMatchObject({ synced: 1 });
+        // Three consecutive transient failures => circuit opens.
+        error = new GoogleSyncError("HTTP_503", true);
+        // limit 1 ensures exact failure count before circuit opens
+        for (let i = 0; i < 3; i++)
+          expect(await guardedQueue(c, provider, 1, undefined, "worker")).toMatchObject({
+            retried: 1,
+            synced: 0,
+          });
+        const denied503 = await openBurst();
+        await expire();
+        error = undefined;
+        expect(await guardedQueue(c, provider, 1, undefined, "worker")).toMatchObject({
+          synced: 1,
+        });
+        let rounds = 0,
+          busy = 0;
+        const drainStarted = performance.now();
+        const drainLatenciesStart = latencies.length;
+        while (successes.size < due && rounds < 60) {
+          rounds++;
+          const res = await Promise.all(Array.from({ length: 8 }, process));
+          busy += res.filter((r) => r.deferred === "TRANSPORT_BUSY").length;
+          expect(res.reduce((n, r) => n + r.failed + r.retried, 0)).toBe(0);
+          expect(res.reduce((n, r) => n + r.synced, 0)).toBeGreaterThan(0);
+        }
+        const drainMs = performance.now() - drainStarted;
+        expect(successes.size).toBe(due);
+        expect(calls).toBe(due + 4);
+        expect(peak).toBeLessThanOrEqual(3);
+        expect(peak).toBe(3);
+        expect(busy).toBeGreaterThan(0);
+        const rows = await issuanceRows(t.id);
+        expect(
+          rows.filter(
+            (r) =>
+              r.status === "SYNCED" &&
+              r.last_state === "INACTIVE" &&
+              r.synced_version === r.desired_version,
+          ),
+        ).toHaveLength(total);
+        expect(rows.filter((r) => r.last_synced_at !== null)).toHaveLength(due);
+        expect(rows.filter((r) => r.last_synced_at === null && r.attempts === 0)).toHaveLength(
+          total - due,
+        );
+        const guard = (
+          await db.execute(
+            sql`SELECT trips,failures,open_until FROM public.loyalty_google_issuer_guard WHERE issuer_key=${key}`,
+          )
+        ).rows[0];
+        expect(guard).toMatchObject({ trips: "2", failures: 0, open_until: null });
+        const slots = await db.execute(
+          sql`SELECT 1 FROM public.loyalty_google_transport_slots WHERE issuer_key=${key}`,
+        );
+        expect(slots.rowCount).toBe(0);
+        console.info(
+          "[wallet-queue-load]",
+          JSON.stringify({
+            total,
+            due,
+            successful: successes.size,
+            providerCalls: calls,
+            peakConcurrent: peak,
+            simulatedProviderDelayMs: 20,
+            workers: 8,
+            denied429,
+            denied503,
+            busy,
+            rounds,
+            drainMs: Number(drainMs.toFixed(2)),
+            elapsedMs: Number((performance.now() - started).toFixed(2)),
+            ...summarizeTimings(latencies.slice(drainLatenciesStart)),
+            providerContacted: false,
+          }),
+        );
+      } finally {
+        await db.execute(
+          sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${key}`,
+        );
+      }
+    });
+  },
+  60000,
+);
+
+async function activeWalletWaves(balances: number[]) {
+  const { localPerformanceDatabase } = await import("../scripts/performance-baseline-utils");
+  localPerformanceDatabase(process.env.DATABASE_URL, process.env.DEMO_SEED_CONFIRM);
+  const { runWalletChildren } = await import("./helpers/wallet-load-processes");
+  const issuer = BigInt("0x" + randomUUID().replace(/-/g, "").slice(0, 16)).toString(),
+    c = { ...config, issuer, classId: issuer + ".active" };
+  const fixtures: { id: string; tenantId: string; clientId: string }[] = [];
+  const recurse = async (left: number): Promise<void> => {
+    if (left > 0)
+      return withGoogleFixture(async ({ t, s, p }) => {
+        const id = await registerGoogleCard(s, p, c);
+        fixtures.push({ id, tenantId: t.id, clientId: p.clientId });
+        await recurse(left - 1);
+      });
+    const batches = Array.from({ length: 4 }, () => ({
+      mode: "queue" as const,
+      issuer,
+      classId: c.classId,
+    }));
+    let previous = 0;
+    for (const balance of balances) {
+      for (const f of fixtures)
+        await db.execute(
+          sql`INSERT INTO public.loyalty_transactions(tenant_id,client_id,type,points_delta,reason) VALUES(${f.tenantId}::uuid,${f.clientId}::uuid,'BONUS',${balance - previous},'load fixture')`,
+        );
+      previous = balance;
+      const started = performance.now(),
+        results = await runWalletChildren(batches);
+      expect(new Set(results.map((r) => r.pid)).size).toBe(4);
+      expect(results.every((r) => r.poolMax === 5 && r.unexpected === 0)).toBe(true);
+      const success = results.flatMap((r) => r.successes);
+      expect(success).toHaveLength(fixtures.length);
+      // The children share the same local host wall clock. End-exclusive
+      // intervals measure simultaneous simulated dispatches across PIDs.
+      const peak = Math.max(
+        ...success.map(
+          (at) =>
+            success.filter((r) => r.startedAt <= at.startedAt && r.endedAt > at.startedAt).length,
+        ),
+      );
+      expect(peak).toBeLessThanOrEqual(3);
+      expect(peak).toBeGreaterThan(0);
+      expect(new Set(success.map((r) => r.id))).toEqual(
+        new Set(fixtures.map((f) => issuer + ".bt_" + f.id)),
+      );
+      expect(success.every((r) => r.state === "ACTIVE" && r.balance === balance)).toBe(true);
+      const rows = (
+        await db.execute(
+          sql`SELECT count(*)::int AS n FROM public.loyalty_google_sync WHERE issuer_id=${issuer} AND class_id=${c.classId} AND status='SYNCED' AND last_state='ACTIVE' AND last_balance=${balance} AND synced_version=desired_version`,
+        )
+      ).rows[0];
+      expect(rows.n).toBe(fixtures.length);
+      expect(
+        (
+          await db.execute(
+            sql`SELECT 1 FROM public.loyalty_google_transport_slots WHERE issuer_key=${walletIssuerKey(issuer)}`,
+          )
+        ).rowCount,
+      ).toBe(0);
+      console.info(
+        "[wallet-multiprocess-active]",
+        JSON.stringify({
+          processes: 4,
+          poolMax: 5,
+          successful: success.length,
+          peakConcurrent: peak,
+          balance,
+          busy: results.reduce((n, r) => n + r.busy, 0),
+          elapsedMs: Math.round(performance.now() - started),
+        }),
+      );
+    }
+  };
+  try {
+    await recurse(12);
+  } finally {
+    await db.execute(
+      sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${walletIssuerKey(issuer)}`,
+    );
+  }
+}
+
+it.skipIf(process.env.WALLET_LOAD_QA !== "1")(
+  "F05.01.13 reconciles active memberships across four processes in two waves",
+  () => activeWalletWaves([5, 8]),
+  90000,
+);
+
+it.skipIf(process.env.WALLET_LOAD_QA !== "1")(
+  "F05.01.14 sustains ten waves of active memberships across restarted processes",
+  async () => {
+    const started = performance.now();
+    await activeWalletWaves(Array.from({ length: 10 }, (_, i) => i + 1));
+    console.info(
+      "[wallet-sustained]",
+      JSON.stringify({
+        waves: 10,
+        processesPerWave: 4,
+        successful: 120,
+        elapsedMs: Math.round(performance.now() - started),
+        providerContacted: false,
+      }),
+    );
+  },
+  120000,
+);
+
+it("F05.01.14 exhausts a crashed final attempt without dispatch, but preserves a newer revocation", async () => {
+  await withGoogleFixture(async ({ s, p }) => {
+    const id = await registerGoogleCard(s, p, config);
+    const provider = {
+      sync: vi.fn<(id: string, state: WalletState) => Promise<void>>().mockResolvedValue(undefined),
+    };
+    const row = async () =>
+      (await db.execute(sql`SELECT * FROM public.loyalty_google_sync WHERE id=${id}::uuid`))
+        .rows[0];
+    const abandoned = async () =>
+      db.execute(
+        sql`UPDATE public.loyalty_google_sync SET status='PROCESSING',attempts=8,claimed_version=desired_version,lease_token=${randomUUID()}::uuid,lease_until=now()-interval '1 second',next_attempt_at=now() WHERE id=${id}::uuid`,
+      );
+    await abandoned();
+    expect(await processGoogleWalletJobs(config, provider, 1, id)).toMatchObject({
+      failed: 1,
+      synced: 0,
+    });
+    expect(provider.sync).not.toHaveBeenCalled();
+    expect(await row()).toMatchObject({
+      status: "FAILED",
+      attempts: 8,
+      last_error: "REMOTE_WRITE_UNCERTAIN",
+      lease_token: null,
+    });
+    expect(await processGoogleWalletJobs(config, provider, 1, id)).toMatchObject({
+      failed: 0,
+      synced: 0,
+    });
+    await abandoned();
+    await db.execute(
+      sql`SELECT public.loyalty_google_revoke_identity(${s.sub}::uuid,${p.tenantId}::uuid,${p.clientId}::uuid,'CLIENT_REQUEST')`,
+    );
+    expect(await row()).toMatchObject({ status: "PROCESSING", attempts: 8, card_id: null });
+    expect(await processGoogleWalletJobs(config, provider, 1, id)).toMatchObject({
+      synced: 1,
+      failed: 0,
+    });
+    expect(provider.sync).toHaveBeenCalledTimes(1);
+    expect(provider.sync.mock.lastCall?.[1]).toMatchObject({ state: "INACTIVE", balance: 0 });
+    expect(await row()).toMatchObject({
+      status: "SYNCED",
+      attempts: 0,
+      card_id: null,
+      revocation_reason: "CLIENT_REQUEST",
+      last_state: "INACTIVE",
+    });
+  });
+});
+
+it("F05.01.14 tolerates legacy unknown claim revision once and records the new version", async () => {
+  await withGoogleFixture(async ({ s, p }) => {
+    const id = await registerGoogleCard(s, p, config);
+    await db.execute(
+      sql`UPDATE public.loyalty_google_sync SET status='PROCESSING',attempts=8,claimed_version=NULL,lease_token=${randomUUID()}::uuid,lease_until=now()-interval '1 second',next_attempt_at=now() WHERE id=${id}::uuid`,
+    );
+    const provider = {
+      sync: vi.fn(async () => {
+        const row = (
+          await db.execute(
+            sql`SELECT attempts,claimed_version,desired_version FROM public.loyalty_google_sync WHERE id=${id}::uuid`,
+          )
+        ).rows[0];
+        expect(row.attempts).toBe(1);
+        expect(row.claimed_version).toBe(row.desired_version);
+      }),
+    };
+    expect(await processGoogleWalletJobs(config, provider, 1, id)).toMatchObject({ synced: 1 });
+    expect(provider.sync).toHaveBeenCalledTimes(1);
+  });
+});
+
+it.skipIf(process.env.WALLET_LOAD_QA !== "1")(
+  "F05.01.14 recovers real killed workers and stops the ninth dispatch for one revocation",
+  async () => {
+    const { localPerformanceDatabase } = await import("../scripts/performance-baseline-utils");
+    localPerformanceDatabase(process.env.DATABASE_URL, process.env.DEMO_SEED_CONFIRM);
+    const { killWalletAfterDispatch } = await import("./helpers/wallet-crash-process");
+    await withGoogleFixture(async ({ s, p }) => {
+      const issuer = BigInt("0x" + randomUUID().replace(/-/g, "").slice(0, 16)).toString(),
+        c = { ...config, issuer, classId: issuer + ".crash" },
+        key = walletIssuerKey(issuer);
+      const id = await registerGoogleCard(s, p, c),
+        row = async () =>
+          (await db.execute(sql`SELECT * FROM public.loyalty_google_sync WHERE id=${id}::uuid`))
+            .rows[0];
+      const provider = {
+        sync: vi
+          .fn<(id: string, state: WalletState) => Promise<void>>()
+          .mockResolvedValue(undefined),
+      };
+      const expire = async () => {
+        await db.execute(
+          sql`UPDATE public.loyalty_google_sync SET lease_until=now()-interval '1 second' WHERE id=${id}::uuid AND status='PROCESSING'`,
+        );
+        await db.execute(
+          sql`UPDATE public.loyalty_google_transport_slots SET expires_at=now()-interval '1 second' WHERE issuer_key=${key}`,
+        );
+      };
+      try {
+        expect(await guardedQueue(c, provider, 1, id, "worker")).toMatchObject({ synced: 1 });
+        await db.execute(
+          sql`SELECT public.loyalty_google_revoke_identity(${s.sub}::uuid,${p.tenantId}::uuid,${p.clientId}::uuid,'CLIENT_REQUEST')`,
+        );
+        const started = performance.now();
+        for (let attempt = 1; attempt <= 8; attempt++) {
+          const sent = await killWalletAfterDispatch({ issuer, classId: c.classId, id });
+          expect(sent).toEqual({ id: issuer + ".bt_" + id, state: "INACTIVE", balance: 0 });
+          const pending = await row();
+          expect(pending).toMatchObject({
+            status: "PROCESSING",
+            attempts: attempt,
+            card_id: null,
+            last_state: "ACTIVE",
+          });
+          expect(pending.claimed_version).toBe(pending.desired_version);
+          // A crashed process has not released its durable leases. Wait naturally
+          // in real operations; advance only these synthetic records here.
+          expect(await guardedQueue(c, provider, 1, id, "worker")).toMatchObject({
+            synced: 0,
+            failed: 0,
+            retried: 0,
+          });
+          expect(provider.sync).toHaveBeenCalledTimes(1);
+          await expire();
+        }
+        expect(await guardedQueue(c, provider, 1, id, "worker")).toMatchObject({
+          failed: 1,
+          synced: 0,
+        });
+        const failed = await row();
+        expect(failed).toMatchObject({
+          status: "FAILED",
+          attempts: 8,
+          lease_token: null,
+          last_error: "REMOTE_WRITE_UNCERTAIN",
+          card_id: null,
+          revocation_reason: "CLIENT_REQUEST",
+        });
+        expect(provider.sync).toHaveBeenCalledTimes(1);
+        const evidence = await readContinuity(pool);
+        expect(
+          evidence.signals.some(
+            (x) => x.code === "GOOGLE_WALLET_REVOCATION_FAILED" && x.severity === "CRITICAL",
+          ),
+        ).toBe(true);
+        // Operator-authorized fixture recovery; same version and reason, no new
+        // object or card linkage. Do not add an unauthenticated recovery API.
+        expect(
+          (
+            await db.execute(
+              sql`UPDATE public.loyalty_google_sync SET status='PENDING',attempts=0,next_attempt_at=now() WHERE id=${id}::uuid AND desired_version=${String(failed.desired_version)}::bigint AND status='FAILED' AND lease_token IS NULL AND last_error='REMOTE_WRITE_UNCERTAIN' RETURNING id`,
+            )
+          ).rowCount,
+        ).toBe(1);
+        expect(await guardedQueue(c, provider, 1, id, "worker")).toMatchObject({ synced: 1 });
+        expect(provider.sync.mock.lastCall?.[1]).toMatchObject({ state: "INACTIVE", balance: 0 });
+        expect(await row()).toMatchObject({
+          status: "SYNCED",
+          card_id: null,
+          last_state: "INACTIVE",
+          attempts: 0,
+        });
+        expect(
+          (
+            await db.execute(
+              sql`SELECT 1 FROM public.loyalty_google_transport_slots WHERE issuer_key=${key} AND expires_at>now()`,
+            )
+          ).rowCount,
+        ).toBe(0);
+        console.info(
+          "[wallet-crash-recovery]",
+          JSON.stringify({
+            killedProcesses: 8,
+            unexpectedDispatches: 0,
+            terminalFailures: 1,
+            operatorRecoveries: 1,
+            elapsedMs: Math.round(performance.now() - started),
+            providerContacted: false,
+          }),
+        );
+      } finally {
+        await db.execute(
+          sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${key}`,
+        );
+      }
+    });
+  },
+  90000,
+);
+
+it.skipIf(process.env.WALLET_LOAD_QA !== "1")(
+  "F05.01.14 preserves a killed cron claim until authorized review and reconciles a newer revocation",
+  async () => {
+    const { localPerformanceDatabase } = await import("../scripts/performance-baseline-utils");
+    localPerformanceDatabase(process.env.DATABASE_URL, process.env.DEMO_SEED_CONFIRM);
+    const { killWalletAfterDispatch } = await import("./helpers/wallet-crash-process");
+    const { withCronJob } = await import("@/lib/cron/store");
+    const { execFile } = await import("node:child_process"),
+      { promisify } = await import("node:util");
+    const runScript = promisify(execFile);
+    await withGoogleFixture(async ({ s, p }) => {
+      const issuer = BigInt("0x" + randomUUID().replace(/-/g, "").slice(0, 16)).toString(),
+        c = { ...config, issuer, classId: issuer + ".cron" },
+        key = walletIssuerKey(issuer),
+        id = await registerGoogleCard(s, p, c);
+      const provider = {
+        sync: vi
+          .fn<(id: string, state: WalletState) => Promise<void>>()
+          .mockResolvedValue(undefined),
+      };
+      // Isolated test DB: no existing running claims for this key.
+      expect(
+        (
+          await db.execute(
+            sql`SELECT 1 FROM public.cron_job_runs WHERE job_key='google-wallet' AND status='RUNNING'`,
+          )
+        ).rowCount,
+      ).toBe(0);
+      const before = (await db.execute(sql`SELECT clock_timestamp() AS stamp`)).rows[0]
+        .stamp as Date;
+      let runId: string | undefined;
+      try {
+        await db.execute(
+          sql`UPDATE public.loyalty_google_sync SET attempts=7 WHERE id=${id}::uuid`,
+        );
+        expect(
+          await killWalletAfterDispatch({ issuer, classId: c.classId, id, cron: true }),
+        ).toEqual({ id: issuer + ".bt_" + id, state: "ACTIVE", balance: 0 });
+        const run = (
+          await db.execute(
+            sql`SELECT id,status FROM public.cron_job_runs WHERE job_key='google-wallet' AND status='RUNNING'`,
+          )
+        ).rows[0];
+        runId = String(run.id);
+        expect(run.status).toBe("RUNNING");
+        const work = () => guardedQueue(c, provider, 1, id, "worker");
+        expect(await withCronJob("google-wallet", work)).toEqual({
+          acquired: false,
+          reason: "already_running",
+        });
+        await db.execute(
+          sql`UPDATE public.cron_job_runs SET started_at=now()-interval '16 minutes' WHERE id=${runId}::uuid`,
+        );
+        // A later revocation is legitimate new work, even though the abandoned
+        // worker had exhausted the old revision's budget.
+        await db.execute(
+          sql`SELECT public.loyalty_google_revoke_identity(${s.sub}::uuid,${p.tenantId}::uuid,${p.clientId}::uuid,'CLIENT_REQUEST')`,
+        );
+        await db.execute(
+          sql`UPDATE public.loyalty_google_sync SET lease_until=now()-interval '1 second' WHERE id=${id}::uuid`,
+        );
+        await db.execute(
+          sql`UPDATE public.loyalty_google_transport_slots SET expires_at=now()-interval '1 second' WHERE issuer_key=${key}`,
+        );
+        expect(await withCronJob("google-wallet", work)).toEqual({
+          acquired: false,
+          reason: "stale_requires_review",
+        });
+        expect(provider.sync).not.toHaveBeenCalled();
+        const env = { ...process.env, CRON_RECOVERY_CONFIRM: "" };
+        await expect(
+          runScript(process.execPath, ["--import", "tsx", "scripts/cron-recover.ts", runId], {
+            env,
+            timeout: 10000,
+          }),
+        ).rejects.toThrow();
+        expect(
+          (await db.execute(sql`SELECT status FROM public.cron_job_runs WHERE id=${runId}::uuid`))
+            .rows[0].status,
+        ).toBe("RUNNING");
+        const confirmed = {
+          ...env,
+          CRON_RECOVERY_CONFIRM: "WORKER_STOPPED_AND_EFFECTS_RECONCILED",
+        };
+        await runScript(process.execPath, ["--import", "tsx", "scripts/cron-recover.ts", runId], {
+          env: confirmed,
+          timeout: 10000,
+        });
+        expect(
+          (
+            await db.execute(
+              sql`SELECT status,error_code FROM public.cron_job_runs WHERE id=${runId}::uuid`,
+            )
+          ).rows[0],
+        ).toMatchObject({ status: "ABANDONED", error_code: "OPERATOR_RECONCILED" });
+        expect(
+          (
+            await db.execute(
+              sql`SELECT 1 FROM public.audit_logs WHERE action='CRON_JOB_RECONCILED' AND entity_id=${runId}`,
+            )
+          ).rowCount,
+        ).toBe(1);
+        await expect(
+          runScript(process.execPath, ["--import", "tsx", "scripts/cron-recover.ts", runId], {
+            env: confirmed,
+            timeout: 10000,
+          }),
+        ).rejects.toThrow();
+        expect(await withCronJob("google-wallet", work)).toMatchObject({
+          acquired: true,
+          result: { synced: 1, failed: 0 },
+        });
+        expect(provider.sync).toHaveBeenCalledTimes(1);
+        expect(provider.sync.mock.lastCall?.[1]).toMatchObject({ state: "INACTIVE", balance: 0 });
+        expect(
+          (
+            await db.execute(
+              sql`SELECT status,card_id,last_state,attempts,revocation_reason FROM public.loyalty_google_sync WHERE id=${id}::uuid`,
+            )
+          ).rows[0],
+        ).toMatchObject({
+          status: "SYNCED",
+          card_id: null,
+          last_state: "INACTIVE",
+          attempts: 0,
+          revocation_reason: "CLIENT_REQUEST",
+        });
+        console.info(
+          "[wallet-cron-recovery]",
+          JSON.stringify({
+            killedProcesses: 1,
+            blockedBeforeReview: 2,
+            unauthorizedRecoveryRejected: true,
+            repeatedRecoveryRejected: true,
+            auditedRecoveries: 1,
+            syncedNewRevocation: 1,
+            providerContacted: false,
+          }),
+        );
+      } finally {
+        if (runId)
+          await db.execute(
+            sql`DELETE FROM public.audit_logs WHERE action='CRON_JOB_RECONCILED' AND entity_id=${runId}`,
+          );
+        await db.execute(
+          sql`DELETE FROM public.cron_job_runs WHERE job_key='google-wallet' AND (started_at>=${new Date(before).toISOString()}::timestamptz OR id=${runId ?? null}::uuid)`,
+        );
+        await db.execute(
+          sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${key}`,
+        );
+      }
+    });
+  },
+  60000,
+);
+
+it("F05.01.15 refuses stale confirmed passes during a circuit outage and confirms fresh balance on recovery", async () => {
+  await withGoogleFixture(async ({ t, s, p, owner }) => {
+    await db
+      .update(loyaltyPrograms)
+      .set({ expiryDays: 1 })
+      .where(eq(loyaltyPrograms.tenantId, t.id));
+    await awardLoyaltyPoints({ ...p, actorUserId: owner.id, points: 15, reason: "QA pilot" });
+    await withIssuanceTransport(async (sim) => {
+      cookie.value = await signRecordedSession(s);
+      const ref = await referenceFrom(await issueWallet(walletRequest(p)));
+      const [initial] = await issuanceRows(t.id);
+      expect(initial).toMatchObject({ status: "SYNCED", last_balance: 15 });
+      await db.execute(sql`UPDATE public.loyalty_google_issuer_guard SET open_until=now()+interval '2 minutes'
+        WHERE issuer_key=${walletIssuerKey(qaConfig.issuer)}`);
+      const calls = sim.calls.length;
+      // A confirmed, fresh reference is still usable without another provider call.
+      expect(await referenceFrom(await issueWallet(walletRequest(p)))).toBe(ref);
+      expect(sim.calls).toHaveLength(calls);
+      // A natural deadline crossed during an outage cannot yield a stale save link.
+      await db.execute(sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now()-interval '1 second'
+        WHERE id=${initial.id}::uuid`);
+      const due = await issueWallet(walletRequest(p));
+      expect(due.status).toBe(503);
+      expect(await due.json()).not.toHaveProperty("url");
+      // Independent balance predicate also rejects an inconsistent future schedule.
+      await db.execute(sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now()+interval '1 hour'
+        WHERE id=${initial.id}::uuid`);
+      await db.execute(sql`UPDATE public.loyalty_point_lots SET expires_at=now()-interval '1 second'
+        WHERE tenant_id=${p.tenantId}::uuid AND client_id=${p.clientId}::uuid`);
+      const stale = await issueWallet(walletRequest(p));
+      expect(stale.status).toBe(503);
+      expect(await stale.json()).not.toHaveProperty("url");
+      expect(sim.calls).toHaveLength(calls);
+      expect((await issuanceRows(t.id))[0]).toMatchObject({ status: "SYNCED", last_balance: 15 });
+      await db.execute(sql`UPDATE public.loyalty_google_issuer_guard SET open_until=now()-interval '1 second'
+        WHERE issuer_key=${walletIssuerKey(qaConfig.issuer)}`);
+      await db.execute(sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now()
+        WHERE id=${initial.id}::uuid`);
+      expect(await referenceFrom(await issueWallet(walletRequest(p)))).toBe(ref);
+      expect((await issuanceRows(t.id))[0]).toMatchObject({ status: "SYNCED", last_balance: 0 });
+      expect(sim.objects.get(ref)).toMatchObject({ loyaltyPoints: { balance: { int: 0 } } });
+    });
+  });
+});
+
+it("F05.01.15 detects expiry drift, foreign scope, backoff revocations and uncertain writes without any mutation or identifiers", async () => {
+  const { readWalletPilotAudit } = await import("../scripts/wallet-pilot-audit");
+  await withGoogleFixture(async ({ t, s, p, owner }) => {
+    const issuer = BigInt("0x" + randomUUID().replace(/-/g, "").slice(0, 16)).toString();
+    const c = { ...config, issuer, classId: issuer + ".pilot" };
+    await db
+      .update(loyaltyPrograms)
+      .set({ expiryDays: 1 })
+      .where(eq(loyaltyPrograms.tenantId, t.id));
+    await awardLoyaltyPoints({ ...p, actorUserId: owner.id, points: 7, reason: "pilot fixture" });
+    const id = await registerGoogleCard(s, p, c);
+    const provider = {
+      sync: vi.fn<(id: string, state: WalletState) => Promise<void>>().mockResolvedValue(undefined),
+    };
+    const baseline = await readWalletPilotAudit(pool, c);
+    expect(baseline.status).toBe("NO_GO");
+    expect(baseline.counts.pending).toBe(1);
+    await processGoogleWalletJobs(c, provider, 1, id);
+    const healthy = await readWalletPilotAudit(pool, c);
+    expect(healthy.status).toBe("LOCAL_READY");
+    expect(healthy.counts).toMatchObject({
+      scoped: 1,
+      confirmedActive: 1,
+      identityMismatch: 0,
+      balanceMismatch: 0,
+      stateMismatch: 0,
+    });
+    const invalidIdentity = await db.execute(sql`INSERT INTO public.loyalty_google_sync
+      (tenant_id,client_id,user_id,card_id,issuer_id,class_id,status,desired_version,synced_version,last_state,last_balance,last_synced_at,next_attempt_at)
+      SELECT tenant_id,client_id,gen_random_uuid(),card_id,issuer_id,class_id,'SYNCED',1,1,'INACTIVE',0,now(),now()+interval '1 hour'
+      FROM public.loyalty_google_sync WHERE id=${id}::uuid RETURNING id`);
+    const identityAudit = await readWalletPilotAudit(pool, c);
+    expect(identityAudit.counts.identityMismatch).toBe(1);
+    expect(identityAudit.status).toBe("NO_GO");
+    await db.execute(
+      sql`DELETE FROM public.loyalty_google_sync WHERE id=${invalidIdentity.rows[0].id}::uuid`,
+    );
+    await db.execute(sql`UPDATE public.loyalty_point_lots SET expires_at=now()-interval '1 second'
+      WHERE tenant_id=${p.tenantId}::uuid AND client_id=${p.clientId}::uuid`);
+    const drift = await readWalletPilotAudit(pool, c);
+    expect(drift.status).toBe("NO_GO");
+    expect(drift.counts.balanceMismatch).toBe(1);
+    expect(drift.blockers).toContain("balanceMismatch");
+    expect((await issuanceRows(t.id))[0].last_balance).toBe(7);
+    const foreign = { ...c, classId: issuer + ".other" };
+    expect((await readWalletPilotAudit(pool, foreign)).counts.foreignObligations).toBe(1);
+    // Historical detached row with unknown revocation date has its own review bucket.
+    const prev = await readContinuity(pool);
+    await db.execute(sql`INSERT INTO public.loyalty_google_sync
+      (tenant_id,client_id,user_id,issuer_id,class_id,last_state,revoked_at,revocation_reason,next_attempt_at,last_error)
+      VALUES (${p.tenantId}::uuid,${p.clientId}::uuid,${s.sub}::uuid,${issuer},${c.classId},'ACTIVE',
+        now()-interval '46 minutes','CLIENT_REQUEST',now()+interval '2 hours','REMOTE_WRITE_UNCERTAIN'),
+      (${p.tenantId}::uuid,${p.clientId}::uuid,${s.sub}::uuid,${issuer},${c.classId},'ACTIVE',
+        NULL,NULL,now()+interval '2 hours',NULL)`);
+    const bad = await readWalletPilotAudit(pool, c);
+    expect(bad.counts).toMatchObject({
+      scoped: 3,
+      overdueRevocations: 1,
+      unknownRevocationAge: 1,
+      uncertainWrites: 1,
+    });
+    const panel = await readContinuity(pool);
+    expect(panel.evidence?.googleWallet?.revocationsOverdue).toBe(
+      prev.evidence!.googleWallet.revocationsOverdue + 1,
+    );
+    expect(panel.evidence?.googleWallet?.revocationsAgeUnknown).toBe(
+      prev.evidence!.googleWallet.revocationsAgeUnknown + 1,
+    );
+    expect(panel.evidence?.googleWallet?.uncertainWrites).toBe(
+      prev.evidence!.googleWallet.uncertainWrites + 1,
+    );
+    expect(panel.signals).toEqual(
+      expect.arrayContaining([
+        {
+          code: "GOOGLE_WALLET_REVOCATION_OVERDUE",
+          severity: "CRITICAL",
+          count: expect.any(Number),
+        },
+        {
+          code: "GOOGLE_WALLET_REVOCATION_AGE_UNKNOWN",
+          severity: "REVIEW",
+          count: expect.any(Number),
+        },
+        { code: "GOOGLE_WALLET_WRITE_UNCERTAIN", severity: "WARNING", count: expect.any(Number) },
+      ]),
+    );
+    expect(JSON.stringify(bad)).not.toContain(id);
+    expect(JSON.stringify(bad)).not.toContain(s.email);
+    expect(JSON.stringify(bad)).not.toContain(issuer);
+    expect(JSON.stringify(panel)).not.toContain(id);
+    expect(provider.sync).toHaveBeenCalledTimes(1);
+    const snapshot = await issuanceRows(t.id);
+    await readWalletPilotAudit(pool, c);
+    expect(await issuanceRows(t.id)).toEqual(snapshot);
+    await db.execute(sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now()
+      WHERE tenant_id=${t.id}::uuid`);
+    expect(await processGoogleWalletJobs(c, provider, 3)).toMatchObject({ synced: 3 });
+    expect((await readWalletPilotAudit(pool, c)).status).toBe("LOCAL_READY");
+  });
+});
+
+it("F05.01.15 rejects corrupt revisions, incomplete leases and negative confirmed balances at the database boundary", async () => {
+  await withGoogleFixture(async ({ s, p }) => {
+    const id = await registerGoogleCard(s, p, config);
+    for (const change of [
+      "desired_version=0",
+      "synced_version=-1",
+      "lease_token=gen_random_uuid()",
+      "lease_until=now()",
+      "last_balance=-1",
+      "status='SYNCED'",
+    ]) {
+      // Constant test-only SQL fragments; identifiers remain parameterized.
+      await expect(
+        pool.query("UPDATE public.loyalty_google_sync SET " + change + " WHERE id=$1", [id]),
+      ).rejects.toMatchObject({ code: "23514" });
+    }
+    expect(
+      (
+        await pool.query(
+          "SELECT desired_version,synced_version,lease_token,lease_until,last_balance,status FROM public.loyalty_google_sync WHERE id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toMatchObject({
+      desired_version: "1",
+      synced_version: "0",
+      lease_token: null,
+      lease_until: null,
+      last_balance: null,
+      status: "PENDING",
+    });
+  });
+});
+
+it.skipIf(process.env.WALLET_LOAD_QA !== "1")(
+  "F05.01.17 verifies a consistent launch snapshot and detects injected operational and ACL incidents",
+  async () => {
+    const { readWalletLaunchAudit, walletLaunchInput } =
+      await import("../scripts/wallet-launch-audit");
+    const { localPerformanceDatabase } = await import("../scripts/performance-baseline-utils");
+    const connectionString = localPerformanceDatabase(
+      process.env.DATABASE_URL,
+      process.env.DEMO_SEED_CONFIRM,
+    );
+    await withGoogleFixture(async ({ t, s, p }) => {
+      const issuer = BigInt("0x" + randomUUID().replace(/-/g, "").slice(0, 16)).toString();
+      const c = { ...config, issuer, classId: issuer + ".launch" };
+      const id = await registerGoogleCard(s, p, c);
+      const provider = { sync: vi.fn().mockResolvedValue(undefined) };
+      await processGoogleWalletJobs(c, provider, 1, id);
+      const target = walletLaunchInput({
+        NODE_ENV: "test",
+        DATABASE_URL: connectionString,
+        DEMO_SEED_CONFIRM: "DISPOSABLE_LOCAL_DATABASE",
+        GOOGLE_WALLET_QA_CONFIRM: "ISOLATED_QA_ONLY",
+        LOYALTY_WALLET_ENABLED: "false",
+        GOOGLE_WALLET_SYNC_MODE: "disabled",
+        LOYALTY_SCHEDULES_ENABLED: "false",
+        PAYMENTS_MODE: "sandbox",
+        NOTIFICATIONS_MODE: "sandbox",
+        GOOGLE_WALLET_ISSUER_ID: issuer,
+        GOOGLE_WALLET_CLASS_ID: c.classId,
+        GOOGLE_WALLET_SERVICE_EMAIL: "synthetic@barber-qa.iam.gserviceaccount.com",
+        GOOGLE_WALLET_PRIVATE_KEY: c.key,
+        APP_URL: "https://example.invalid",
+        CRON_SECRET: "synthetic-local-fixture-only-secret-1234567890",
+      });
+      if (!target.ok) throw Error("FIXTURE_CONFIG_INVALID");
+      const key = walletIssuerKey(issuer);
+      const before = await issuanceRows(t.id);
+      const cron = randomUUID();
+      const stale = randomUUID();
+      try {
+        await db.execute(sql`INSERT INTO public.cron_job_runs(id,job_key,status,started_at,finished_at)
+          VALUES(${cron}::uuid,'google-wallet','SUCCEEDED',now()-interval '1 minute',now())`);
+        const healthy = await readWalletLaunchAudit(pool, target);
+        expect(healthy).toMatchObject({
+          localStatus: "LOCAL_READY",
+          productionStatus: "NO_GO",
+          blockers: [],
+          providerContacted: false,
+          productionAuthorized: false,
+          health: { aclFindings: 0, cronHealthy: true, migrationsMatched: true },
+        });
+        await db.execute(sql`INSERT INTO public.loyalty_google_issuer_guard(issuer_key,issue_window,issued,open_until)
+          VALUES(${key},date_bin(interval '15 minutes',now(),'1970-01-01 UTC'::timestamptz),240,now()+interval '5 minutes')`);
+        await db.execute(sql`INSERT INTO public.loyalty_google_tenant_guard(issuer_key,tenant_key,issue_window,issued)
+          VALUES(${key},repeat('b',64),date_bin(interval '15 minutes',now(),'1970-01-01 UTC'::timestamptz),60)`);
+        await db.execute(sql`INSERT INTO public.loyalty_google_transport_slots(issuer_key,slot,token,generation,probe,expires_at)
+          VALUES(${key},1,gen_random_uuid(),0,false,now()+interval '1 minute')`);
+        await db.execute(sql`INSERT INTO public.cron_job_runs(id,job_key,status,started_at)
+          VALUES(${stale}::uuid,'google-wallet','RUNNING',now()-interval '16 minutes')`);
+        await db.execute(sql`GRANT SELECT(last_balance) ON public.loyalty_google_sync TO anon`);
+        await db.execute(
+          sql`GRANT EXECUTE ON FUNCTION public.loyalty_google_revoke_identity(uuid,uuid,uuid,text) TO PUBLIC`,
+        );
+        const bad = await readWalletLaunchAudit(pool, target);
+        expect(bad).toMatchObject({
+          localStatus: "NO_GO",
+          productionStatus: "NO_GO",
+          blockers: expect.arrayContaining([
+            "DATABASE_ACCESS",
+            "ISSUER_CIRCUIT",
+            "ADMISSION_SATURATED",
+            "TRANSPORT_IN_FLIGHT",
+            "CRON_UNHEALTHY",
+          ]),
+          health: {
+            aclFindings: expect.any(Number),
+            activeSlots: 1,
+            cronRunning: 1,
+            issuerLimited: 1,
+            tenantsLimited: 1,
+          },
+        });
+        expect(Number(bad.health.aclFindings)).toBeGreaterThanOrEqual(2);
+        expect(JSON.stringify(bad)).not.toContain(issuer);
+        expect(JSON.stringify(bad)).not.toContain(s.email);
+        expect(JSON.stringify(bad)).not.toContain(id);
+        expect(JSON.stringify(bad)).not.toContain("PRIVATE KEY");
+        expect(await issuanceRows(t.id)).toEqual(before);
+        await db.execute(
+          sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${key}`,
+        );
+        await db.execute(sql`DELETE FROM public.cron_job_runs WHERE id=${stale}::uuid`);
+        await db.execute(sql`REVOKE SELECT(last_balance) ON public.loyalty_google_sync FROM anon`);
+        await db.execute(
+          sql`REVOKE EXECUTE ON FUNCTION public.loyalty_google_revoke_identity(uuid,uuid,uuid,text) FROM PUBLIC`,
+        );
+        const recovered = await readWalletLaunchAudit(pool, target);
+        expect(recovered).toMatchObject({
+          localStatus: "LOCAL_READY",
+          productionStatus: "NO_GO",
+          blockers: [],
+        });
+        expect(provider.sync).toHaveBeenCalledTimes(1);
+        // Dashboard must not count a future-dated detached confirmation as completed.
+        await db.execute(sql`INSERT INTO public.loyalty_google_sync
+          (tenant_id,client_id,user_id,issuer_id,class_id,status,desired_version,synced_version,last_state,last_balance,last_synced_at,revoked_at,revocation_reason,next_attempt_at)
+          VALUES(${p.tenantId}::uuid,${p.clientId}::uuid,${s.sub}::uuid,${issuer},${c.classId},'SYNCED',1,1,'INACTIVE',0,
+          now()+interval '1 hour',now()-interval '46 minutes','CLIENT_REQUEST',now()+interval '1 day')`);
+        expect((await readContinuity(pool)).signals).toEqual(
+          expect.arrayContaining([
+            {
+              code: "GOOGLE_WALLET_REVOCATION_OVERDUE",
+              severity: "CRITICAL",
+              count: expect.any(Number),
+            },
+          ]),
+        );
+        expect((await readWalletLaunchAudit(pool, target)).blockers).toContain("PILOT_NO_GO");
+        console.log(
+          "[wallet-launch]",
+          JSON.stringify({
+            healthy: healthy.localStatus,
+            incident: bad.localStatus,
+            recovered: recovered.localStatus,
+            productionStatus: recovered.productionStatus,
+            providerContacted: false,
+          }),
+        );
+      } finally {
+        await db.execute(sql`REVOKE SELECT(last_balance) ON public.loyalty_google_sync FROM anon`);
+        await db.execute(
+          sql`REVOKE EXECUTE ON FUNCTION public.loyalty_google_revoke_identity(uuid,uuid,uuid,text) FROM PUBLIC`,
+        );
+        await db.execute(
+          sql`DELETE FROM public.loyalty_google_issuer_guard WHERE issuer_key=${key}`,
+        );
+        await db.execute(
+          sql`DELETE FROM public.cron_job_runs WHERE id IN (${cron}::uuid,${stale}::uuid)`,
+        );
+      }
+    });
+  },
+  30000,
+);

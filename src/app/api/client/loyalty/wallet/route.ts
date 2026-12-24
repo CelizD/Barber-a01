@@ -1,6 +1,11 @@
 import { readBoundedText, RequestBodyError } from "@/lib/security/bounded-body";
 import { recordLoginFailure, walletIssueRateKey } from "@/lib/auth/rate-limit";
+import {
+  WalletAdmissionError,
+  WalletGuardUnavailableError,
+} from "@/modules/loyalty/google-wallet-guard";
 import { googleTransportRequested } from "@/modules/loyalty/google-wallet-config";
+import { requireWalletRecoveryAllowed } from "@/modules/loyalty/google-wallet-recovery";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -59,6 +64,7 @@ export async function POST(req: Request) {
     if (p.data.provider === "google") {
       if (!googleTransportRequested())
         return walletError("Google Wallet todavía no está configurado", 503);
+      await requireWalletRecoveryAllowed();
       // Reserve before expensive provider/signing work, across all tenants and
       // sessions of this account. Concurrent requests share the atomic DB bucket.
       const reservation = await recordLoginFailure(
@@ -85,6 +91,8 @@ export async function POST(req: Request) {
       },
     });
   } catch (e) {
+    if (e instanceof WalletAdmissionError) return walletError(e.message, 429, e.retryAfter);
+    if (e instanceof WalletGuardUnavailableError) return walletError(e.message, 503, e.retryAfter);
     return walletError(
       e instanceof GrowthError ? e.message : "Proveedor Wallet no disponible",
       503,

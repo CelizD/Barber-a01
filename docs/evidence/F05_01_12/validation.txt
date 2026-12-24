@@ -1,0 +1,61 @@
+F05.01.12 — QA local de rendimiento/resiliencia Google Wallet
+Fecha: 2026-12-24 Tijuana. Base: dbeda6402a49521bedd32da7f3828d008b3d08e2.
+Rama: local/f05-01-10-wallet-guard; conserva .10 y .11 no publicados.
+Nuevas pruebas opt-in: 2; no nuevas migraciones ni código de producción.
+Entorno: PostgreSQL 17.12 desechable loopback, Node 24.24.0,
+pnpm 11.25.0, Vitest 4.1.12. CI usa Node 22/pnpm 12.
+67/67 migraciones; semillas base, fases 2–4 y membresías completadas.
+Primeras tres corridas: 2/2 aprobadas cada una (6/6), sin log de métricas
+por reporter agent. Se repitió con reporter default e interceptación de
+consola deshabilitada, sin cambiar los tests.
+Regresión habitual: 96 archivos aprobados, 9 omitidos; 483 pruebas
+aprobadas, 14 omitidas (12 condicionales previas + 2 opt-in nuevas),
+0 fallos, 139.71 s, exit 0.
+Node infraestructura/local: 80/80, exit 0. Se corrigió la invocación de
+un ensayo previo que incluía por error un archivo .mjs de Vitest en
+node --test (40 pasaron, archivo incompatible falló); no era una
+regresión de código. Suite final usa el runner adecuado para los 80.
+ESLint, TypeScript, Prettier de archivos de esta fase, build Next.js
+(99/99 páginas estáticas), git diff --check: aprobados.
+Preflight sintético: ok=true, providerContacted=false,
+providerCertified=false, exit 0.
+Auditoría dependencias producción: no vulnerabilidades conocidas, exit 0.
+Auditoría alta/crítica: 0 hallazgos de esas severidades, exit 0;
+1 moderada dev preexistente. No se alteró lockfile ni dependencias.
+No se repiten Playwright completo ni backup/restore condicional; no se
+modificó UI ni runtime en esta fase. Los E2E dirigidos .11 ya aprobados.
+
+Mediciones: tres repeticiones adicionales, una después de otra; no se
+alteran los límites a causa de la simulación. Las métricas de admisión
+mezclan solicitudes admitidas y denegadas; no son HTTP end-to-end.
+El tiempo de cola excluye la espera real de cooldown/backoff.
+
+Corrida 1 (10.00 s, 2/2):
+[wallet-queue-load] {"total":600,"due":120,"successful":120,"providerCalls":124,"peakConcurrent":3,"simulatedProviderDelayMs":20,"workers":8,"denied429":24,"denied503":24,"busy":70,"rounds":14,"drainMs":4495.54,"elapsedMs":5226.49,"samples":112,"p50Ms":14.302,"p95Ms":351.16,"maxMs":404.747,"providerContacted":false}
+[wallet-admission-load] {"concurrency":1,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":2.011,"p95Ms":3.654,"maxMs":79.834,"p99Ms":14.384,"elapsedMs":1003.56,"operationsPerSecond":398.58,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":8,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":12.614,"p95Ms":23.152,"maxMs":38.241,"p99Ms":30.27,"elapsedMs":638.88,"operationsPerSecond":626.09,"tenants":8,"maxTenantAdmitted":31,"providerContacted":false}
+[wallet-admission-load] {"concurrency":32,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":53.328,"p95Ms":65.494,"maxMs":77.111,"p99Ms":71.187,"elapsedMs":599.96,"operationsPerSecond":666.72,"tenants":8,"maxTenantAdmitted":32,"providerContacted":false}
+
+Corrida 2 (9.45 s, 2/2):
+[wallet-queue-load] {"total":600,"due":120,"successful":120,"providerCalls":124,"peakConcurrent":3,"simulatedProviderDelayMs":20,"workers":8,"denied429":24,"denied503":24,"busy":70,"rounds":14,"drainMs":4277.66,"elapsedMs":4865.84,"samples":112,"p50Ms":13.761,"p95Ms":349.554,"maxMs":401.048,"providerContacted":false}
+[wallet-admission-load] {"concurrency":1,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":1.984,"p95Ms":4.107,"maxMs":17.913,"p99Ms":9.984,"elapsedMs":967.75,"operationsPerSecond":413.33,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":8,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":12.295,"p95Ms":20.097,"maxMs":32.05,"p99Ms":28.013,"elapsedMs":609.23,"operationsPerSecond":656.56,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":32,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":49.266,"p95Ms":64.843,"maxMs":107.276,"p99Ms":74.163,"elapsedMs":572.61,"operationsPerSecond":698.56,"tenants":8,"maxTenantAdmitted":31,"providerContacted":false}
+
+Corrida 3 (10.07 s, 2/2):
+[wallet-queue-load] {"total":600,"due":120,"successful":120,"providerCalls":124,"peakConcurrent":3,"simulatedProviderDelayMs":20,"workers":8,"denied429":24,"denied503":24,"busy":70,"rounds":14,"drainMs":4683.53,"elapsedMs":5388.14,"samples":112,"p50Ms":16.855,"p95Ms":360.985,"maxMs":499.384,"providerContacted":false}
+[wallet-admission-load] {"concurrency":1,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":1.827,"p95Ms":2.78,"maxMs":19.835,"p99Ms":3.789,"elapsedMs":778.21,"operationsPerSecond":514,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":8,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":12.245,"p95Ms":14.425,"maxMs":31.387,"p99Ms":20.227,"elapsedMs":569.26,"operationsPerSecond":702.67,"tenants":8,"maxTenantAdmitted":30,"providerContacted":false}
+[wallet-admission-load] {"concurrency":32,"admitted":240,"quotaDenied":160,"unexpected":0,"samples":400,"p50Ms":54.533,"p95Ms":101.994,"maxMs":121.072,"p99Ms":110.182,"elapsedMs":638.03,"operationsPerSecond":626.93,"tenants":8,"maxTenantAdmitted":31,"providerContacted":false}
+
+Total seis corridas: 12/12 pruebas opt-in, 7.200 reservas (4.320
+admitidas, 2.880 denegadas correctamente, 0 errores inesperados),
+3.600 obligaciones sintéticas, 720 éxitos únicos por corrida/fixture
+sumados, 2.880 no vencidas no procesadas, 744 llamadas simuladas
+(incluye 24 fallos deliberados), 12 aperturas y cero fugas de slots.
+Sin datos reales, ni llamadas a Google, ni commit, push, PR o despliegue.
+Auditoría detallada: GHSA-67mh-4wv8-2f99, esbuild <=0.24.2 vía
+Drizzle Kit (dev); versión parcheada >=0.25.0. Requiere actualización
+compatible del tooling en tarea separada, no un override no validado.
+
+Clúster desechable de QA apagado y binarios/fixtures temporales eliminados.

@@ -28,8 +28,8 @@ export function validateGoogleWalletConfig(env: Env = process.env): Validation {
   const email = env.GOOGLE_WALLET_SERVICE_EMAIL?.trim() ?? "";
   const key = (env.GOOGLE_WALLET_PRIVATE_KEY?.trim() ?? "").replace(/\\n/g, "\n").trim();
   const issues: ConfigIssue[] = [];
-  if (!/^\d+$/.test(issuer)) issues.push("ISSUER_INVALID");
-  if (!/^\d+\.[a-zA-Z0-9_.-]+$/.test(classId) || !classId.startsWith(issuer + "."))
+  if (!/^\d{1,64}$/.test(issuer)) issues.push("ISSUER_INVALID");
+  if (!/^\d+\.[a-zA-Z0-9_.-]{1,180}$/.test(classId) || !classId.startsWith(issuer + "."))
     issues.push("CLASS_INVALID");
   if (!/^[a-zA-Z0-9_.+-]+@(?:[a-zA-Z0-9-]+\.)+gserviceaccount\.com$/.test(email))
     issues.push("SERVICE_EMAIL_INVALID");

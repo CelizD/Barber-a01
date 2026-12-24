@@ -33,9 +33,11 @@ async function handleReminders(request: Request) {
       runLoyaltyAutomation(),
       qualifyReferrals(),
       dispatchCampaigns(),
-      withCronJob("google-wallet", runGoogleWalletSync).then((job) =>
-        job.acquired ? job.result : { skipped: job.reason },
-      ),
+      process.env.LOYALTY_SCHEDULES_ENABLED === "true"
+        ? withCronJob("google-wallet", runGoogleWalletSync).then((job) =>
+            job.acquired ? job.result : { skipped: job.reason },
+          )
+        : Promise.resolve({ skipped: "loyalty_schedules_disabled" }),
       runAppleWalletSync(),
     ] as const);
     return {

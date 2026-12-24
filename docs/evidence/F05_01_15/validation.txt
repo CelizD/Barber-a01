@@ -1,0 +1,92 @@
+F05.01.15 / Barber-a01 / 2026-12-24, America/Tijuana
+Branch local/f05-01-10-wallet-guard, base HEAD dbeda6402a49521bedd32da7f3828d008b3d08e2.
+Local only. Prior F05.01.10–14 retained. No commit, push, live provider or production DB.
+PostgreSQL 17.12, independent loopback QA and browser/upgrade clusters,
+Chromium 158 fixture browser. Generated RSA keys and synthetic provider.
+
+Migrations:
+  Fresh schema 69/69 PASS.
+  Upgrade 0068->0069: inserted a valid historical confirmation plus one
+    deliberately invalid partial lease under 0068. Actual migration runner
+    rejected the CHECK violation; transaction rolled back entirely (68 ledger
+    entries, none of four constraints applied). Removed only corrupt test
+    fixture; repeated migration successfully, 69/69 applied, old valid
+    confirmation preserved, anon/authenticated SELECT denied (42501).
+    Repeating runner skipped all migrations.
+  PostgreSQL regression rejects zero or negative revisions, partial leases,
+    negative balance and SYNCED with different revision (23514).
+  First harness run used tsx CLI which attempted a forbidden Unix socket
+    (EPERM); corrected to node --import tsx and reran against loopback. Initial
+    database had no schema, so its 3 DB cases failed; corrected run passed.
+
+Focused after harness correction:
+  10/10 passed, including 7 provider verifier mismatch variants and 3
+    F05.01.15 DB/route tests; 43 other cases filtered.
+  With mocked outage and real queue, stale next_attempt and stale balance each
+    denied a save URL, no transport, recovery confirmed 0 points; a fresh
+    confirmed reference can still be reused in outage.
+  Pilot snapshot recognizes out-of-class obligations, expiry drift, revocation
+    overdue despite future retry, legacy date unknown and uncertain write; no
+    individual identifiers/values and no change in rows during inspection.
+
+Directed suite (with WALLET_LOAD_QA=1):
+  6 files 75/75 PASS, duration 83.04 s.
+  Includes prior guard/load/crash/cron tests, wallet capacity model, continuity
+    and pilot diagnostic.
+  1,000 rows, 150 processed, 850 future untouched, 50 bounded batches,
+    p95 local batch latency 340.79 ms, 7,569 ms overall.
+  600 queue rows, 120 due and reconciled, 124 fake calls including intentional
+    failures, max 3 concurrent transport, no real provider.
+  10 x 12 active member syncs (120), four processes per wave, max 3 concurrent,
+    19,776 ms total including process startup/polling. Correct point balances.
+  8 actual SIGKILLs after simulated dispatch, 0 ninth dispatches, 1 terminal
+    failure and 1 explicit fixture recovery. 6,375 ms elapsed.
+  1 actual SIGKILL of a cron worker, 2 pre-review blocks, unconfirmed and
+    repeated recovery rejected, 1 audit event, new revocation reconciled.
+  Overlapping suite counts are not unique test counts.
+
+Static:
+  Lint PASS, TypeScript PASS after correcting pg QueryConfig typing.
+  Wallet preflight PASS (synthetic); full and prod dependency audits exit 0,
+    no known vulnerabilities at time of audit.
+  Node test suite 80/80 PASS (initial command mistakenly included a Vitest-only
+    file and lacked local Node test suites, corrected command run).
+  Changed TS formatting and git diff --check PASS.
+  Pilot scope unit tests 2/2 PASS. CLI with non-loopback URL rejected (exit 1)
+    before DB open, no external contact.
+  Production build generated 99/99 pages, exit 0.
+
+Limits: Google transport simulated; no actual provider response shape,
+issuer/class permission, physical Android, remote writes, prolonged live
+load, production rollback or commercial SLA certified. The age threshold
+45 min is a local operator-review criterion, not a provider guarantee.
+
+Full browser suite in separate fresh local DB with 69 migrations:
+  32/32 passed, 1.4 min, exit 0. Staff MFA/aggregate signals, simulated
+  mobile handoff, local durable revocation, browser security, auth/session
+  scoping, integrated panels, campaigns, support SLA and mock scanner.
+  Intended HTTP 503 when scanner absent is part of the fail-closed test.
+Final audit unit suite 3/3 PASS (malformed counters rejected and unexpected
+  fields not returned); final lint, TypeScript, scoped format and diff PASS.
+Final focused repetition after adding identity/counter integrity checks:
+  10/10 PASS (43 filtered), 3.58 s. Added deliberate mismatched attached
+  identity fixture blocked by pilot audit; it is removed only from the
+  isolated test DB. Confirmed active evidence is required for LOCAL_READY.
+  CLI actual local read-only run with empty scope: NO_EVIDENCE, exit 2
+  (intentional fail-closed), providerContacted false, productionAuthorized false.
+  Initial broad regression: 499 passed, 19 skipped, 1 failed (the new
+  malformed-counter test was created while the Vitest process ran, after
+  its earlier import of the old helper). Fresh standalone version 3/3
+  approved. To avoid mixed transforms, repeat entire general suite in fresh
+  DB with all source/test files held fixed.
+
+Final clean regression (fresh DB, final source unchanged):
+  99 files passed, 9 skipped (108); 500 tests passed, 19 skipped (519);
+  duration 129.69 s, exit 0. Seven opt-in tests ran in the directed suite;
+  12 preexisting conditional cases not executed. 69 migrations in the
+  separate fresh final fixture.
+  SHA-256 checks of production changes, migration, diagnostic and added/
+  modified tests match the pre-regression snapshot. git diff --check PASS.
+  HEAD remains dbeda6402a49521bedd32da7f3828d008b3d08e2.
+
+All created disposable DB clusters stopped and removed. Prior local code preserved.

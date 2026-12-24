@@ -7,3 +7,4 @@ allowBuilds:
 
 overrides:
   "next>postcss": "^8.5.35"
+  "@esbuild-kit/core-utils>esbuild": "0.25.12"

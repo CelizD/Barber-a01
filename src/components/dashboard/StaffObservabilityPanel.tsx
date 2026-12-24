@@ -163,7 +163,16 @@ export function StaffObservabilityPanel() {
                 <h4 className="font-medium">Google Wallet · cola local</h4>
                 <p>Vencidas: {data.continuity.evidence.googleWallet.due} · retrasadas: {data.continuity.evidence.googleWallet.overdue} · fallidas: {data.continuity.evidence.googleWallet.failed}</p>
                 <p>Leases vencidos: {data.continuity.evidence.googleWallet.expiredLeases} · revocaciones por conciliar: {data.continuity.evidence.googleWallet.revocationsPending} · revocaciones fallidas: {data.continuity.evidence.googleWallet.revocationsFailed}</p>
+                <p>Cuarentena de restauración: {data.continuity.evidence.googleWallet.restoreQuarantined ? "Bloqueada" : "No detectada"}</p>
+                <p>Revocaciones retrasadas (45 min): {data.continuity.evidence.googleWallet.revocationsOverdue} · sin fecha histórica: {data.continuity.evidence.googleWallet.revocationsAgeUnknown} · escrituras inciertas: {data.continuity.evidence.googleWallet.uncertainWrites}</p>
                 <p className="text-[#a19d94]">Evidencia de base de datos, no confirma disponibilidad ni desactivación en Google.</p>
+              </div>}
+              {data.continuity.evidence.googleWalletGuard && <div className="rounded-lg border border-white/10 p-3 space-y-1">
+                <h4 className="font-medium">Google Wallet · protección local</h4>
+                <p>Ventana de 15 min: {data.continuity.evidence.googleWalletGuard.issued} admitidas · {data.continuity.evidence.googleWalletGuard.denied} rechazadas</p>
+                <p>Emisores al límite: {data.continuity.evidence.googleWalletGuard.saturatedIssuers} · negocios al límite: {data.continuity.evidence.googleWalletGuard.limitedTenants}</p>
+                <p>Circuitos abiertos o en recuperación: {data.continuity.evidence.googleWalletGuard.circuitsOpenOrProbing} · permisos activos: {data.continuity.evidence.googleWalletGuard.activeSlots} · aperturas acumuladas: {data.continuity.evidence.googleWalletGuard.trips}</p>
+                <p className="text-[#a19d94]">Límites defensivos internos; no representan cuotas ni disponibilidad de Google.</p>
               </div>}
               <div className="rounded-lg border border-white/10 p-3 space-y-1">
                 <h4 className="font-medium">Resend · últimas 24 h</h4>

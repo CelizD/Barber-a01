@@ -16,6 +16,7 @@ const env = {
   APP_URL: "https://example.invalid",
   LOYALTY_WALLET_ENABLED: "false",
   GOOGLE_WALLET_SYNC_MODE: "disabled",
+  LOYALTY_SCHEDULES_ENABLED: "false",
 };
 
 afterEach(() => {
@@ -36,6 +37,8 @@ it("validates generated RSA PKCS8 with literal and escaped newlines without enab
 
 it.each([
   ["GOOGLE_WALLET_ISSUER_ID", "not-numeric", "ISSUER_INVALID"],
+  ["GOOGLE_WALLET_ISSUER_ID", "1".repeat(65), "ISSUER_INVALID"],
+  ["GOOGLE_WALLET_CLASS_ID", "123456." + "a".repeat(181), "CLASS_INVALID"],
   ["GOOGLE_WALLET_CLASS_ID", "654321.qa", "CLASS_INVALID"],
   ["GOOGLE_WALLET_CLASS_ID", "123456.", "CLASS_INVALID"],
   ["GOOGLE_WALLET_SERVICE_EMAIL", "person@example.invalid", "SERVICE_EMAIL_INVALID"],
@@ -96,6 +99,8 @@ it("fails closed with no network activity even if flags request live with invali
   vi.stubEnv("LOYALTY_WALLET_ENABLED", "true");
   vi.stubEnv("GOOGLE_WALLET_SYNC_MODE", "live");
   expect(googleSyncEnabled()).toBe(true);
+  expect(await runGoogleWalletSync()).toEqual({ disabled: true });
+  vi.stubEnv("LOYALTY_SCHEDULES_ENABLED", "true");
   vi.stubEnv("GOOGLE_WALLET_PRIVATE_KEY", "invalid");
   expect(googleSyncEnabled()).toBe(false);
   expect(await runGoogleWalletSync()).toEqual({ error: "GOOGLE_WALLET_SYNC_UNAVAILABLE" });

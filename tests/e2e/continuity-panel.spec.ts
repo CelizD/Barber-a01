@@ -34,7 +34,12 @@ test("continuity panel requires Staff MFA and exposes only aggregate signals",as
     expect(continuity.evidence.googleWallet).toEqual({
       due:expect.any(Number),overdue:expect.any(Number),failed:expect.any(Number),
       expiredLeases:expect.any(Number),revocationsPending:expect.any(Number),
-      revocationsFailed:expect.any(Number),providerAvailability:"UNKNOWN"
+      revocationsFailed:expect.any(Number),restoreQuarantined:expect.any(Number),revocationsOverdue:expect.any(Number),revocationsAgeUnknown:expect.any(Number),uncertainWrites:expect.any(Number),providerAvailability:"UNKNOWN"
+    });
+    await expect(page.getByRole("heading",{name:"Google Wallet · protección local"})).toBeVisible();
+    expect(continuity.evidence.googleWalletGuard).toEqual({
+      issued:expect.any(String),denied:expect.any(String),circuitsOpenOrProbing:expect.any(Number),
+      saturatedIssuers:expect.any(Number),limitedTenants:expect.any(Number),activeSlots:expect.any(Number),trips:expect.any(String)
     });
     for(const s of continuity.signals) expect(Object.keys(s).every(k=>["code","severity","count","job"].includes(k))).toBe(true);
     // Wallet consumption throttling must not inflate access lockout counts.
