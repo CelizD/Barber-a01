@@ -26,7 +26,8 @@ export function classifyResult(result: unknown): FinishedStatus {
   if (!result || typeof result !== "object") return "SUCCEEDED";
   const value = result as Record<string, unknown>;
   if (value.error) return "FAILED";
-  if (typeof value.failed === "number" && value.failed > 0) return "DEGRADED";
+  if (value.degraded === true || (typeof value.failed === "number" && value.failed > 0))
+    return "DEGRADED";
   if (value.disabled === true || value.skipped === "stale_requires_review") {
     return value.disabled === true ? "SKIPPED" : "DEGRADED";
   }

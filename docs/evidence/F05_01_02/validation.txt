@@ -1,0 +1,53 @@
+BARBERTHEUS Roadmap V3 F05.01.02 — evidencia local sanitizada
+Tijuana, 2026-12-24
+GitHub main HEAD: 2a6d205b8b6b7b850d421251f99f697cad091e5f
+GitHub CI #158: success (base anterior, no CI remoto de estos cambios).
+Node 22.24.0; pnpm 12.21.0; PostgreSQL 17.12; Vitest 4.1.12.
+Fixtures PostgreSQL exclusivos loopback; roles anon/authenticated de laboratorio; sin secretos productivos.
+64/64 migraciones aplicadas; loyalty_google_sync RLS=true; SELECT anon=false y authenticated=false.
+
+Preflight offline:
+pnpm wallet:preflight -> {"mode":"synthetic","ok":true,"providerContacted":false,"providerCertified":false}
+QA env sintético con PEM escapado -> exit 0, sin secretos impresos.
+Clase de otro emisor -> exit 1, sin secretos impresos.
+Modo live o confirmación ausente -> exit 1, sin secretos impresos.
+No se llamó al proveedor Google ni se abrieron enlaces de guardado.
+
+Vitest específico final: 10 archivos, 42/42 tests aprobados, cero omisiones.
+  15 casos de configuración; 12 Google Wallet (incluidas cuatro nuevas regresiones de BD);
+  15 restantes de fidelización, firmas, cron y QR.
+  W01: HTTP 429 y 403 durante último intento y eliminación; PENDING y revocación recuperada.
+  W02: lease expirado simulado con dos workers; contender sin escritura, estado pendiente,
+       reconciliación INACTIVE, una revisión adicional temprana seguida de cadencia diaria.
+  W03: recuperación sólo después de cooldown, sin reencolar INVALID_KEY ni HTTP_403.
+  Primera corrida específica 41/42: PEM con salto escapado final no normalizaba. Corregido;
+  dos corridas posteriores 42/42, última con revisión adicional temprana.
+Suite general (arrancada antes de la adición final de revisión temprana): 95 archivos aprobados,
+  9 archivos condicionales omitidos; 449 tests aprobados, 12 omitidos. La suite específica final
+  se repitió después de ese cambio; lint, typecheck y build también se verificaron en la versión final.
+Infraestructura Node (comando oficial CI): 80/80 aprobadas.
+Integraciones de CI en clúster separado:
+  Catálogo/ACL audit PostgreSQL: 1/1 Node.
+  Staff schema parcial/completo: 1/1 + 1/1 + 1/1, tres estados de migración.
+  Stripe simulado: 1/1 (no proveedor TEST real).
+  Integridad multi-tenant y nómina: 6/6.
+  Backup cifrado y restauración PostgreSQL: 1/1 + 1/1.
+  HTTP firmado simulado de R2: 1/1 (no Cloudflare).
+  Legal/versionado: 1/1.
+  Monitoreo compartido: 2/2.
+  Todas las etapas anteriores aprobaron; no sumar repeticiones a la suite general.
+
+pnpm lint: aprobado (NODE_PATH apunta a dependencias transitivas existentes, sin cambios de configuración).
+pnpm typecheck: aprobado.
+pnpm build: exit 0, 99/99 páginas estáticas.
+pnpm test:e2e: exit 1, 2/29 (API de salud y acceso anónimo); 27 fallos al iniciar browser,
+  no ejecutaron aserciones de UI. /usr/bin/chromium existe sólo como wrapper y
+  /usr/lib/chromium/chromium no está instalado. Reintentos sin éxito; no se desactivaron pruebas.
+  Instalación oficial playwright install chromium: exit 1 EAI_AGAIN cdn.playwright.dev.
+Instalación congelada: intento offline lockfile-only en copia desechable falló
+  ERR_PNPM_NO_OFFLINE_META; no se reinstaló para no destruir las dependencias preexistentes.
+  pnpm audit --audit-level high: sin resultado, timeout 20s (exit 124).
+  No se agregaron dependencias ni se cambió pnpm-lock.yaml.
+git diff --check: aprobado.
+No commit, push o merge. Clústeres del laboratorio detenidos. No habilitación externa.
+Cierre local: preflight y correcciones específicas aprobadas; aceptación integral y proveedor real pendientes.

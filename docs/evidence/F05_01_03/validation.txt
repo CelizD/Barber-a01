@@ -1,0 +1,50 @@
+BARBERTHEUS — F05.01.03 — evidencia local sanitizada
+Fecha: 2026-12-24, Tijuana.
+HEAD local/remoto: 2a6d205b8b6b7b850d421251f99f697cad091e5f (main).
+CI #158 aprobado de base; no CI remoto de los cambios locales.
+Se conservan todos los cambios y evidencias F05.01.01/F05.01.02.
+Node 22.24.0; pnpm 12.21.0; PostgreSQL 17.12.
+No se modificó el lockfile ni las 64 migraciones.
+Primera ejecución enfocada (antes de W05): 64 migraciones; 15/16 pruebas pasaron,
+1 falló: se esperaba HTTP 503 al perder derecho Wallet durante la emisión, se recibió 200.
+Corrección: una sola verificación SQL final después de firmar, con alcance y derecho vigentes;
+guard adicional al entrar a issueGoogleWallet. Sin cambio de esquema.
+Suite general final (etapa específica): google-wallet-sync.test.ts 16/16 aprobadas;
+incluye los 4 casos de emisión nuevos. Simulador REST estricto, sin llamadas reales.
+Infraestructura Node, comando exacto CI: 80/80 aprobadas.
+Preflight sintético: exit 0, ok=true, providerContacted=false, providerCertified=false.
+ESLint: exit 0, NODE_PATH transitivo de instalación existente (sin cambiar config).
+Prettier en archivos tocados: exit 0. TypeScript (pnpm typecheck): exit 0.
+Suite general final: 95 archivos aprobados, 9 condicionales omitidos; 453 aprobadas,
+12 omitidas, 0 fallos, 123.64 s. Se repitieron aparte todas las etapas condicionales.
+Integraciones aisladas en segundo clúster PostgreSQL:
+  Catálogo/ACL audit PostgreSQL: 1/1 Node.
+  Staff billing schema: 1/1 + 1/1 + 1/1 (tres estados de esquema).
+  Stripe simulado: 1/1.
+  Integridad multiempresa y nómina: 6/6.
+  Backup cifrado/restauración independiente: 1/1 + 1/1.
+  R2 por HTTP firmado local: 1/1 (no Cloudflare real).
+  Legal/versionado: 1/1.
+  Monitoreo compartido: 2/2.
+  Todas las etapas aisladas aprobaron; no sumar repeticiones a la suite general.
+Build Next.js 15.5.31: aprobado, 99/99 páginas estáticas, lint y tipos integrados.
+64/64 migraciones en cada base nueva de suite general y navegador.
+git diff --check aprobado; lockfile, migraciones y workflows sin cambios.
+pnpm test:e2e: 29/29 aprobadas, cero reintentos, 0 fallos, 1.4 min, exit 0.
+Chromium headless 156.0.8078.159 vía override preexistente; no cambio en Playwright.
+Advertencia no bloqueante preexistente next start con output standalone;
+503 de adjunto cuando scanner no disponible es rechazo esperado.
+pnpm install --frozen-lockfile: exit 0 en copia desechable con mismos manifiestos,
+  verificación supply-chain 622 entradas aprobada, 17 s; tras dos timeouts de conexión.
+  Se conservaron los controles TLS con las CA/proxy del entorno. No se modifica el
+  lockfile ni la instalación principal.
+pnpm audit --audit-level high: exit 0 tras timeout inicial, 0 altas, 0 críticas,
+  1 moderada de desarrollo ya registrada en F05.01.02 (esbuild transitivo).
+Clústeres exclusivos de esta fase detenidos y datos sintéticos de esta fase eliminados.
+No se contactó proveedor Wallet ni se abrió el enlace firmado.
+No credenciales reales, no producción, no cambios de precios, no commit/push/PR/merge.
+HEAD final idéntico al inicial; cambios locales sin publicar.
+Decisión: F05.01.03 CERRADA EN SU ALCANCE LOCAL (emisión simulada).
+NO-GO proveedor real y producción; pendientes los casos de instalación Android real,
+permisos de Google, reconciliación de objetos ante cambio de plan y obligaciones remotas.
+F05.01.04 no iniciada por instrucción expresa.

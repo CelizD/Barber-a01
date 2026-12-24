@@ -159,6 +159,12 @@ export function StaffObservabilityPanel() {
                 <p>Eventos de facturación procesados: {data.continuity.evidence.stripe.billingEvents24h} · pagos: {data.continuity.evidence.stripe.paymentEvents24h}</p>
                 <p className="text-[#a19d94]">No confirma conectividad ni certificación TEST del proveedor.</p>
               </div>
+              {data.continuity.evidence.googleWallet && <div className="rounded-lg border border-white/10 p-3 space-y-1">
+                <h4 className="font-medium">Google Wallet · cola local</h4>
+                <p>Vencidas: {data.continuity.evidence.googleWallet.due} · retrasadas: {data.continuity.evidence.googleWallet.overdue} · fallidas: {data.continuity.evidence.googleWallet.failed}</p>
+                <p>Leases vencidos: {data.continuity.evidence.googleWallet.expiredLeases} · revocaciones por conciliar: {data.continuity.evidence.googleWallet.revocationsPending} · revocaciones fallidas: {data.continuity.evidence.googleWallet.revocationsFailed}</p>
+                <p className="text-[#a19d94]">Evidencia de base de datos, no confirma disponibilidad ni desactivación en Google.</p>
+              </div>}
               <div className="rounded-lg border border-white/10 p-3 space-y-1">
                 <h4 className="font-medium">Resend · últimas 24 h</h4>
                 <p>Solicitudes aceptadas: {data.continuity.evidence.resend.requestAccepted24h} · sandbox: {data.continuity.evidence.resend.sandbox24h} · fallidas: {data.continuity.evidence.resend.failed24h}</p>

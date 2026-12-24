@@ -1,0 +1,160 @@
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { jwtVerify } from "jose";
+import { expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  tenants,
+  users,
+  clients,
+  loyaltyEnrollments,
+  clientEmailVerifications,
+  clientHistoryClaims,
+  auditLogs,
+} from "@/db/schema";
+import { configureProgram } from "@/modules/loyalty/service";
+import {
+  GoogleWalletProvider,
+  GoogleSyncError,
+  processGoogleWalletJobs,
+  registerGoogleCard,
+  saveGoogleLink,
+  type GoogleConfig,
+  type WalletState,
+} from "@/modules/loyalty/google-wallet";
+import { eq } from "drizzle-orm";
+import type { SessionPayload } from "@/lib/auth/jwt";
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const config: GoogleConfig = {
+  issuer: "123456",
+  classId: "123456.test",
+  email: "test@example.invalid",
+  key: keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+  url: "https://example.invalid/dashboard/client",
+};
+const state: WalletState = { state: "ACTIVE", shopName: "Test", balance: 20, cardId: randomUUID() };
+function objectResponse(id: string, extra: Record<string, unknown> = {}) {
+  return Response.json({
+    id, state: "ACTIVE", classId: config.classId,
+    loyaltyPoints: { balance: { int: state.balance } },
+    barcode: { value: "BARBERTHEUS-CARD:" + state.cardId },
+    ...extra,
+  });
+}
+it("audit probe: failed last attempt during revocation and stale provider write", async () => {
+  const url = new URL(process.env.DATABASE_URL ?? "http://invalid");
+  if (process.env.F05_AUDIT_CONFIRM !== "DISPOSABLE_LOCAL_DATABASE" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || !/^\/barber_release_test_wallet_[a-z0-9_]+$/.test(url.pathname)) throw new Error("DISPOSABLE_WALLET_DATABASE_REQUIRED");
+  const tag = randomUUID();
+  const [t] = await db
+    .insert(tenants)
+    .values({ slug: "wallet-" + tag, name: "Wallet" })
+    .returning();
+  const [other] = await db.insert(tenants).values({slug:"wallet-foreign-"+tag,name:"Wallet foreign fixture"}).returning();
+  const [o] = await db
+    .insert(users)
+    .values({
+      tenantId: t.id,
+      role: "OWNER",
+      email: "owner-" + tag + "@example.invalid",
+      fullName: "Owner",
+      passwordHash: "fixture",
+    })
+    .returning();
+  const email = tag + "@example.invalid";
+  const [u] = await db
+    .insert(users)
+    .values({ role: "CLIENT", email, fullName: "Client", passwordHash: "fixture" })
+    .returning();
+  const [c] = await db
+    .insert(clients)
+    .values({ tenantId: t.id, userId: u.id, email, phone: "123", fullName: "Client" })
+    .returning();
+  const p = { tenantId: t.id, clientId: c.id };
+  const s: SessionPayload = {
+    sub: u.id,
+    email,
+    fullName: "Client",
+    role: "CLIENT",
+    tenantId: null,
+    twoFactorVerified: true,
+  };
+  try {
+    await configureProgram(t.id, o.id, {
+      isActive: true,
+      mode: "SPEND",
+      points: 1,
+      spendStepCents: 10000,
+    });
+    await db.insert(clientEmailVerifications).values({
+      userId: u.id,
+      email,
+      nonce: randomUUID(),
+      sentAt: new Date(),
+      expiresAt: new Date(Date.now() + 60000),
+      verifiedAt: new Date(),
+    });
+    await db.insert(clientHistoryClaims).values({ ...p, userId: u.id, email, status: "APPROVED" });
+    await db.insert(loyaltyEnrollments).values(p);
+    const id = await registerGoogleCard(s, p, config);
+    await expect(registerGoogleCard(s,{tenantId:other.id,clientId:c.id},config)).rejects.toThrow();
+    const cardRow=(await db.execute(sql`SELECT card_id FROM public.loyalty_google_sync WHERE id=${id}::uuid`)).rows[0];
+    await expect(db.execute(sql`INSERT INTO public.loyalty_google_sync(tenant_id,client_id,user_id,card_id,issuer_id,class_id) VALUES(${other.id}::uuid,${c.id}::uuid,${u.id}::uuid,${String(cardRow.card_id)}::uuid,${"654321"},${"654321.foreign-fixture"})`)).rejects.toMatchObject({cause:{code:"23503"}});
+    console.log("AUDIT: mismatched tenant rejected by member and composite card foreign key");
+    expect(await registerGoogleCard(s, p, config)).toBe(id);
+    await expect(registerGoogleCard({ ...s, sub: randomUUID() }, p, config)).rejects.toThrow();
+    const row = async () =>
+      (await db.execute(sql`SELECT * FROM public.loyalty_google_sync WHERE id=${id}::uuid`))
+        .rows[0];
+    const due = () =>
+      db.execute(
+        sql`UPDATE public.loyalty_google_sync SET next_attempt_at=now() WHERE id=${id}::uuid`,
+      );
+    const provider = {
+      sync: vi.fn<(id: string, state: WalletState) => Promise<void>>().mockResolvedValue(undefined),
+    };
+    // Audit-only observation: simulate terminal retry while the card is revoked during the lease.
+    await processGoogleWalletJobs(config, provider, 1, id);
+    await db.execute(sql`UPDATE public.loyalty_google_sync SET attempts=7,next_attempt_at=now() WHERE id=${id}::uuid`);
+    provider.sync.mockImplementationOnce(async () => {
+      await db.execute(sql`DELETE FROM public.loyalty_wallet_cards WHERE tenant_id=${t.id}::uuid AND client_id=${c.id}::uuid`);
+      throw new GoogleSyncError("HTTP_429", true);
+    });
+    expect(await processGoogleWalletJobs(config, provider, 1, id)).toEqual({synced:0,failed:1,retried:0});
+    const lost = await row();
+    expect(lost).toMatchObject({status:"FAILED",card_id:null,last_state:"ACTIVE"});
+    expect(BigInt(String(lost.desired_version))).toBeGreaterThan(BigInt(String(lost.synced_version)));
+    expect(await processGoogleWalletJobs(config, provider, 1, id)).toEqual({synced:0,failed:0,retried:0});
+    console.log("AUDIT: terminal failure leaves newer revocation FAILED and excluded from queue");
+
+    // New synthetic pass, simulate lease expiry during an old ACTIVE write.
+    const secondId = await registerGoogleCard(s,p,config);
+    expect(secondId).not.toBe(id);
+    let simulatedRemote: WalletState | undefined;
+    const competing = {sync: vi.fn<(id:string, state:WalletState)=>Promise<void>>().mockImplementation(async (_,current)=>{ simulatedRemote=current; })};
+    const older = {sync: vi.fn<(id:string,state:WalletState)=>Promise<void>>().mockImplementation(async (_,current)=>{
+      await db.execute(sql`DELETE FROM public.loyalty_wallet_cards WHERE tenant_id=${t.id}::uuid AND client_id=${c.id}::uuid`);
+      await db.execute(sql`UPDATE public.loyalty_google_sync SET lease_until=now()-interval '1 second' WHERE id=${secondId}::uuid`);
+      expect(await processGoogleWalletJobs(config,competing,1,secondId)).toMatchObject({synced:1});
+      expect(simulatedRemote?.state).toBe("INACTIVE");
+      simulatedRemote=current;
+    })};
+    expect(await processGoogleWalletJobs(config,older,1,secondId)).toEqual({synced:0,failed:0,retried:0});
+    const currentRow = (await db.execute(sql`SELECT status,last_state,card_id FROM public.loyalty_google_sync WHERE id=${secondId}::uuid`)).rows[0];
+    expect(currentRow).toMatchObject({status:"SYNCED",last_state:"INACTIVE",card_id:null});
+    expect(simulatedRemote?.state).toBe("ACTIVE");
+    console.log("AUDIT: expired lease can produce stale provider write after newer revocation; local row remains SYNCED INACTIVE");
+    // Third pass: a current verifier error is not automatically requeued by registration.
+    const thirdId=await registerGoogleCard(s,p,config);
+    await db.execute(sql`UPDATE public.loyalty_google_sync SET attempts=8,status='FAILED',last_error='OBJECT_STATE_MISMATCH' WHERE id=${thirdId}::uuid`);
+    expect(await registerGoogleCard(s,p,config)).toBe(thirdId);
+    const failedRow=(await db.execute(sql`SELECT status,attempts,last_error FROM public.loyalty_google_sync WHERE id=${thirdId}::uuid`)).rows[0];
+    expect(failedRow).toMatchObject({status:"FAILED",attempts:8,last_error:"OBJECT_STATE_MISMATCH"});
+    console.log("AUDIT: current OBJECT_* failure is not requeued by the legacy recovery branch");
+  } finally {
+    await db.execute(sql`DELETE FROM public.loyalty_google_sync WHERE tenant_id=${t.id}::uuid`);
+    await db.delete(auditLogs).where(eq(auditLogs.tenantId, t.id));
+    await db.delete(tenants).where(eq(tenants.id, other.id));
+    await db.delete(tenants).where(eq(tenants.id, t.id));
+    await db.delete(users).where(eq(users.id, u.id));
+  }
+});

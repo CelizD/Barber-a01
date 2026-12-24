@@ -13,7 +13,7 @@ import {
 } from "@/modules/loyalty/growth";
 import { loyaltyFeatureEnabled } from "@/modules/loyalty/analytics";
 import { appleUpdatesEnabled } from "@/modules/loyalty/apple-wallet";
-import { googleSyncEnabled } from "@/modules/loyalty/google-wallet";
+import { googleSyncEnabled, googleWalletRevocable } from "@/modules/loyalty/google-wallet";
 const input = z.discriminatedUnion("action", [
   scopeSchema.extend({ action: z.literal("view") }),
   scopeSchema.extend({ action: z.literal("claim"), code: z.string().uuid() }),
@@ -50,9 +50,12 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         ...(await clientGrowth(a.session, p)),
-        wallet: (await loyaltyFeatureEnabled(p.tenantId, "loyalty_wallet"))
-          ? { apple: appleUpdatesEnabled(), google: googleSyncEnabled() }
-          : { apple: false, google: false },
+        wallet: {
+          ...((await loyaltyFeatureEnabled(p.tenantId, "loyalty_wallet"))
+            ? { apple: appleUpdatesEnabled(), google: googleSyncEnabled() }
+            : { apple: false, google: false }),
+          googleRevocable: await googleWalletRevocable(a.session, p),
+        },
       },
       { headers: { "Cache-Control": "no-store" } },
     );

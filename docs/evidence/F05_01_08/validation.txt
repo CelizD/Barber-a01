@@ -1,0 +1,47 @@
+BARBERTHEUS — F05.01.08 — evidencias locales sanitizadas
+Fecha: 2026-12-24, Tijuana.
+HEAD main remoto/local: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+CI #158 success para base (no para cambios locales).
+F05.01.01–07 conservadas. No AGENTS.md aplicable; sin migración nueva.
+Node 22.24.0, pnpm 12.21.0, PostgreSQL 17.12, Vitest 4.1.12.
+Antes: 30/32 Wallet aprobadas, 2 nuevas regresiones fallidas:
+  Revisión rutinaria ocupó cupo de nueva obligación.
+  HTTP 429 no detuvo lote; retried=3 en vez de 1.
+Después: 33/33 Wallet (22.61 s total), exit 0:
+  Prioridad de revocación/antigüedad/pendiente/rutina, límites de selección,
+  sin tocar obligaciones futuras, FAILED o de otra clase.
+  HTTP 429 detiene lote; dos obligaciones conservan intentos=0, PENDING;
+  siguiente lote procesa ambas y respeta el backoff de la primera.
+  Carga 1000 filas, 150 vencidas, 850 futuras; dos workers, 25 rondas de
+  hasta seis trabajos en total, 50 lotes de tres. 150 llamadas y 150 IDs
+  diferentes; 150 confirmaciones INACTIVE/0; 850 sin confirmación nueva.
+Ensayo de carga específico repetido con consola explícita:
+  1/1 prueba seleccionada, 32 omitidas por filtro deliberado (aprobadas en
+  la suite Wallet). 1000 filas, 150 procesadas, workers=2, batches=50,
+  elapsedMs=7605.02, p50Ms=274.46, p95Ms=373.87, p99Ms=457.57.
+  Lotes miden SQL y código en PostgreSQL local; corridas de CI local
+  simultáneas en el host. Sin latencia de Google, sin proveedor contactado
+  y sin certificación de capacidad remota. p99 es el máximo de 50 muestras.
+Lint exit 0; TypeScript exit 0; 80/80 Node infra exit 0.
+Preflight sintético ok=true, providerContacted=false, providerCertified=false.
+Instalación congelada en copia desechable exit 0, lockfile válido en caché.
+Auditoría high/critical exit 0, una vulnerabilidad moderada preexistente.
+Integraciones PostgreSQL aisladas de CI: todas aprobadas.
+  Catálogo/ACL 1/1 Node; Staff billing 1/1 + 1/1 + 1/1; Stripe simulado 1/1;
+  integridad multiempresa y nómina 6/6; backup/restauración real PG 1/1 + 1/1;
+  R2 HTTP firmado simulado 1/1; consentimiento legal 1/1; monitoreo 2/2.
+66/66 migraciones aplicadas desde cero en bases independientes general/browser.
+Suite general: 95 archivos aprobados, 470 pruebas aprobadas, 12 condicionales
+omitidas y verificadas por separado; 148.38 s, general_exit=0.
+Build Next.js 15.5.31 exit 0; 99/99 páginas estáticas.
+Playwright: 32/32 aprobadas, sin reintentos; 1.5 min; e2e_exit=0.
+Chromium 156.0.8078.159, override local existente; HTTP 503 esperado en
+regresión del escáner de soporte. No fallos finales.
+Clústeres desechables de esta fase detenidos y eliminados.
+HEAD final: 2a6d205b8b6b7b850d421251f99f697cad091e5f.
+git diff --check aprobado. No commit, PR, push, credenciales reales,
+Google real, cambios a precios, migraciones históricas, lockfile,
+workflows, plan de infraestructura ni producción.
+Decisión: F05.01.08 CERRADA EN SU ALCANCE LOCAL.
+NO-GO para capacidad sostenida real, proveedor, dispositivos y producción.
+F05.01.09 no iniciada.
