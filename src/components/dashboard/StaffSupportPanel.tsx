@@ -1,5 +1,6 @@
 "use client";
 
+import { SupportAttachmentControl } from "./SupportAttachmentControl";
 import { useEffect, useState } from "react";
 import { BookOpen, MessageSquare, Send } from "lucide-react";
 import { useSupportReplyDrafts } from "@/hooks/useSupportReplyDrafts";
@@ -21,6 +22,9 @@ interface TicketRow {
   stepsToReproduce?: string | null;
   expectedBehavior?: string | null;
   actualBehavior?: string | null;
+  firstResponseDueAt: string;
+  firstResponseAt: string | null;
+  slaEscalatedAt: string | null;
   satisfactionRating: number | null;
   createdAt: string;
 }
@@ -30,6 +34,8 @@ interface MessageRow {
   senderRole: string;
   senderName: string | null;
   body: string;
+  attachmentId?: string | null;
+  canAttach?: boolean;
   attachmentUrl: string | null;
   isInternalNote: boolean;
   createdAt: string;
@@ -60,6 +66,7 @@ export function StaffSupportPanel({
   const [subTab, setSubTab] = useState<"tickets" | "kb">(initialSubTab);
   type Sla = {
     openCount: number;
+    overdueCount: number;
     resolvedCount: number;
     avgFirstResponseMinutes: number;
     avgSatisfaction: number | null;
@@ -232,6 +239,7 @@ export function StaffSupportPanel({
               <div className="py-3.5 sm:px-4 first:sm:pl-0">
                 <p className="text-[#86868b]">Tickets abiertos</p>
                 <p className="text-xl font-semibold mt-1 tabular-nums">{sla.openCount}</p>
+                {sla.overdueCount > 0 && <p className="text-red-400">{sla.overdueCount} SLA vencidos (últimos 100)</p>}
               </div>
               <div className="py-3.5 sm:px-4">
                 <p className="text-[#86868b]">Resueltos</p>
@@ -370,6 +378,7 @@ export function StaffSupportPanel({
                     </section>
                   )}
 
+                  <p className="text-xs text-[#a19d94]">Primera respuesta: {selectedTicket.firstResponseAt ? "respondido" : new Date(selectedTicket.firstResponseDueAt).toLocaleString("es-MX")} {selectedTicket.slaEscalatedAt ? " · SLA escalado" : ""}</p>
                   <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                     {messages.map((m) => (
                       <div
@@ -389,7 +398,7 @@ export function StaffSupportPanel({
                           </span>
                           <span>{new Date(m.createdAt).toLocaleString("es-MX")}</span>
                         </div>
-                        <p className="text-[#f5f5f7] whitespace-pre-wrap">{m.body}</p>
+                        <p className="text-[#f5f5f7] whitespace-pre-wrap">{m.body}</p><SupportAttachmentControl endpoint="/api/admin/support-attachments" message={m} refresh={messageLive.refresh} />
                       </div>
                     ))}
                   </div>

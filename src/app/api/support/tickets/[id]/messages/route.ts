@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { saasSupportTickets, saasTicketMessages } from "@/db/schema";
+import { z } from "zod";
+import { attachmentsEnabled } from "@/lib/support/attachment-scan";
 import { requireRole } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +13,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) return NextResponse.json({ error: "Sin barbería asociada" }, { status: 400 });
   const { id } = await context.params;
-  const [ticket] = await db.select({ id: saasSupportTickets.id })
+  if (!z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Ticket inválido" }, { status: 400 });
+  const [ticket] = await db.select({ id: saasSupportTickets.id, status: saasSupportTickets.status })
     .from(saasSupportTickets)
     .where(and(eq(saasSupportTickets.id, id), eq(saasSupportTickets.tenantId, auth.session.tenantId)))
     .limit(1);
@@ -19,7 +22,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const messages = await db.select({
     id: saasTicketMessages.id, senderRole: saasTicketMessages.senderRole,
     body: saasTicketMessages.body, createdAt: saasTicketMessages.createdAt,
+    attachmentId: sql<string | null>`(SELECT a.id FROM public.support_attachments a WHERE a.message_id="saas_ticket_messages"."id")`,
+    canAttach: sql<boolean>`${saasTicketMessages.senderUserId} = ${auth.session.sub}::uuid AND ${saasTicketMessages.senderRole} = 'OWNER'`,
   }).from(saasTicketMessages).where(and(eq(saasTicketMessages.ticketId, id), eq(saasTicketMessages.isInternalNote, false)))
     .orderBy(asc(saasTicketMessages.createdAt));
-  return NextResponse.json({ messages: messages.map(m => ({ ...m, createdAt: m.createdAt.toISOString() })) }, { headers: { "Cache-Control": "private, no-store" } });
+  return NextResponse.json({ messages: messages.map(m => ({ ...m, canAttach: !!m.canAttach && attachmentsEnabled() && !auth.session.impersonatedByAdminId && ["OPEN","IN_PROGRESS"].includes(ticket.status), createdAt: m.createdAt.toISOString() })) }, { headers: { "Cache-Control": "private, no-store" } });
 }

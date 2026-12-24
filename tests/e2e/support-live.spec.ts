@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { generateCurrentTotpCode, generateTotpSecret } from "../../src/lib/auth/totp";
+import { createServer } from "node:net";
 import { randomUUID, randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "../../src/db";
@@ -160,6 +161,79 @@ test("support ticket, incoming messages and alerts sync between two authenticate
       data: { body: "Nota privada " + unique, isInternalNote: true },
     });
     expect(internal.status()).toBe(201);
+    const confidentialId = (await internal.json()).message.id;
+    expect((await owner.request.get("/api/support/tickets/"+otherId+"/messages")).status()).toBe(404);
+    expect((await owner.request.get("/api/support/tickets/not-a-uuid/messages")).status()).toBe(400);
+    expect((await staff.request.get("/api/admin/tickets/not-a-uuid/messages")).status()).toBe(400);
+    expect((await staff.request.post("/api/admin/tickets",{headers:{...headers,"Content-Type":"application/json"},data:"{"})).status()).toBe(400);
+    if (process.env.SUPPORT_SLA_ENABLED === "true") {
+      // Only the disposable fixture clock/deadline is manipulated.
+      await db.update(saasSupportTickets).set({firstResponseDueAt:new Date(Date.now()-1000)}).where(eq(saasSupportTickets.id,ticket.id));
+      expect((await staff.request.post("/api/cron/support-sla",{headers})).status()).toBe(401);
+      const cronHeaders = {...headers,Authorization:"Bearer "+process.env.CRON_SECRET};
+      const results = await Promise.all([staff.request.post("/api/cron/support-sla",{headers:cronHeaders}),staff.request.post("/api/cron/support-sla",{headers:cronHeaders})]);
+      expect(results.every(r => r.ok())).toBe(true);
+      const [escalated] = await db.select().from(saasSupportTickets).where(eq(saasSupportTickets.id,ticket.id));
+      expect(escalated.slaEscalatedAt).not.toBeNull();
+      expect(escalated.firstResponseAt).toBeNull();
+      const staffNotifications = await (await staff.request.get("/api/admin/notifications?channel=support")).json();
+      expect(staffNotifications.events.some((e:{kind:string})=>e.kind==="SUPPORT_SLA_BREACHED")).toBe(true);
+      const ownerNotifications = await (await owner.request.get("/api/dashboard/notifications?channel=support")).json();
+      expect(ownerNotifications.events.some((e:{kind:string})=>e.kind==="SUPPORT_SLA_BREACHED")).toBe(false);
+      expect((await (await staff.request.post("/api/cron/support-sla",{headers:cronHeaders})).json()).escalated).toBe(0);
+    }
+    if (process.env.SUPPORT_ATTACHMENTS_ENABLED === "true") {
+      // Protocol test double only: never claim a real antivirus certification.
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=","base64");
+      const initialMessage = (await db.select().from(saasTicketMessages).where(eq(saasTicketMessages.ticketId,ticket.id))).find(m=>m.senderRole==="OWNER")!;
+      const uploadPath = "/api/support/attachments?messageId="+initialMessage.id;
+      const uploadHeaders = {...headers,"Content-Type":"application/octet-stream"};
+      expect((await owner.request.post(uploadPath,{headers:uploadHeaders,data:png})).status()).toBe(503);
+      let verdict = "stream: fixture FOUND\0";
+      const scanner = createServer(socket=>{
+        let wire = Buffer.alloc(0);
+        socket.on("data",chunk=>{
+          wire=Buffer.concat([wire,chunk]);
+          if(wire.length < 14) return;
+          const length=wire.readUInt32BE(10);
+          if(wire.length >= length+18) socket.end(verdict);
+        });
+        socket.on("error",()=>undefined);
+      });
+      await new Promise<void>((resolve,reject)=>{scanner.once("error",reject);scanner.listen(Number(process.env.SUPPORT_CLAMD_PORT),"127.0.0.1",resolve);});
+      try {
+        expect((await owner.request.post(uploadPath,{headers:uploadHeaders,data:png})).status()).toBe(422);
+        verdict="stream: OK\0";
+        expect((await owner.request.post("/api/support/attachments?messageId="+confidentialId,{headers:uploadHeaders,data:png})).status()).toBe(404);
+        expect((await owner.request.post(uploadPath,{headers:uploadHeaders,data:Buffer.from("not an image")})).status()).toBe(415);
+        expect((await owner.request.post(uploadPath,{headers:uploadHeaders,data:Buffer.alloc(262145)})).status()).toBe(413);
+        const upload = await owner.request.post(uploadPath,{headers:uploadHeaders,data:png});
+        expect(upload.status()).toBe(201);
+        const attachment = (await upload.json()).id;
+        expect((await owner.request.post(uploadPath,{headers:uploadHeaders,data:png})).status()).toBe(200);
+        const download = await staff.request.get("/api/admin/support-attachments?id="+attachment);
+        expect(download.status()).toBe(200);
+        expect(download.headers()["content-disposition"]).toContain("attachment");
+        expect(download.headers()["cache-control"]).toContain("no-store");
+        expect(await download.body()).toEqual(png);
+        expect((await anonymous.request.get("/api/support/attachments?id="+attachment)).status()).not.toBe(200);
+        const note = await staff.request.post("/api/admin/support-attachments?messageId="+confidentialId,{headers:uploadHeaders,data:png});
+        expect(note.status()).toBe(201);
+        expect((await owner.request.get("/api/support/attachments?id="+(await note.json()).id)).status()).toBe(404);
+        const foreign = (await db.select().from(saasTicketMessages).where(eq(saasTicketMessages.ticketId,otherId)))[0];
+        const otherAttachment = await staff.request.post("/api/admin/support-attachments?messageId="+foreign.id,{headers:uploadHeaders,data:png});
+        expect(otherAttachment.status()).toBe(201);
+        expect((await owner.request.get("/api/support/attachments?id="+(await otherAttachment.json()).id)).status()).toBe(404);
+        const visibleMessages = await (await owner.request.get("/api/support/tickets/"+ticket.id+"/messages")).json();
+        expect(visibleMessages.messages.find((m:{id:string})=>m.id===initialMessage.id).attachmentId).toBe(attachment);
+        // Hidden tabs poll slowly. Bring Owner to the foreground to exercise
+        // the real resume path, then return to the Staff composer.
+        await ownerPage.bringToFront();
+        await ownerPage.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        await expect(ownerPage.getByRole("link",{name:"Descargar adjunto privado"})).toBeVisible({timeout:15000});
+        await staffPage.bringToFront();
+      } finally {await new Promise<void>(resolve=>scanner.close(()=>resolve()));}
+    }
     await staffPage.getByPlaceholder("Escribe tu respuesta...").fill("Respuesta pública " + unique);
     // Simulate a committed message whose HTTP response is lost. Retrying the
     // unchanged draft must use the same UUID, not duplicate the delivery.

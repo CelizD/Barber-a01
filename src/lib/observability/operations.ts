@@ -49,6 +49,7 @@ export const OBSERVED_OPERATIONS = [
   "POST /api/cron/reminders",
   "POST /api/cron/saas-billing",
   "POST /api/cron/stripe-billing-notices",
+  "POST /api/cron/support-sla",
   "POST /api/giftcards",
   "POST /api/giftcards/plans",
   "POST /api/giftcards/validate",

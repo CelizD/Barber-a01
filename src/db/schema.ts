@@ -1289,6 +1289,8 @@ export const saasSupportTickets = pgTable(
     actualBehavior: text("actual_behavior"),
     diagnosticsJson: jsonb("diagnostics_json").$type<Record<string, unknown>>().notNull().default({}),
     firstResponseAt: timestamp("first_response_at", { withTimezone: true }),
+    firstResponseDueAt: timestamp("first_response_due_at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    slaEscalatedAt: timestamp("sla_escalated_at", { withTimezone: true }),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     satisfactionRating: smallint("satisfaction_rating"),
     satisfactionComment: text("satisfaction_comment"),

@@ -17,7 +17,7 @@ export async function dashboardNotificationScope(session: SessionPayload, channe
     if (session.role === "SUPER_ADMIN") {
       const result = await db.execute(sql`SELECT staff_role FROM public.users WHERE id=${session.sub}::uuid AND is_active AND role='SUPER_ADMIN'`);
       const role = resolveStaffRole(result.rows[0]?.staff_role as string | null);
-      if (role && hasStaffPermission(role, "support:read")) return sql`e.category='SUPPORT' AND e.kind='SUPPORT_FOR_STAFF'`;
+      if (role && hasStaffPermission(role, "support:read")) return sql`e.category='SUPPORT' AND e.kind IN ('SUPPORT_FOR_STAFF','SUPPORT_SLA_BREACHED')`;
     }
     return null;
   }

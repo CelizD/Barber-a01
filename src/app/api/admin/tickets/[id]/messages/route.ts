@@ -1,11 +1,14 @@
 import { isSafeSupportAttachment } from "@/lib/support/input";
 import { NextResponse } from "next/server";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { saasTicketMessages, users } from "@/db/schema";
+import { saasTicketMessages, saasSupportTickets, users } from "@/db/schema";
 import { writeSupportReply } from "@/lib/support/message-write";
 import { requireStaffPermission } from "@/lib/security/staff-rbac";
+
+import { attachmentsEnabled } from "@/lib/support/attachment-scan";
+import { hasStaffPermission } from "@/lib/security/staff-permissions";
 
 const replySchema = z.object({
   body: z.string().trim().min(1).max(4000),
@@ -21,6 +24,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;
+  if (!z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Ticket inválido" }, { status: 400 });
+  const [ticket] = await db.select({status: saasSupportTickets.status}).from(saasSupportTickets).where(eq(saasSupportTickets.id,id));
+  if (!ticket) return NextResponse.json({error:"Ticket no encontrado"},{status:404});
   const rows = await db
     .select({
       id: saasTicketMessages.id,
@@ -28,6 +34,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       senderName: users.fullName,
       body: saasTicketMessages.body,
       attachmentUrl: saasTicketMessages.attachmentUrl,
+      attachmentId: sql<string | null>`(SELECT a.id FROM public.support_attachments a WHERE a.message_id="saas_ticket_messages"."id")`,
+      canAttach: sql<boolean>`${saasTicketMessages.senderUserId} = ${auth.session.sub}::uuid AND ${saasTicketMessages.senderRole} = 'STAFF'`,
       isInternalNote: saasTicketMessages.isInternalNote,
       createdAt: saasTicketMessages.createdAt,
     })
@@ -40,6 +48,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     {
       messages: rows.map((m) => ({
         ...m,
+        canAttach: !!m.canAttach && attachmentsEnabled() && hasStaffPermission(auth.staffRole,"support:write") && ["OPEN","IN_PROGRESS"].includes(ticket.status),
         createdAt: m.createdAt.toISOString(),
       })),
     },
@@ -52,6 +61,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;
+  if (!z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Ticket inválido" }, { status: 400 });
   const body = await request.json().catch(() => null);
   const parsed = replySchema.safeParse(body);
   if (!parsed.success) {
