@@ -1,6 +1,6 @@
 import { assertCommercialFeature } from "@/modules/billing/commercial-access";
 import { randomBytes } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   giftCardRedemptions,
@@ -103,6 +103,10 @@ function computeDiscountForCard(params: {
   card: typeof giftCards.$inferSelect;
   targetAmountCents: number;
   serviceId?: string | null;
+  /** Portion of the target that is a service. Defaults to the whole target. */
+  serviceAmountCents?: number;
+  /** Catalog price of the package's service, when the sale does not identify one. */
+  unidentifiedServiceCapCents?: number | null;
 }): { discountCents: number; creditsToUse: number } {
   const { card, targetAmountCents, serviceId } = params;
 
@@ -129,8 +133,13 @@ function computeDiscountForCard(params: {
     if (card.serviceId && serviceId && card.serviceId !== serviceId) {
       throw new GiftCardError("Este paquete prepagado aplica solo a un servicio específico");
     }
+    // A prepaid credit is one service: it never pays for products or tips.
+    const serviceAmount = Math.max(0, Math.min(params.serviceAmountCents ?? safeTarget, safeTarget));
+    if (serviceAmount === 0 && safeTarget > 0) {
+      throw new GiftCardError("Este paquete prepagado solo cubre servicios, no productos ni propina");
+    }
     return {
-      discountCents: safeTarget,
+      discountCents: Math.min(serviceAmount, params.unidentifiedServiceCapCents ?? serviceAmount),
       creditsToUse: 1,
     };
   }
@@ -145,11 +154,27 @@ function computeDiscountForCard(params: {
   };
 }
 
+async function unidentifiedServiceCap(
+  executor: Pick<typeof db, "select">,
+  card: typeof giftCards.$inferSelect,
+  serviceId: string | null | undefined,
+): Promise<number | null> {
+  if (card.type !== "PREPAID_PACKAGE" || !card.serviceId || serviceId) return null;
+  const [service] = await executor
+    .select({ priceCents: services.priceCents })
+    .from(services)
+    .where(and(eq(services.id, card.serviceId), eq(services.tenantId, card.tenantId)))
+    .limit(1);
+  if (!service) throw new GiftCardError("El servicio de este paquete ya no existe");
+  return service.priceCents;
+}
+
 export async function validateGiftCardByTenantId(params: {
   tenantId: string;
   code: string;
   targetAmountCents: number;
   serviceId?: string | null;
+  serviceAmountCents?: number;
 }): Promise<GiftCardValidationResult> {
   const normalized = normalizeGiftCardCode(params.code);
   if (!normalized) {
@@ -174,6 +199,8 @@ export async function validateGiftCardByTenantId(params: {
     card: row.card,
     targetAmountCents: params.targetAmountCents,
     serviceId: params.serviceId,
+    serviceAmountCents: params.serviceAmountCents,
+    unidentifiedServiceCapCents: await unidentifiedServiceCap(db, row.card, params.serviceId),
   });
 
   return {
@@ -222,6 +249,7 @@ export async function redeemGiftCardInTx(
     code: string;
     targetAmountCents: number;
     serviceId?: string | null;
+    serviceAmountCents?: number;
     channel: RedemptionChannel;
     appointmentId?: string | null;
     posSaleId?: string | null;
@@ -248,6 +276,8 @@ export async function redeemGiftCardInTx(
     card,
     targetAmountCents: params.targetAmountCents,
     serviceId: params.serviceId,
+    serviceAmountCents: params.serviceAmountCents,
+    unidentifiedServiceCapCents: await unidentifiedServiceCap(tx, card, params.serviceId),
   });
 
   const nextBalance =
@@ -299,6 +329,53 @@ export async function redeemGiftCardInTx(
     remainingCredits: nextCredits,
     status: (isDepleted ? "DEPLETED" : "ACTIVE") as GiftCardStatus,
   };
+}
+
+/** Returns the value redeemed at booking time when that appointment is cancelled.
+ * Caller holds the appointment row lock in the same transaction. POS redemptions
+ * are reversed by the payment cancellation flow, never here. */
+export async function restoreBookingRedemptionsInTx(
+  tx: DbLike,
+  params: { tenantId: string; appointmentId: string; actorUserId?: string | null },
+): Promise<void> {
+  const redemptions = await tx
+    .select()
+    .from(giftCardRedemptions)
+    .where(and(
+      eq(giftCardRedemptions.tenantId, params.tenantId),
+      eq(giftCardRedemptions.appointmentId, params.appointmentId),
+      eq(giftCardRedemptions.channel, "BOOKING"),
+      isNull(giftCardRedemptions.posSaleId),
+      isNull(giftCardRedemptions.reversedAt),
+    ))
+    .for("update");
+
+  for (const redemption of redemptions) {
+    const [card] = await tx
+      .select()
+      .from(giftCards)
+      .where(and(eq(giftCards.id, redemption.giftCardId), eq(giftCards.tenantId, params.tenantId)))
+      .for("update");
+    if (!card) continue;
+    const balance = card.type === "GIFT_CARD"
+      ? Math.min(card.initialBalanceCents, card.remainingBalanceCents + redemption.amountCents)
+      : card.remainingBalanceCents;
+    const credits = card.type === "PREPAID_PACKAGE"
+      ? Math.min(card.totalCredits, card.remainingCredits + redemption.creditsUsed)
+      : card.remainingCredits;
+    const status: GiftCardStatus =
+      card.status === "CANCELLED" ? "CANCELLED"
+        : card.status === "EXPIRED" || (card.expiresAt && card.expiresAt.getTime() <= Date.now()) ? "EXPIRED"
+          : (card.type === "GIFT_CARD" ? balance > 0 : credits > 0) ? "ACTIVE" : "DEPLETED";
+    await tx
+      .update(giftCards)
+      .set({ remainingBalanceCents: balance, remainingCredits: credits, status, updatedAt: new Date() })
+      .where(and(eq(giftCards.id, card.id), eq(giftCards.tenantId, params.tenantId)));
+    await tx
+      .update(giftCardRedemptions)
+      .set({ reversedAt: new Date(), reversedByUserId: params.actorUserId ?? null })
+      .where(and(eq(giftCardRedemptions.id, redemption.id), eq(giftCardRedemptions.tenantId, params.tenantId)));
+  }
 }
 
 export async function createPackagePlan(params: {

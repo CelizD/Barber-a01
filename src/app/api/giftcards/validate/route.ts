@@ -8,6 +8,7 @@ const validateSchema = z.object({
   code: z.string().min(3).max(32),
   targetAmountCents: z.number().int().min(0).default(0),
   serviceId: z.string().uuid().optional().nullable(),
+  serviceAmountCents: z.number().int().min(0).optional(),
 });
 
 async function handlePOST(request: Request) {
@@ -29,6 +30,7 @@ async function handlePOST(request: Request) {
       code: parsed.data.code,
       targetAmountCents: parsed.data.targetAmountCents,
       serviceId: parsed.data.serviceId ?? null,
+      serviceAmountCents: parsed.data.serviceAmountCents,
     });
 
     return NextResponse.json({ validation: result });

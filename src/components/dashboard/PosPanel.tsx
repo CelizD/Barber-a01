@@ -185,7 +185,7 @@ export function PosPanel({
   const deposit = selectedAppointment?.depositStatus === "PAID" ? selectedAppointment.depositCents : 0;
   const depositUncertain = Boolean(selectedAppointment && selectedAppointment.depositCents > 0 && selectedAppointment.depositStatus !== "PAID");
   const targetForVoucher = (serviceCents ?? 0) > 0 ? (serviceCents ?? 0) + productsCents : gross;
-  const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, selectedAppointment?.serviceId, targetForVoucher]);
+  const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, selectedAppointment?.serviceId, targetForVoucher, serviceCents]);
   const activeVoucher = voucherPreview?.quoteKey === quoteKey ? voucherPreview : null;
   const loyaltyKey=JSON.stringify([loyaltyToken.trim(),appointmentId,clientId,serviceCents,paymentMethod,voucherCode]);
   const canValidateLoyalty = Boolean((appointmentId ? selectedAppointment : clientId) &&
@@ -246,7 +246,7 @@ export function PosPanel({
       const res = await fetch("/api/giftcards/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: voucherCode.trim(), targetAmountCents: targetForVoucher, serviceId: selectedAppointment?.serviceId ?? null }),
+        body: JSON.stringify({ code: voucherCode.trim(), targetAmountCents: targetForVoucher, serviceAmountCents: serviceCents ?? 0, serviceId: selectedAppointment?.serviceId ?? null }),
       });
       const data = await res.json();
       if (!res.ok) {
