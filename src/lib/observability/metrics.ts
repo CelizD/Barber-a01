@@ -1,12 +1,12 @@
 import { OBSERVED_OPERATIONS, type ObservedOperation } from "./operations";
 
-const MINUTE_MS = 60_000;
+export const MINUTE_MS = 60_000;
 export const WINDOW_MINUTES = 5;
 export const SLOW_REQUEST_MS = 1_000;
-const BOUNDS = [10, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 30000] as const;
+export const BOUNDS = [10, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 30000] as const;
 const allowed = new Set<string>(OBSERVED_OPERATIONS);
 
-type Counts = {
+export type Counts = {
   requests: number;
   clientErrors: number;
   serverErrors: number;
@@ -15,9 +15,9 @@ type Counts = {
   maxMs: number;
   histogram: number[];
 };
-type Bucket = { minute: number; counts: Counts };
+type Bucket = { minute: number; counts: Counts; drained?: boolean };
 type Operation = { total: number; last: { status: number; at: number } | null; slots: (Bucket | undefined)[] };
-const empty = (): Counts => ({
+export const empty = (): Counts => ({
   requests: 0, clientErrors: 0, serverErrors: 0, slow: 0, sumMs: 0, maxMs: 0,
   histogram: Array(BOUNDS.length + 1).fill(0),
 });
@@ -33,7 +33,7 @@ function quantile(c: Counts, q: number): number | null {
   }
   return null;
 }
-function merge(out: Counts, source: Counts) {
+export function merge(out: Counts, source: Counts) {
   out.requests += source.requests;
   out.clientErrors += source.clientErrors;
   out.serverErrors += source.serverErrors;
@@ -42,7 +42,7 @@ function merge(out: Counts, source: Counts) {
   out.maxMs = Math.max(out.maxMs, source.maxMs);
   source.histogram.forEach((v, i) => { out.histogram[i] += v; });
 }
-function summary(c: Counts) {
+export function summary(c: Counts) {
   return {
     requests: c.requests, clientErrors: c.clientErrors, serverErrors: c.serverErrors,
     slowRequests: c.slow, meanMs: c.requests ? rounded(c.sumMs / c.requests) : null,
@@ -53,8 +53,9 @@ function summary(c: Counts) {
 }
 export type MetricSummary = ReturnType<typeof summary>;
 export type RouteAlert = { operation: ObservedOperation; rule: "HTTP_5XX_RATE" | "SLOW_RATE"; count: number; requests: number };
-export const INTERNAL_FAILURES = ["AUDIT_WRITE_FAILED", "NOTIFICATION_PROVIDER_FAILED", "DB_IDLE_CLIENT_ERROR"] as const;
+export const INTERNAL_FAILURES = ["AUDIT_WRITE_FAILED", "NOTIFICATION_PROVIDER_FAILED", "DB_IDLE_CLIENT_ERROR", "SHARED_METRICS_FLUSH_FAILED", "RESEND_REQUEST_FAILED"] as const;
 export type InternalFailure = (typeof INTERNAL_FAILURES)[number];
+export type ClosedBucket = { operation: ObservedOperation; minute: number; counts: Counts };
 export type Observation = { operation: ObservedOperation; status: number; durationMs: number; at: number; requestId: string; unhandled?: boolean };
 
 /** Bounded, process-local telemetry: fixed operation labels, five minute slots, no request data. */
@@ -63,10 +64,11 @@ export function createMetrics() {
   const operations = new Map<ObservedOperation, Operation>();
   const internal = new Map<InternalFailure, ({ minute: number; count: number } | undefined)[]>();
   let logMinute = -1, logCount = 0, suppressedLogs = 0;
+  let lastDrainMinute = -1;
 
   function record(operation: ObservedOperation, status: number, durationMs: number, at = Date.now()) {
     if (!allowed.has(operation) || !Number.isInteger(status) || status < 100 || status > 599 ||
-        !Number.isFinite(durationMs) || durationMs < 0 || !Number.isFinite(at) || at < 0 || at > 8.64e15) return;
+        !Number.isFinite(durationMs) || durationMs < 0 || durationMs > 86_400_000 || !Number.isFinite(at) || at < 0 || at > 8.64e15) return;
     const minute = Math.floor(at / MINUTE_MS);
     let state = operations.get(operation);
     if (!state) {
@@ -134,6 +136,26 @@ export function createMetrics() {
     };
   }
 
+  // One attempted batch per minute per process. Mark before handing off so an
+  // ambiguous database acknowledgement can never cause duplicate increments.
+  // Only closed minutes: no partial current-minute counts or per-request writes.
+  function takeClosedBuckets(now = Date.now()): ClosedBucket[] {
+    if (!Number.isFinite(now) || now < 0 || now > 8.64e15) return [];
+    const minute = Math.floor(now / MINUTE_MS);
+    if (minute <= lastDrainMinute) return [];
+    lastDrainMinute = minute;
+    const batch: ClosedBucket[] = [];
+    for (const [operation, state] of operations) {
+      for (const slot of state.slots) {
+        if (slot && !slot.drained && slot.minute < minute && slot.minute >= minute - WINDOW_MINUTES) {
+          slot.drained = true;
+          batch.push({ operation, minute: slot.minute, counts: { ...slot.counts, histogram: [...slot.counts.histogram] } });
+        }
+      }
+    }
+    return batch;
+  }
+
   function allowLog(at: number) {
     if (!Number.isFinite(at) || at < 0 || at > 8.64e15) return false;
     const minute = Math.floor(at / MINUTE_MS);
@@ -143,7 +165,7 @@ export function createMetrics() {
     logCount++;
     return true;
   }
-  return { record, recordInternal, snapshot, allowLog };
+  return { record, recordInternal, snapshot, allowLog, takeClosedBuckets };
 }
 
 const globalTelemetry = globalThis as typeof globalThis & { barberRuntimeMetrics?: ReturnType<typeof createMetrics> };

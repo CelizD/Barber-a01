@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { isSafeSupportAttachment } from "@/lib/support/input";
 import { NextResponse } from "next/server";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -40,7 +41,7 @@ const patchOwnerTicketSchema = z.discriminatedUnion("action", [
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -63,7 +64,7 @@ export async function GET() {
   }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -112,7 +113,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ ok: true, ticket }, { status: 201 });
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId) {
@@ -161,3 +162,9 @@ export async function PATCH(request: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const GET = observeRoute("GET /api/support/tickets", handleGET);
+
+export const POST = observeRoute("POST /api/support/tickets", handlePOST);
+
+export const PATCH = observeRoute("PATCH /api/support/tickets", handlePATCH);

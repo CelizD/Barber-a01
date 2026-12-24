@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { SESSION_PROOF_COOKIE } from "@/lib/auth/session-protection";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
@@ -12,7 +13,7 @@ function reply(body: object, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const origins = supportOrigins();
   if (!origins) return reply({ error: "Acceso asistido no configurado" }, 503);
   if (!requestMatches(request, origins.saas, origins.saas)) return reply({ error: "Origen no autorizado" }, 403);
@@ -41,3 +42,5 @@ export async function POST(request: Request) {
   response.cookies.set(SESSION_PROOF_COOKIE, "", { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 0 });
   return response;
 }
+
+export const POST = observeRoute("POST /api/auth/support/exit", handlePOST);

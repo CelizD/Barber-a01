@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RuntimeMetricsPanel } from "./RuntimeMetricsPanel";
 import { useDashboardMobileNav } from "./DashboardShell";
 import type { ContinuitySnapshot } from "@/lib/observability/continuity";
+import type { SharedSnapshot } from "@/lib/observability/shared";
 import type { RuntimeSnapshot } from "@/lib/observability/runtime";
 import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
 interface ObservabilityPayload {
   scope: string;
   runtime: RuntimeSnapshot;
+  shared?: SharedSnapshot;
   continuity?: ContinuitySnapshot | null;
   metrics: {
     dbLatencyMs: number;
@@ -108,6 +110,18 @@ export function StaffObservabilityPanel() {
       {data && (
         <>
           <RuntimeMetricsPanel snapshot={data.runtime} />
+          <section className="space-y-2 text-xs">
+            <h3 className="text-sm font-semibold">Agregación entre instancias</h3>
+            {data.shared?.status === "partial" ? <>
+              <p className="text-amber-300">Cobertura parcial · últimos cinco minutos cerrados · no representa disponibilidad total.</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[["Solicitudes", data.shared.totals.requests], ["5xx", data.shared.totals.serverErrors],
+                  ["p50 / p95", [data.shared.totals.p50UpperMs, data.shared.totals.p95UpperMs].map(v => v ?? "—").join(" / ")+" ms"],
+                  ["p99", (data.shared.totals.p99UpperMs ?? "—")+" ms"]].map(([label,value]) => <div key={label} className="rounded border border-white/10 p-3"><p className="text-[#a19d94]">{label}</p><p className="font-semibold">{value}</p></div>)}
+              </div>
+              {data.shared.alerts.map(alert => <p className="text-amber-300" key={alert.rule+alert.operation}>{alert.operation}: {alert.rule} {alert.count}/{alert.requests}</p>)}
+            </> : <p className="text-[#a19d94]">{data.shared?.status === "disabled" ? "Desactivada; solo se dispone de métricas por instancia." : data.shared?.status === "no_data" ? "Sin minutos confirmados todavía." : "No disponible; no se puede verificar la cobertura."}</p>}
+          </section>
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Continuidad operativa</h3>
             {!data.continuity ? <p role="status" className="text-amber-300 text-xs">Sin evidencia disponible; no se puede confirmar la continuidad.</p> :
@@ -123,6 +137,36 @@ export function StaffObservabilityPanel() {
               </>
             }
           </section>
+          {data.continuity?.evidence && <section className="space-y-2">
+            <h3 className="text-sm font-semibold">Evidencia operativa de infraestructura y proveedores</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="rounded-lg border border-white/10 p-3 space-y-1">
+                <h4 className="font-medium">PostgreSQL · servidor</h4>
+                <p>{data.continuity.evidence.database.clientConnections} conexiones cliente / {data.continuity.evidence.database.ordinaryCapacity} capacidad ordinaria</p>
+                <p className="text-[#a19d94]">Uso: {data.continuity.evidence.database.utilizationPercent ?? "—"}% · no mide la cola del pooler externo.</p>
+              </div>
+              <div className="rounded-lg border border-white/10 p-3 space-y-1">
+                <h4 className="font-medium">Respaldos y R2</h4>
+                <p>Último respaldo: {data.continuity.evidence.backups.latestCompletedAt ? new Date(data.continuity.evidence.backups.latestCompletedAt).toLocaleString("es-MX") : "Sin evidencia"}</p>
+                <p>Restauración registrada en DB: {data.continuity.evidence.backups.latestRestoreEvidenceAt ? new Date(data.continuity.evidence.backups.latestRestoreEvidenceAt).toLocaleString("es-MX") : "Sin evidencia"}</p>
+                <p>Último trabajo R2 completado: {data.continuity.evidence.backups.r2LatestCompletedAt ? new Date(data.continuity.evidence.backups.r2LatestCompletedAt).toLocaleString("es-MX") : "Sin evidencia"}</p>
+                <p>Último trabajo R2 fallido: {data.continuity.evidence.backups.r2LatestFailedAt ? new Date(data.continuity.evidence.backups.r2LatestFailedAt).toLocaleString("es-MX") : "Sin evidencia"}</p>
+                <p>Retención pendiente: {data.continuity.evidence.backups.retentionPending} · bytes de archivos registrados en R2: {data.continuity.evidence.backups.recordedR2ArchiveBytes}</p>
+                <p className="text-[#a19d94]">No verifica el bucket ni sus costes reales; recuperación independiente se acredita fuera de la DB de origen.</p>
+              </div>
+              <div className="rounded-lg border border-white/10 p-3 space-y-1">
+                <h4 className="font-medium">Stripe · últimas 24 h</h4>
+                <p>Eventos de facturación procesados: {data.continuity.evidence.stripe.billingEvents24h} · pagos: {data.continuity.evidence.stripe.paymentEvents24h}</p>
+                <p className="text-[#a19d94]">No confirma conectividad ni certificación TEST del proveedor.</p>
+              </div>
+              <div className="rounded-lg border border-white/10 p-3 space-y-1">
+                <h4 className="font-medium">Resend · últimas 24 h</h4>
+                <p>Solicitudes aceptadas: {data.continuity.evidence.resend.requestAccepted24h} · sandbox: {data.continuity.evidence.resend.sandbox24h} · fallidas: {data.continuity.evidence.resend.failed24h}</p>
+                <p>Campañas aceptadas: {data.continuity.evidence.resend.campaignAccepted24h} · fallidas o inciertas: {data.continuity.evidence.resend.campaignFailedOrUncertain24h}</p>
+                <p className="text-[#a19d94]">Aceptación de solicitud no equivale a entrega; no incluye verificaciones de identidad.</p>
+              </div>
+            </div>
+          </section>}
           <div className="grid grid-cols-2 lg:grid-cols-6 border-y border-white/[0.1] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.1] text-xs">
             <div className="py-4 lg:px-3 first:lg:pl-0">
               <p className="text-[#86868b]">Latencia DB</p>

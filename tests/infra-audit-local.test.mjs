@@ -15,7 +15,7 @@ const fixture=(label)=>({
   COOKIE_SECURE:'true',PAYMENTS_MODE:'sandbox',NOTIFICATIONS_MODE:'sandbox',
   ...Object.fromEntries(['SAAS_BILLING_ENABLED','SAAS_STRIPE_TEST_ENABLED','SAAS_STRIPE_BILLING_TEST_ENABLED',
   'BACKUP_WORKER_ENABLED','BACKUP_REQUESTS_ENABLED','REFUND_EXECUTION_ENABLED','TENANT_PAYMENT_ACCOUNTS_ENABLED',
-  'BOOKING_PRODUCT_CHECKOUT_ENABLED','LOYALTY_SCHEDULES_ENABLED'].map(k=>[k,'false']))
+  'BOOKING_PRODUCT_CHECKOUT_ENABLED','LOYALTY_SCHEDULES_ENABLED','OBSERVABILITY_SHARED_ENABLED'].map(k=>[k,'false']))
 });
 const find=(rows,key)=>rows.find(r=>r.control===key)?.status;
 const evaluate=(changes)=>auditSnapshots({...fixture('prod'),...changes},fixture('test'));
@@ -33,6 +33,7 @@ for(const [name, changes, control] of [
   ['direct transaction pooling',{DIRECT_URL:'postgresql://postgres.prod:fake@aws-0-fixture.pooler.supabase.com:6543/postgres'},'database_target_consistency'],
   ['known demo secret',{JWT_SECRET:'vorantheus-dev-jwt-secret-change-in-production'},'JWT_SECRET'],
   ['demo seed flag',{DEMO_SEED_CONFIRM:'DISPOSABLE_LOCAL_DATABASE'},'DEMO_SEED_CONFIRM'],
+  ['shared telemetry enabled',{OBSERVABILITY_SHARED_ENABLED:'true'},'OBSERVABILITY_SHARED_ENABLED'],
   ['live payments',{PAYMENTS_MODE:'live'},'PROVIDER_MODES'],
   ['worker credentials',{BACKUP_ENCRYPTION_KEY:'fixture'},'BACKUP_ENCRYPTION_KEY'],
   ['public secret',{NEXT_PUBLIC_STRIPE_SECRET_KEY:'fixture'},'PUBLIC_ENV'],

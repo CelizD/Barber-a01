@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { sharedMetricsEnabled, writeSharedBuckets } from "./shared";
+import { reportInternalFailure } from "./internal";
 import { runtimeMetrics, SLOW_REQUEST_MS } from "./metrics";
 import type { Observation } from "./metrics";
 import { OBSERVED_OPERATIONS, type ObservedOperation } from "./operations";
@@ -43,6 +45,22 @@ export function observeRoute<Args extends unknown[], R extends Response>(
     // An immutable header guard must not turn a successful operation into an error.
     try { response.headers.set("X-Request-Id", requestId); } catch { /* immutable response */ }
     try {
+      // after() keeps optional bounded database aggregation off the HTTP response
+      // path. A failed/missing serverless callback is intentionally not retried.
+      if (sharedMetricsEnabled()) {
+        const batch = runtimeMetrics.takeClosedBuckets();
+        if (batch.length) {
+          try {
+            after(async () => {
+              try {
+                const { pool } = await import("@/db");
+                if (pool.waitingCount > 0) throw new Error("POOL_BUSY");
+                await writeSharedBuckets(pool, batch);
+              } catch { reportInternalFailure("SHARED_METRICS_FLUSH_FAILED"); }
+            });
+          } catch { reportInternalFailure("SHARED_METRICS_FLUSH_FAILED"); }
+        }
+      }
       observe({ operation, status: response.status, durationMs: performance.now() - start, at: Date.now(), requestId, unhandled });
     } catch { /* telemetry must not change the business response */ }
     return response;

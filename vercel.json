@@ -4,6 +4,7 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "feat/roadmap-v3-f04-15-monitoring": false,
       "feature/f02-08-r2-backups": false,
       "feature/f04-13-legal-pricing": false,
       "feature/f04-14-support-operations": false

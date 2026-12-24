@@ -114,6 +114,7 @@ export async function dispatchNotification(msg: NotificationMessage): Promise<"S
       status = "FAILED";
       errorDetail = "NOTIFICATION_PROVIDER_FAILED";
       reportInternalFailure("NOTIFICATION_PROVIDER_FAILED");
+      if (msg.channel === "EMAIL") reportInternalFailure("RESEND_REQUEST_FAILED");
     }
   }
 

@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -13,7 +14,7 @@ const idSchema = z.string().uuid();
  * Issues a short-lived, read-only R2 URL for one completed platform archive.
  * The R2 secret never leaves the server and the URL is never persisted.
  */
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffPermission("maintenance:write");
   if ("error" in auth) return auth.error;
   if (!hasSameRequestOrigin(request)) {
@@ -68,3 +69,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     headers: { "Cache-Control": "private, no-store, max-age=0", Pragma: "no-cache" },
   });
 }
+
+export const POST = observeRoute("POST /api/admin/backups/[id]/download", handlePOST);

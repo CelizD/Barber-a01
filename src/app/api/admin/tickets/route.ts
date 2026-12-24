@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -24,7 +25,7 @@ const patchSchema = z.object({
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireStaffPermission("support:read");
   if ("error" in auth) return auth.error;
 
@@ -104,7 +105,7 @@ export async function GET() {
   }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
@@ -155,7 +156,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ ok: true, ticket: created }, { status: 201 });
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
@@ -200,3 +201,9 @@ export async function PATCH(request: Request) {
   if (result !== 200) return NextResponse.json({ error: result === 404 ? "Ticket no encontrado" : "Agente de soporte inválido" }, { status: result });
   return NextResponse.json({ ok: true });
 }
+
+export const GET = observeRoute("GET /api/admin/tickets", handleGET);
+
+export const POST = observeRoute("POST /api/admin/tickets", handlePOST);
+
+export const PATCH = observeRoute("PATCH /api/admin/tickets", handlePATCH);

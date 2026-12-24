@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { isStaffBillingSchemaReady } from "@/modules/admin/service";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
@@ -21,7 +22,7 @@ const schema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("test_checkout"), invoiceId: z.string().uuid() }),
 ]);
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
   if (!hasSameRequestOrigin(request))
@@ -52,3 +53,5 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const POST = observeRoute("POST /api/admin/billing/lifecycle", handlePOST);

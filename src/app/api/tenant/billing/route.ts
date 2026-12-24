@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
@@ -33,7 +34,7 @@ const schema = z.discriminatedUnion("action", [
       .regex(/^[A-Z0-9]{3}$/),
   }),
 ]);
-export async function GET() {
+async function handleGET() {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (!auth.session.tenantId || auth.session.impersonatedByAdminId)
@@ -42,7 +43,7 @@ export async function GET() {
     headers: { "Cache-Control": "private, no-store" },
   });
 }
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireRole(["OWNER"]);
   if ("error" in auth) return auth.error;
   if (
@@ -70,3 +71,7 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const GET = observeRoute("GET /api/tenant/billing", handleGET);
+
+export const POST = observeRoute("POST /api/tenant/billing", handlePOST);

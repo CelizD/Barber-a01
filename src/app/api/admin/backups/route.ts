@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { NextResponse } from "next/server";
 import { desc, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -20,7 +21,7 @@ const postSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireStaffPermission("infrastructure:read");
   if ("error" in auth) return auth.error;
 
@@ -37,7 +38,7 @@ export async function GET() {
   });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("maintenance:write");
   if ("error" in auth) return auth.error;
 
@@ -88,3 +89,7 @@ export async function POST(request: Request) {
     { status: 201 },
   );
 }
+
+export const GET = observeRoute("GET /api/admin/backups", handleGET);
+
+export const POST = observeRoute("POST /api/admin/backups", handlePOST);

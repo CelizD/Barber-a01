@@ -5,6 +5,7 @@ import { getRuntimeSnapshot } from "@/lib/observability/runtime";
 import { probeDatabase } from "@/lib/observability/health";
 import { z } from "zod";
 import { db, pool } from "@/db";
+import { readSharedMetrics } from "@/lib/observability/shared";
 import { readContinuity } from "@/lib/observability/continuity";
 import { latestCronRuns } from "@/lib/cron/store";
 import {
@@ -36,14 +37,16 @@ async function handleGET() {
 
   const dbLatencyMs = await probeDatabase();
   const now = new Date();
-  const [events, webhooks, lockouts, sessions, subs, cronRuns, alertCount, webhookCount, continuity] = await Promise.all([
+  const [events, webhooks, lockouts, sessions, subs, cronRuns, alertCount, webhookCount, continuity, shared] = await Promise.all([
     db.select({
       id: saasSystemEvents.id, category: saasSystemEvents.category, severity: saasSystemEvents.severity,
       source: saasSystemEvents.source, message: saasSystemEvents.message, status: saasSystemEvents.status,
       createdAt: saasSystemEvents.createdAt,
     }).from(saasSystemEvents).orderBy(desc(saasSystemEvents.createdAt)).limit(60),
     db
-      .select()
+      .select({ id: paymentWebhookEvents.id, provider: paymentWebhookEvents.provider,
+        eventType: paymentWebhookEvents.eventType, eventId: paymentWebhookEvents.eventId,
+        processedAt: paymentWebhookEvents.processedAt })
       .from(paymentWebhookEvents)
       .orderBy(desc(paymentWebhookEvents.processedAt))
       .limit(30),
@@ -64,6 +67,7 @@ async function handleGET() {
     db.select({ count: sql<number>`count(*)::int` }).from(saasSystemEvents).where(eq(saasSystemEvents.status, "OPEN")),
     db.select({ count: sql<number>`count(*)::int` }).from(paymentWebhookEvents),
     readContinuity(pool).catch(() => null),
+    readSharedMetrics(pool),
   ]);
 
   const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
@@ -100,6 +104,7 @@ async function handleGET() {
     scope: sessionScopeKey(auth.session),
     runtime: getRuntimeSnapshot(),
     continuity,
+    shared,
     churnRisks,
     cronRuns,
     recentWebhooks: webhooks.slice(0, 10).map((w) => ({

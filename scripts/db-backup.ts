@@ -105,8 +105,16 @@ async function main() {
       // For an external scheduler; the active-job partial index prevents duplicates.
       await pool.query("INSERT INTO public.saas_backup_snapshots(label,type,status,checksum_sha256) VALUES('Respaldo programado','SCHEDULED','QUEUED','') ON CONFLICT DO NOTHING");
     } else if (process.argv.length > 2) throw new Error("BACKUP_ARGUMENT_INVALID");
-    const { rows: [job] } = await pool.query(`UPDATE public.saas_backup_snapshots SET status='RUNNING',started_at=now()
-      WHERE id=(SELECT id FROM public.saas_backup_snapshots WHERE status='QUEUED' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) AND status='QUEUED' RETURNING id`);
+    // A historical source or minimal recovery fixture may predate 0064.
+    // Detect this optional evidence column explicitly; never infer storage mode
+    // for historical records or relax any archive/restore verification.
+    const { rows: [schema] } = await pool.query(`SELECT EXISTS(
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid='public.saas_backup_snapshots'::regclass AND attname='storage_mode' AND NOT attisdropped
+    ) AS has_storage_mode`);
+    const claimSql = `UPDATE public.saas_backup_snapshots SET status='RUNNING',started_at=now()${schema.has_storage_mode ? ",storage_mode=$1" : ""}
+      WHERE id=(SELECT id FROM public.saas_backup_snapshots WHERE status='QUEUED' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) AND status='QUEUED' RETURNING id`;
+    const { rows: [job] } = await pool.query(claimSql, schema.has_storage_mode ? [useR2 ? "R2" : "LOCAL"] : []);
     if (!job) { console.log("Sin respaldos pendientes."); return; }
     let path: string | undefined;
     let published = false;

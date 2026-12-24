@@ -1,3 +1,4 @@
+import { observeRoute } from "@/lib/observability/route";
 import { hasSameRequestOrigin } from "@/lib/security/browser-request";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -21,7 +22,7 @@ const invoiceSchema = z.object({
   markPaid: z.literal(false).default(false),
 });
 
-export async function GET() {
+async function handleGET() {
   const auth = await requireStaffPermission("billing:read");
   if ("error" in auth) return auth.error;
 
@@ -29,7 +30,7 @@ export async function GET() {
   return NextResponse.json(billing);
 }
 
-export async function PATCH(request: Request) {
+async function handlePATCH(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
   if (!hasSameRequestOrigin(request))
@@ -55,7 +56,7 @@ export async function PATCH(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const auth = await requireStaffPermission("billing:write");
   if ("error" in auth) return auth.error;
   if (!hasSameRequestOrigin(request))
@@ -80,3 +81,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }
+
+export const GET = observeRoute("GET /api/admin/billing", handleGET);
+
+export const PATCH = observeRoute("PATCH /api/admin/billing", handlePATCH);
+
+export const POST = observeRoute("POST /api/admin/billing", handlePOST);
