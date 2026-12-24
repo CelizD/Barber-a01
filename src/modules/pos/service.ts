@@ -268,6 +268,7 @@ export async function createPosSale(params: {
         tenantId: params.tenantId,
         code: params.voucherCode,
         targetAmountCents: targetForVoucher,
+        serviceAmountCents: serviceSubtotalCents,
         serviceId: resolvedServiceId,
         channel: "POS",
         appointmentId: params.appointmentId ?? null,
