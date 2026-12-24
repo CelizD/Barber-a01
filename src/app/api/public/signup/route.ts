@@ -1,3 +1,4 @@
+import { legalInput, recordLegal, LegalConflict } from "@/modules/legal/service";
 import { observeRoute } from "@/lib/observability/route";
 import { createSessionProtection } from "@/lib/auth/session-protection";
 import { NextResponse } from "next/server";
@@ -44,6 +45,8 @@ const signupSchema = z.object({
   password: z.string().min(10).max(128),
   phone: z.string().max(32).optional(),
   planCode: z.string().min(1).max(40).default("pro"),
+  expectedPriceCents: z.number().int().nonnegative().optional(),
+  legal: legalInput.optional(),
   billingCycle: z.enum(["MONTHLY", "SEMIANNUAL", "ANNUAL"]).default("MONTHLY"),
   voucherCode: z.string().max(64).optional(),
   referralCode: z.string().max(48).optional(),
@@ -93,6 +96,7 @@ async function handlePOST(request: Request) {
       return NextResponse.json({ error: "Plan SaaS no encontrado." }, { status: 400 });
     }
 
+    if (parsed.data.expectedPriceCents !== undefined && parsed.data.expectedPriceCents !== plan.priceCents) return NextResponse.json({error:"El precio cambió. Recarga la página."},{status:409});
     const quote = calculateCycleQuote(plan.priceCents, parsed.data.billingCycle);
     let effectivePriceCents = quote.billedTotalCents;
     let extraFreeDays = 0;
@@ -122,6 +126,8 @@ async function handlePOST(request: Request) {
     const trialEndsAt = computeTrialEndDate(now, trialDays, extraFreeDays);
 
     const created = await db.transaction(async (tx) => {
+      const [currentPlan] = await tx.select().from(saasPlans).where(eq(saasPlans.id,plan.id)).for("share");
+      if (!currentPlan?.signupAvailable || currentPlan.priceCents!==plan.priceCents) throw new LegalConflict("El plan cambió. Recarga la página.");
       const [tenant] = await tx
         .insert(tenants)
         .values({
@@ -155,6 +161,7 @@ async function handlePOST(request: Request) {
         })
         .returning();
 
+      await recordLegal(tx,{id:owner.id,tenantId:tenant.id},parsed.data.legal,"SIGNUP");
       await tx.insert(saasSubscriptions).values({
         tenantId: tenant.id,
         planId: plan.id,
@@ -263,6 +270,7 @@ async function handlePOST(request: Request) {
     attachSessionCookie(res, token, undefined, protection);
     return res;
   } catch (error) {
+    if (error instanceof LegalConflict) return NextResponse.json({error:error.message},{status:409});
     if (error instanceof SignupVoucherConflict) {
       return NextResponse.json({ error: "El cupón ya no está disponible." }, { status: 409 });
     }

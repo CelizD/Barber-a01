@@ -1,0 +1,18 @@
+"use client";
+import Link from "next/link";
+import { useEffect,useState } from "react";
+type Doc={id:string;kind:string;version:number;title:string;body:string;contentHash:string;publishedAt:string|null};
+export function LegalStaff(){
+ const [docs,setDocs]=useState<Doc[]>([]),[enabled,setEnabled]=useState(false),[kind,setKind]=useState("TERMS"),[title,setTitle]=useState(""),[body,setBody]=useState(""),[selected,setSelected]=useState(""),[reference,setReference]=useState(""),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
+ async function load(){try{const r=await fetch("/api/admin/legal",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();setDocs(d.documents);setEnabled(d.publicationEnabled);}catch{setMessage("No se pudieron cargar documentos.");}}
+ useEffect(()=>{void load();},[]);
+ async function submit(input:object){setBusy(true);setMessage("");try{const r=await fetch("/api/admin/legal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});const d=await r.json();setMessage(r.ok?"Operación registrada.":d.error);if(r.ok){setConfirmed(false);setReference("");await load();}}catch{setMessage("Error de conexión.");}finally{setBusy(false);}}
+ return <main className="max-w-4xl mx-auto p-6 space-y-5"><Link href="/dashboard/admin">Volver a Staff</Link><h1 className="text-2xl font-semibold">Documentos legales</h1><p>Los borradores son versiones inmutables. Crea una versión nueva para corregirlos. {enabled?"Publicación habilitada para revisión aprobada.":"Publicación bloqueada."}</p>
+ <form className="surface-card p-5 space-y-3" onSubmit={e=>{e.preventDefault();void submit({action:"draft",kind,title,body});}}>
+ <label className="block">Tipo <select className="input-dark" value={kind} onChange={e=>setKind(e.target.value)}><option value="TERMS">Términos</option><option value="PRIVACY">Privacidad</option></select></label>
+ <label className="block">Título <input className="input-dark w-full" required minLength={3} maxLength={160} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+ <label className="block">Texto <textarea className="input-dark w-full" required minLength={10} maxLength={50000} rows={8} value={body} onChange={e=>setBody(e.target.value)}/></label><button className="btn-primary px-4 py-2" disabled={busy}>Crear borrador</button></form>
+ <h2 className="text-xl">Versiones</h2>{docs.map(d=><details className="surface-card p-4" key={d.id}><summary>{d.title} · v{d.version} · {d.publishedAt?"Publicado":"Borrador"}</summary><p className="break-all text-xs">{d.contentHash}</p><p className="whitespace-pre-wrap break-words">{d.body}</p></details>)}
+ {enabled&&<form className="surface-card p-5 space-y-3" onSubmit={e=>{e.preventDefault();void submit({action:"publish",id:selected,reviewReference:reference,confirmed});}}><label className="block">Versión <select className="input-dark" required value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Seleccionar</option>{docs.filter(d=>!d.publishedAt).map(d=><option key={d.id} value={d.id}>{d.title} v{d.version}</option>)}</select></label><label className="block">Referencia de aprobación jurídica <input className="input-dark" required maxLength={200} value={reference} onChange={e=>setReference(e.target.value)}/></label><label className="block"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo revisión y autorización de publicación.</label><button className="btn-primary px-4 py-2" disabled={!confirmed||busy}>Publicar versión</button></form>}
+ <p role="status">{message}</p></main>;
+}

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { PlanFeatureList } from "@/components/brand/PlanComparison";
 import type { CommercialEntitlements } from "@/modules/billing/commercial-catalog";
@@ -27,6 +28,7 @@ export function SaasSignupClient({
   initialVoucher,
   initialPlan,
   initialReferralCode = "",
+  legal,
 }: {
   plans: PlanOption[];
   trialDays: number;
@@ -34,7 +36,13 @@ export function SaasSignupClient({
   initialVoucher: string;
   initialPlan: string;
   initialReferralCode?: string;
+  legal: {terms:{id:string;title:string;version:number}|null;privacy:{id:string;title:string;version:number}|null};
 }) {
+  const [termsAccepted,setTermsAccepted]=useState(false);
+  const [privacyRead,setPrivacyRead]=useState(false);
+  const [marketing,setMarketing]=useState(false);
+  const legalReady=Boolean(legal.terms&&legal.privacy);
+  const legalIncomplete=Boolean(legal.terms)!==Boolean(legal.privacy);
   const [cycle, setCycle] = useState<BillingCycle>("MONTHLY");
   const [planCode, setPlanCode] = useState(
     plans.some((p) => p.code === initialPlan) ? initialPlan : (plans[0]?.code ?? "pro"),
@@ -108,6 +116,8 @@ export function SaasSignupClient({
           password,
           planCode,
           billingCycle: cycle,
+          expectedPriceCents:selectedPlan?.priceCents,
+          legal:legalReady ? {requestId:crypto.randomUUID(),termsId:termsAccepted?legal.terms?.id:undefined,privacyId:privacyRead?legal.privacy?.id:undefined,marketingPrivacyId:legal.privacy?.id,marketing}:undefined,
           voucherCode: voucherCode.trim() || undefined,
           referralCode: initialReferralCode.trim() || undefined,
         }),
@@ -385,9 +395,15 @@ export function SaasSignupClient({
             </div>
           )}
 
+          {legalReady&&<div className="space-y-3 text-sm">
+            <label className="block"><input type="checkbox" required checked={termsAccepted} onChange={e=>setTermsAccepted(e.target.checked)}/> Acepto los <Link className="underline" href={`/legal/terminos?version=${legal.terms?.id}`} target="_blank" rel="noopener noreferrer">términos v{legal.terms?.version}</Link>.</label>
+            <label className="block"><input type="checkbox" required checked={privacyRead} onChange={e=>setPrivacyRead(e.target.checked)}/> He leído el <Link className="underline" href={`/legal/privacidad?version=${legal.privacy?.id}`} target="_blank" rel="noopener noreferrer">aviso de privacidad v{legal.privacy?.version}</Link>.</label>
+            <label className="block"><input type="checkbox" checked={marketing} onChange={e=>setMarketing(e.target.checked)}/> Autorizo marketing de BARBERTHEUS (opcional).</label>
+          </div>}
+          {legalIncomplete&&<p role="status">Registro temporalmente no disponible hasta publicar ambos documentos.</p>}
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy||legalIncomplete||(legalReady&&(!termsAccepted||!privacyRead))}
             className="btn-apple-white w-full py-3 rounded-full text-sm flex items-center justify-center gap-2 disabled:opacity-45"
           >
             {busy ? "Creando tu barbería..." : `Empezar ${trialDays} días gratis`}

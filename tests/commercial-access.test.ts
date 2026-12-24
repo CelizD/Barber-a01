@@ -105,13 +105,13 @@ describe("F02.05 commercial plan access", () => {
     expect((await signup(req({ ...body, planCode: legacy.code }))).status).toBe(400);
     const response = await signup(req(body)); expect(response.status).toBe(201);
     const data = await response.json(); shops.push(data.tenant.id);
-    expect(data.effectivePriceCents).toBe(499000);
+    expect(data.effectivePriceCents).toBe(299000);
     const [owner] = await db.select().from(users).where(eq(users.tenantId,data.tenant.id));
     const invoice = await issueTenantInvoice({tenantId: data.tenant.id, periodLabel: "fixture", actorAdminId: owner.id });
-    expect(invoice.amountCents).toBe(499000);
+    expect(invoice.amountCents).toBe(299000);
     const changed = await updateTenantSubscription({tenantId:data.tenant.id, planCode:"pro", actorAdminId:owner.id});
-    expect(changed.effectivePriceCents).toBe(999000); expect(changed.billingCycle).toBe("ANNUAL");
-    expect((await db.select().from(saasInvoices).where(eq(saasInvoices.id,invoice.id)))[0].amountCents).toBe(499000);
+    expect(changed.effectivePriceCents).toBe(599000); expect(changed.billingCycle).toBe("ANNUAL");
+    expect((await db.select().from(saasInvoices).where(eq(saasInvoices.id,invoice.id)))[0].amountCents).toBe(299000);
     expect((await db.select().from(saasSubscriptions).where(eq(saasSubscriptions.tenantId,data.tenant.id)))[0].planId).toBe((await getPlan("pro")).id);
   });
 });

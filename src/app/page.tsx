@@ -252,6 +252,7 @@ export default async function HomePage() {
             </Link>
           </div>
         </div>
+        <div className="flex justify-center gap-5 text-sm text-[#86868b] mt-4"><Link href="/legal/terminos">Términos</Link><Link href="/legal/privacidad">Privacidad</Link></div>
       </footer>
     </div>
   );
