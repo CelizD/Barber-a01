@@ -27,3 +27,8 @@ Confirmar identidad legal, domicilio, contacto, politica comercial, inventario d
 - Migración 0062: catálogo mensual MXN 299/599/1499 para nuevos contratos; conserva IDs, importes, facturas, suscripciones, límites y derechos de contratos previos. No se modifica el motor de descuentos, pagos ni se activa ningún cobro.
 - Validación: prueba PostgreSQL dedicada y Playwright de documentos no publicados, además de CI integral. Vercel permanece deshabilitado para main y la rama de trabajo. No ejecutar migraciones de producción.
 - NO-GO operativo/legal: identificar responsable, domicilio y contacto verificable, política comercial, tratamiento de datos y proveedores, retención, flujo ARCO y revisión jurídica. Cada barbería requiere su documentación como responsable de sus propios tratamientos; el sistema legal de plataforma no sustituye ese aviso. La política de conservación/anonimización de la evidencia y su procedimiento operativo deben aprobarse antes de producción. No consta revisión jurídica ni publicación efectiva.
+
+## Evidencia local de regresión
+- Vitest general: 426 aprobadas, 10 omitidas por la configuración de integraciones; 79 controles Node aprobados; lint, tipos y build correctos.
+- Chromium: 28 escenarios aprobados a la primera, 1 en reintento; una segunda ejecución independiente reprodujo el timeout del módulo POS tras recarga. Se añadió espera explícita del montaje del módulo y verificación exacta del cuerpo persistido, conservando todas las aserciones financieras. Repetición aislada sin reintentos: 1 aprobada (17.6 s).
+- El CI remoto del nuevo commit debe concluir exitosamente antes de fusionar. No se modifica código de caja ni se activa producción.

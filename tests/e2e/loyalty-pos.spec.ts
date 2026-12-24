@@ -219,6 +219,9 @@ test("real reward checkout survives lost response and reload; no cross-tenant qu
   page,
   browser,
 }) => {
+  // This scenario spans three authenticated sessions, a committed sale and a full reload.
+  // Give the lazy-loaded POS module time to mount; retain every financial assertion.
+  test.setTimeout(60000);
   const origin = process.env.APP_URL ?? "http://localhost:3000";
   const headers = { Origin: origin };
   const customer = await browser.newContext({ baseURL: origin });
@@ -307,8 +310,16 @@ test("real reward checkout survives lost response and reload; no cross-tenant qu
     await expect(page.getByText("No se confirmó la respuesta.", { exact: false })).toBeVisible();
     expect(saleId).not.toBe("");
     await page.unroute("**/api/pos/sales");
+    // The idempotent request must be persisted before reloading.
+    const storedRequest = await page.evaluate((body) => {
+      return Array.from({length: sessionStorage.length}, (_, i) => sessionStorage.key(i))
+        .some(key => key !== null && sessionStorage.getItem(key) === body);
+    }, firstBody);
+    expect(storedRequest).toBe(true);
     await page.reload();
     await page.getByRole("button", { name: "Caja y Pagos" }).click();
+    // Wait for the dynamic POS module, not for an arbitrary timer.
+    await expect(page.getByLabel("Subtotal servicio")).toBeVisible({ timeout: 15000 });
     await expect(page.getByText("Cobro sin respuesta:", { exact: false })).toBeVisible();
     const replay = page.waitForResponse(
       (r) => r.url().endsWith("/api/pos/sales") && r.request().method() === "POST",
