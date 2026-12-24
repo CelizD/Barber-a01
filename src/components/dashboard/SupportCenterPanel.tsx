@@ -1,5 +1,6 @@
 "use client";
 
+import { SupportAttachmentControl } from "./SupportAttachmentControl";
 import { useEffect, useState } from "react";
 import { useSupportReplyDrafts } from "@/hooks/useSupportReplyDrafts";
 import { useSupportLiveResource } from "@/hooks/useSupportLiveResource";
@@ -9,7 +10,7 @@ type Ticket = {
   id: string; subject: string; category: string; priority: string; status: string;
   affectedModule?: string | null; errorCode?: string | null; createdAt: string; updatedAt: string;
 };
-type Message = { id: string; senderRole: string; body: string; createdAt: string; isInternalNote?: boolean };
+type Message = { attachmentId?: string | null; canAttach?: boolean; id: string; senderRole: string; body: string; createdAt: string; isInternalNote?: boolean };
 
 async function readJson<T extends object>(response: Response): Promise<T & { error?: string }> {
   const raw = await response.text();
@@ -120,7 +121,7 @@ export function SupportCenterPanel() {
         <div className="surface-card rounded-xl p-4 space-y-3">
           <h3 className="font-semibold flex items-center gap-2"><MessageSquare className="h-4 w-4"/> Conversación</h3>
           {current ? <><p className="text-xs text-[#a19d94]">{current.subject} · {current.status}</p>
-            <div className="max-h-72 overflow-auto space-y-2">{messages.map(m=><div key={m.id} className="rounded-lg border border-white/10 p-3"><p className="text-[10px] text-[#c9a45c]">{m.senderRole} · {new Date(m.createdAt).toLocaleString("es-MX",{timeZone:"America/Tijuana"})}</p><p className="text-sm whitespace-pre-wrap">{m.body}</p></div>)}</div>
+            <div className="max-h-72 overflow-auto space-y-2">{messages.map(m=><div key={m.id} className="rounded-lg border border-white/10 p-3"><p className="text-[10px] text-[#c9a45c]">{m.senderRole} · {new Date(m.createdAt).toLocaleString("es-MX",{timeZone:"America/Tijuana"})}</p><p className="text-sm whitespace-pre-wrap">{m.body}</p><SupportAttachmentControl endpoint="/api/support/attachments" message={m} refresh={messageLive.refresh} /></div>)}</div>
             {current.status!=="CLOSED" && <form onSubmit={sendReply} className="flex gap-2"><input value={reply} disabled={replies.busy} maxLength={4000} onChange={e=>replies.edit({body:e.target.value})} placeholder="Escribe una respuesta..." className="input-dark min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"/><button disabled={busy||replies.busy||!reply.trim()||messageLive.status==="unauthorized"} className="btn-gold rounded-lg px-3"><Send className="h-4 w-4"/></button></form>}
           </> : <p className="text-sm text-[#a19d94]">Selecciona un ticket para consultar la conversación.</p>}
         </div>

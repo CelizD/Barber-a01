@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/f02-08-r2-backups, feature/f04-13-legal-pricing]
+    branches: [main, feature/f02-08-r2-backups, feature/f04-13-legal-pricing, feature/f04-14-support-operations]
   pull_request:
     branches: [main]
 
@@ -200,6 +200,9 @@ jobs:
           CRON_SECRET: ci-fixture-cron-secret-not-for-production
           LOYALTY_SCHEDULES_ENABLED: "true"
           LOYALTY_CAMPAIGNS_MODE: sandbox
+          SUPPORT_SLA_ENABLED: "true"
+          SUPPORT_ATTACHMENTS_ENABLED: "true"
+          SUPPORT_CLAMD_PORT: "34317"
           DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_browser_ci'

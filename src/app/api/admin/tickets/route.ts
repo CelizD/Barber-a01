@@ -9,8 +9,8 @@ import { recordAuditLog } from "@/lib/audit";
 
 const createSchema = z.object({
   tenantId: z.string().uuid(),
-  subject: z.string().min(3).max(180),
-  message: z.string().min(3).max(4000),
+  subject: z.string().trim().min(3).max(180),
+  message: z.string().trim().min(3).max(4000),
   category: z.enum(["BILLING", "TECHNICAL", "ACCOUNT", "FEATURE", "OTHER"]).default("TECHNICAL"),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
 });
@@ -48,6 +48,8 @@ export async function GET() {
       actualBehavior: saasSupportTickets.actualBehavior,
       diagnosticsJson: saasSupportTickets.diagnosticsJson,
       firstResponseAt: saasSupportTickets.firstResponseAt,
+      firstResponseDueAt: saasSupportTickets.firstResponseDueAt,
+      slaEscalatedAt: saasSupportTickets.slaEscalatedAt,
       resolvedAt: saasSupportTickets.resolvedAt,
       satisfactionRating: saasSupportTickets.satisfactionRating,
       createdAt: saasSupportTickets.createdAt,
@@ -88,6 +90,7 @@ export async function GET() {
     sla: {
       openCount: rows.filter((r) => r.status === "OPEN" || r.status === "IN_PROGRESS").length,
       resolvedCount: rows.filter((r) => r.status === "RESOLVED" || r.status === "CLOSED").length,
+      overdueCount: rows.filter(r => !r.firstResponseAt && ["OPEN","IN_PROGRESS"].includes(r.status) && r.firstResponseDueAt.getTime() <= Date.now()).length,
       avgFirstResponseMinutes,
       avgSatisfaction,
     },
@@ -105,15 +108,16 @@ export async function POST(request: Request) {
   const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos del ticket inválidos" }, { status: 400 });
   }
 
-  const now = new Date();
   const created = await db.transaction(async (tx) => {
     await lockSupportMessages(tx);
+    const [tenant] = await tx.select({id: tenants.id}).from(tenants).where(eq(tenants.id,parsed.data.tenantId)).for("share");
+    if (!tenant) return null;
     const [ticket] = await tx
       .insert(saasSupportTickets)
       .values({
@@ -124,7 +128,7 @@ export async function POST(request: Request) {
         priority: parsed.data.priority,
         status: "IN_PROGRESS",
         subject: parsed.data.subject.trim(),
-        firstResponseAt: now,
+        firstResponseAt: sql`clock_timestamp()`,
       })
       .returning();
 
@@ -139,6 +143,7 @@ export async function POST(request: Request) {
     return ticket;
   });
 
+  if (!created) return NextResponse.json({error:"Barbería no encontrada"},{status:404});
   await recordAuditLog({
     tenantId: parsed.data.tenantId,
     actorUserId: auth.session.sub,
@@ -154,7 +159,7 @@ export async function PATCH(request: Request) {
   const auth = await requireStaffPermission("support:write");
   if ("error" in auth) return auth.error;
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Actualización de ticket inválida" }, { status: 400 });
@@ -163,15 +168,14 @@ export async function PATCH(request: Request) {
   const updateFields: Record<string, unknown> = { updatedAt: new Date() };
   if (parsed.data.status) {
     updateFields.status = parsed.data.status;
-    if (parsed.data.status === "RESOLVED" || parsed.data.status === "CLOSED") {
-      updateFields.resolvedAt = new Date();
-    }
+
   }
   if (parsed.data.priority) updateFields.priority = parsed.data.priority;
   const result = await db.transaction(async tx => {
-    const [ticket] = await tx.select({ tenantId: saasSupportTickets.tenantId, assigned: saasSupportTickets.assignedStaffUserId })
+    const [ticket] = await tx.select({ tenantId: saasSupportTickets.tenantId, assigned: saasSupportTickets.assignedStaffUserId, status: saasSupportTickets.status, priority: saasSupportTickets.priority, resolvedAt: saasSupportTickets.resolvedAt })
       .from(saasSupportTickets).where(eq(saasSupportTickets.id, parsed.data.id)).for("update").limit(1);
     if (!ticket) return 404;
+    if (parsed.data.status) updateFields.resolvedAt = ["RESOLVED","CLOSED"].includes(parsed.data.status) ? ticket.resolvedAt ?? new Date() : null;
     if (parsed.data.assignedStaffUserId !== undefined) {
       const assignedId = parsed.data.assignedStaffUserId;
       if (assignedId) {
@@ -189,6 +193,7 @@ export async function PATCH(request: Request) {
         metadataJson: { previousStaffUserId: ticket.assigned, assignedStaffUserId: assignedId },
       });
     }
+    if ((parsed.data.status && parsed.data.status !== ticket.status) || (parsed.data.priority && parsed.data.priority !== ticket.priority)) await tx.insert(auditLogs).values({tenantId:ticket.tenantId,actorUserId:auth.session.sub,action:"STAFF_TICKET_UPDATED",entityType:"saas_support_ticket",entityId:parsed.data.id,metadataJson:{previousStatus:ticket.status,status:parsed.data.status ?? ticket.status,previousPriority:ticket.priority,priority:parsed.data.priority ?? ticket.priority}});
     await tx.update(saasSupportTickets).set(updateFields).where(eq(saasSupportTickets.id, parsed.data.id));
     return 200;
   });
