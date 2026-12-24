@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/f02-08-r2-backups]
+    branches: [main, feature/f02-08-r2-backups, feature/f04-13-legal-pricing]
   pull_request:
     branches: [main]
 
@@ -177,6 +177,18 @@ jobs:
           DATABASE_URL: postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/vorantheus_barber
           DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
         run: pnpm exec vitest run tests/f04-21-r2-live.integration.test.ts
+
+      - name: Verify isolated legal consent and versioned prices
+        env:
+          LEGAL_INTEGRATION_TEST: "true"
+          DEMO_SEED_CONFIRM: DISPOSABLE_LOCAL_DATABASE
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE barber_release_test_legal_ci'
+          export DATABASE_URL="postgresql://vorantheus:vorantheus_ci_password@127.0.0.1:5432/barber_release_test_legal_ci"
+          export DIRECT_URL="$DATABASE_URL"
+          pnpm db:migrate
+          pnpm db:seed
+          pnpm exec vitest run tests/f04-13-legal.integration.test.ts
 
       - name: Install Chromium for end-to-end tests
         run: pnpm exec playwright install --with-deps chromium

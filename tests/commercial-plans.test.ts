@@ -9,9 +9,9 @@ import { loyaltyFeatureEnabled } from "@/modules/loyalty/analytics";
 it("publishes approved prices, limits and supported feature entitlements", async () => {
   const rows = await db.select().from(saasPlans).where(eq(saasPlans.signupAvailable, true));
   for (const [code, priceCents, maxBarbers, maxReceptionists, maxBranches, photoStorageGb] of [
-    ["starter", 49900, 3, 1, 1, 1],
-    ["pro", 99900, 12, 4, 2, 5],
-    ["enterprise", 199900, 50, 15, 10, 20],
+    ["starter", 29900, 3, 1, 1, 1],
+    ["pro", 59900, 12, 4, 2, 5],
+    ["enterprise", 149900, 50, 15, 10, 20],
   ] as const) {
     expect(rows.find(row => row.code === code)).toMatchObject({
       priceCents, currency: "MXN", maxBarbers, maxReceptionists, maxBranches, photoStorageGb,

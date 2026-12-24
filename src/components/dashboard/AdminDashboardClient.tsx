@@ -727,7 +727,7 @@ export function AdminDashboardClient({
           initialSubTab="kb"
         />
       )}
-      {tab === "templates" && <StaffTemplatesPanel />}
+      {tab === "templates" && <><StaffTemplatesPanel /><Link href="/dashboard/admin/legal" className="inline-block mt-5 underline">Administrar documentos legales</Link></>}
       {tab === "observability" && <StaffObservabilityPanel />}
       {tab === "backups" && <StaffBackupsReleasesPanel />}
       {tab === "api_keys" && (

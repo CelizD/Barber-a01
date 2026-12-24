@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/brand/BarbertheusBrand";
@@ -244,6 +245,7 @@ export function DashboardShell({ title, roleLabel, userName, publicSlug, expecte
             {!activeItem && <h1 className="mb-4 break-words text-2xl font-semibold">{title}</h1>}
             {logoutError && <p role="alert" className="mb-4 text-sm text-red-200">{logoutError}</p>}
             {children}
+            <footer className="mt-8 text-xs text-[#86868b]"><Link href={roleLabel.toLowerCase().includes("staff")?"/dashboard/admin/legal":"/legal/account"} className="underline">Documentos legales y consentimiento</Link></footer>
           </main>
         </div>
       </div>

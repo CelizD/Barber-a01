@@ -5,7 +5,7 @@ test("commercial landing and registration show approved quotas, prices and locke
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
   const starter = page.locator("#planes article").filter({ has: page.getByRole("heading", { name: "Starter", exact: true }) });
-  await expect(starter).toContainText("499");
+  await expect(starter).toContainText("299");
   await expect(starter).toContainText("1 GB de almacenamiento de fotos");
   await expect(starter).toContainText("No incluido");
   const enterprise = page.locator("#planes article").filter({ has: page.getByRole("heading", { name: "Enterprise", exact: true }) });

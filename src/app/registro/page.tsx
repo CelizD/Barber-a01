@@ -1,3 +1,4 @@
+import { currentDocuments } from "@/modules/legal/service";
 import { catalogEntitlements } from "@/modules/billing/commercial-catalog";
 import Link from "next/link";
 import { BrandMark } from "@/components/brand/BarbertheusBrand";
@@ -15,7 +16,7 @@ export default async function RegistroPage(props: {
   searchParams: Promise<{ voucher?: string; plan?: string; ref?: string }>;
 }) {
   const search = await props.searchParams;
-  const catalog = await getPublicCatalog();
+  const [catalog, legal] = await Promise.all([getPublicCatalog(),currentDocuments()]);
 
   return (
     <div className="min-h-screen flex flex-col bg-black text-[#f5f5f7]">
@@ -70,6 +71,7 @@ export default async function RegistroPage(props: {
                 photoStorageGb: p.photoStorageGb,
                 entitlements: catalogEntitlements(p),
               }))}
+              legal={{terms:legal.terms ? {id:legal.terms.id,title:legal.terms.title,version:legal.terms.version}:null,privacy:legal.privacy ? {id:legal.privacy.id,title:legal.privacy.title,version:legal.privacy.version}:null}}
               trialDays={catalog.trialDays}
               locale={catalog.locale}
               initialVoucher={search.voucher ?? ""}

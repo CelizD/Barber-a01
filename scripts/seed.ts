@@ -44,7 +44,7 @@ async function seed() {
     {
       code: "starter",
       name: "Starter",
-      priceCents: 49900,
+      priceCents: 29900,
       currency: "MXN",
       maxBarbers: 3,
       maxBranches: 1,
@@ -56,7 +56,7 @@ async function seed() {
     {
       code: "pro",
       name: "Pro",
-      priceCents: 99900,
+      priceCents: 59900,
       currency: "MXN",
       maxBarbers: 12,
       maxBranches: 2,
@@ -73,7 +73,7 @@ async function seed() {
     {
       code: "enterprise",
       name: "Enterprise",
-      priceCents: 199900,
+      priceCents: 149900,
       currency: "MXN",
       maxBarbers: 50,
       maxBranches: 10,

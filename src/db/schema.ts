@@ -1683,3 +1683,28 @@ export const bookingProductHoldItems = pgTable("booking_product_hold_items", {
   quantity: integer("quantity").notNull(),
   unitPriceCents: integer("unit_price_cents").notNull(),
 }, t => [primaryKey({ columns: [t.holdId, t.productId] })]);
+
+export const legalDocuments = pgTable("legal_documents", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  kind: varchar("kind", {length:16}).$type<"TERMS"|"PRIVACY">().notNull(),
+  version: integer("version").notNull(),
+  title: varchar("title", {length:160}).notNull(),
+  body: text("body").notNull(),
+  contentHash: varchar("content_hash", {length:64}).notNull(),
+  createdBy: uuid("created_by").notNull(),
+  createdAt: timestamp("created_at",{withTimezone:true}).defaultNow().notNull(),
+  publishedAt: timestamp("published_at",{withTimezone:true}),
+  publishedBy: uuid("published_by"),
+  reviewReference: varchar("review_reference",{length:200}),
+}, t=>[uniqueIndex("legal_documents_kind_version_key").on(t.kind,t.version)]);
+export const legalAcceptances = pgTable("legal_acceptances", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull(),
+  tenantId: uuid("tenant_id"),
+  documentId: uuid("document_id").notNull().references(()=>legalDocuments.id),
+  contentHash: varchar("content_hash",{length:64}).notNull(),
+  action: varchar("action",{length:24}).$type<"ACCEPT_TERMS"|"ACK_PRIVACY"|"MARKETING_OPT_IN"|"MARKETING_OPT_OUT">().notNull(),
+  source: varchar("source",{length:16}).$type<"SIGNUP"|"ACCOUNT">().notNull(),
+  requestId: uuid("request_id").notNull(),
+  createdAt: timestamp("created_at",{withTimezone:true}).defaultNow().notNull(),
+});
