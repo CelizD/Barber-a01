@@ -19,6 +19,7 @@ import { sendBookingConfirmationNotifications } from "@/lib/integrations/notific
 import { recordAuditLog } from "@/lib/audit";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
 import { redeemGiftCardInTx, restoreBookingRedemptionsInTx } from "@/modules/giftcards/service";
+import { canRestoreBookingVoucher } from "@/modules/giftcards/policy";
 import { notifyTenantStaffOnNewBooking } from "@/modules/push/service";
 import { validateSlotAgainstBarberSchedule } from "@/modules/booking/availability";
 
@@ -227,6 +228,7 @@ export async function createPublicBooking(params: {
           tenantId: tenant.id,
           code: params.voucherCode,
           targetAmountCents: priceCents,
+          serviceAmountCents: priceCents,
           serviceId: service.id,
           channel: "BOOKING",
           notes: `Canje en reserva online (${service.name})`,
@@ -360,14 +362,15 @@ export async function updateAppointmentStatus(params: {
       .where(and(eq(clients.id, existing.clientId), eq(clients.tenantId, params.tenantId))).limit(1).for("update");
     if (!linkedBarber || !linkedService || !client) throw new BookingValidationError("Cita no encontrada");
 
+    const changedAt = new Date();
     const [updated] = await tx.update(appointments).set({
       status: params.status,
       tipCents: params.tipCents !== undefined ? params.tipCents : existing.tipCents,
-      updatedAt: new Date(),
+      updatedAt: changedAt,
     }).where(scope).returning();
 
-    if (existing.status !== "CANCELLED" && params.status === "CANCELLED") {
-      await restoreBookingRedemptionsInTx(tx, { tenantId: params.tenantId, appointmentId: existing.id, actorUserId: params.actorUserId });
+    if (params.status === "CANCELLED" && canRestoreBookingVoucher(existing.status, existing.startsAt, changedAt)) {
+      await restoreBookingRedemptionsInTx(tx, { tenantId: params.tenantId, appointmentId: existing.id, actorUserId: params.actorUserId, at: changedAt });
     }
 
     if (existing.status !== "COMPLETED" && params.status === "COMPLETED") {
@@ -462,39 +465,50 @@ export async function rescheduleBookingByToken(params: {
 
 export async function expirePendingDeposits(maxAgeMinutes = 30): Promise<number> {
   const cutoff = new Date(Date.now() - maxAgeMinutes * 60_000);
-  const expiredRows = await db.transaction(async (tx) => {
-    const rows = await tx
-      .update(appointments)
-      .set({ status: "CANCELLED", updatedAt: new Date() })
-      .where(
-        and(
-          eq(appointments.status, "PENDING"),
-          eq(appointments.depositStatus, "PENDING"),
-          lte(appointments.createdAt, cutoff),
-          notExists(db.select({id:appointmentPaymentLinks.appointmentId}).from(appointmentPaymentLinks).where(eq(appointmentPaymentLinks.appointmentId,appointments.id))),
-        ),
-      )
-      .returning({
-        id: appointments.id,
-        tenantId: appointments.tenantId,
-        barberId: appointments.barberId,
-        startsAt: appointments.startsAt,
+  const eligible = and(
+    eq(appointments.status, "PENDING"),
+    eq(appointments.depositStatus, "PENDING"),
+    lte(appointments.createdAt, cutoff),
+    notExists(db.select({ id: appointmentPaymentLinks.appointmentId }).from(appointmentPaymentLinks)
+      .where(eq(appointmentPaymentLinks.appointmentId, appointments.id))),
+  );
+  const candidates = await db.select({ id: appointments.id, tenantId: appointments.tenantId })
+    .from(appointments).where(eligible).orderBy(appointments.id);
+  let expiredCount = 0;
+  let failures = 0;
+  for (const candidate of candidates) {
+    try {
+      const row = await db.transaction(async (tx) => {
+        const [locked] = await tx.select().from(appointments)
+          .where(and(eq(appointments.id, candidate.id), eq(appointments.tenantId, candidate.tenantId), eligible))
+          .for("update");
+        if (!locked) return null;
+        // Recheck after taking the appointment lock: a provider binding may have
+        // been committed while this job was waiting for that lock.
+        const [link] = await tx.select({ id: appointmentPaymentLinks.appointmentId }).from(appointmentPaymentLinks)
+          .where(eq(appointmentPaymentLinks.appointmentId, locked.id)).limit(1);
+        if (link) return null;
+        const at = new Date();
+        await tx.update(appointments).set({ status: "CANCELLED", updatedAt: at })
+          .where(and(eq(appointments.id, locked.id), eq(appointments.tenantId, locked.tenantId)));
+        if (canRestoreBookingVoucher(locked.status, locked.startsAt, at)) {
+          await restoreBookingRedemptionsInTx(tx, { tenantId: locked.tenantId, appointmentId: locked.id, at });
+        }
+        return locked;
       });
-    for (const row of rows) {
-      await restoreBookingRedemptionsInTx(tx, { tenantId: row.tenantId, appointmentId: row.id });
+      if (row) {
+        expiredCount++;
+        await notifyWaitlistForFreedSlot({ tenantId: row.tenantId, barberId: row.barberId,
+          startsAt: row.startsAt }).catch(() => undefined);
+      }
+    } catch {
+      // Isolate bad historic data; leave that appointment unchanged and let the
+      // cron coordinator report/retry the failed job without exposing secrets.
+      failures++;
     }
-    return rows;
-  });
-
-  for (const row of expiredRows) {
-    await notifyWaitlistForFreedSlot({
-      tenantId: row.tenantId,
-      barberId: row.barberId,
-      startsAt: row.startsAt,
-    }).catch(() => undefined);
   }
-
-  return expiredRows.length;
+  if (failures) throw new BookingValidationError("No se pudieron conciliar todas las citas vencidas");
+  return expiredCount;
 }
 
 export async function cancelBookingByToken(manageToken:string,tenantSlug?:string){
@@ -506,9 +520,10 @@ export async function cancelBookingByToken(manageToken:string,tenantSlug?:string
   if(existing.status==="CANCELLED")return {existing,updated:existing};
   const [link]=await tx.select({id:appointmentPaymentLinks.appointmentId}).from(appointmentPaymentLinks).where(eq(appointmentPaymentLinks.appointmentId,existing.id)).limit(1);
   if(link&&["PENDING","PAID"].includes(existing.depositStatus))throw new BookingValidationError("Anticipo vinculado: contacta a la barbería para conciliación");
-  const [updated]=await tx.update(appointments).set({status:"CANCELLED",updatedAt:new Date()}).where(and(eq(appointments.id,existing.id),eq(appointments.tenantId,existing.tenantId))).returning();
+  const at = new Date();
+  const [updated]=await tx.update(appointments).set({status:"CANCELLED",updatedAt:at}).where(and(eq(appointments.id,existing.id),eq(appointments.tenantId,existing.tenantId))).returning();
   // After the appointment time a self-service cancellation is a missed visit: the voucher stays spent.
-  if(existing.startsAt.getTime()>Date.now())await restoreBookingRedemptionsInTx(tx,{tenantId:existing.tenantId,appointmentId:existing.id});
+  if(canRestoreBookingVoucher(existing.status, existing.startsAt, at))await restoreBookingRedemptionsInTx(tx,{tenantId:existing.tenantId,appointmentId:existing.id,at});
   return {existing,updated};
  });
  if(existing.status!=="CANCELLED")await notifyWaitlistForFreedSlot({tenantId:existing.tenantId,barberId:existing.barberId,startsAt:existing.startsAt});

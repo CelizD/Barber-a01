@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNull, sql } from "drizzle-orm";
 import { db, type Database } from "@/db";
 import {
   appointments,
+  auditLogs,
   bookingProductHolds,
   financialEntries,
   barbers,
@@ -10,6 +11,7 @@ import {
   cashRegisterCloses,
   clients,
   giftCardRedemptions,
+  giftCards,
   inventoryMovements,
   inventoryProducts,
   posSaleItems,
@@ -27,6 +29,7 @@ import { appendEntry, verifiedDepositCredit } from "@/modules/payments/ledger";
 import { redeemGiftCardInTx } from "@/modules/giftcards/service";
 import { redeemPosReward, LoyaltyPosError } from "@/modules/loyalty/pos";
 import { cashBalance, cashCloseDiscrepancy } from "./cash";
+import { permitsPrepaidZeroCheckout } from "@/modules/giftcards/policy";
 
 export class PosError extends Error {
   constructor(message: string) {
@@ -52,6 +55,7 @@ export async function createPosSale(params: {
   barberId?: string | null;
   clientId?: string | null;
   serviceSubtotalCents?: number;
+  serviceId?: string | null;
   items?: SaleLineInput[];
   tipCents?: number;
   paymentMethod: PaymentMethod;
@@ -86,6 +90,7 @@ export async function createPosSale(params: {
     notes: params.notes?.trim() || null, cashReceivedCents: params.cashReceivedCents ?? null,
     expectedTotalCents: params.expectedTotalCents ?? null,
     ...(params.loyaltyToken ? {loyaltyToken:params.loyaltyToken} : {}),
+    ...(params.serviceId ? {serviceId:params.serviceId} : {}),
   })).digest("hex") : null;
 
   const { sale: result, created } = await db.transaction(async (tx) => {
@@ -107,6 +112,7 @@ export async function createPosSale(params: {
     let resolvedServiceId: string | null = null;
     let serviceSubtotalCents = Math.max(0, params.serviceSubtotalCents ?? 0);
     let depositAppliedCents=0;
+    let zeroPrepaidAllowed = false;
 
     // 1. If charging from an appointment, load it and mark COMPLETED
     if (params.appointmentId) {
@@ -135,13 +141,32 @@ export async function createPosSale(params: {
       if (params.serviceSubtotalCents !== undefined && params.serviceSubtotalCents !== appt.priceCents) throw new PosError("El precio de una cita debe coincidir con su importe registrado");
       const [service] = await tx.select({ id: services.id }).from(services)
         .where(and(eq(services.id, appt.serviceId), eq(services.tenantId, params.tenantId))).limit(1);
-      if (!service) throw new PosError("Servicio no encontrado");
+      if (!service || (params.serviceId && params.serviceId !== appt.serviceId)) throw new PosError("Servicio de la cita no coincide");
       resolvedBarberId = appt.barberId;
       resolvedClientId = appt.clientId;
       resolvedBranchId = appt.branchId;
       resolvedServiceId = appt.serviceId;
       if (params.serviceSubtotalCents === undefined) {
         serviceSubtotalCents = appt.priceCents;
+      }
+
+      if (appt.priceCents === 0 && appt.depositCents === 0 && appt.depositStatus === "PAID") {
+        const redemptions = await tx.select({ id: giftCardRedemptions.id, amount: giftCardRedemptions.amountCents,
+          credits: giftCardRedemptions.creditsUsed, type: giftCards.type })
+          .from(giftCardRedemptions)
+          .innerJoin(giftCards, and(eq(giftCards.id, giftCardRedemptions.giftCardId), eq(giftCards.tenantId, params.tenantId)))
+          .where(and(eq(giftCardRedemptions.appointmentId, appt.id), eq(giftCardRedemptions.tenantId, params.tenantId),
+            eq(giftCardRedemptions.channel, "BOOKING"), isNull(giftCardRedemptions.posSaleId),
+            isNull(giftCardRedemptions.reversedAt), gt(giftCardRedemptions.amountCents, 0)))
+          .limit(2);
+        const evidence = redemptions[0];
+        zeroPrepaidAllowed = permitsPrepaidZeroCheckout({
+          hasVerifiedBookingRedemption: redemptions.length === 1 && Boolean(evidence &&
+            (evidence.type === "PREPAID_PACKAGE" ? evidence.credits === 1 : evidence.type === "GIFT_CARD" && evidence.credits === 0)),
+          status: appt.status, appointmentPriceCents: appt.priceCents, depositCents: appt.depositCents,
+          depositStatus: appt.depositStatus, voucherCode: params.voucherCode, loyaltyToken: params.loyaltyToken,
+          cashReceivedCents: params.cashReceivedCents, paymentMethod: params.paymentMethod,
+        });
       }
 
       const becameCompleted = appt.status !== "COMPLETED";
@@ -173,6 +198,19 @@ export async function createPosSale(params: {
             .where(and(eq(clients.id, client.id), eq(clients.tenantId, params.tenantId)));
         }
       }
+    }
+
+    // A manual catalog service is resolved and priced exclusively by the server.
+    // Free-form sales remain available for gift cards/cash, never for service packages.
+    if (!params.appointmentId && params.serviceId) {
+      const [service] = await tx.select({ id: services.id, priceCents: services.priceCents }).from(services)
+        .where(and(eq(services.id, params.serviceId), eq(services.tenantId, params.tenantId), eq(services.isActive, true))).limit(1).for("share");
+      if (!service) throw new PosError("Servicio no disponible en esta barbería");
+      if (params.serviceSubtotalCents !== undefined && params.serviceSubtotalCents !== service.priceCents) {
+        throw new PosError("El importe del servicio no coincide con el catálogo");
+      }
+      resolvedServiceId = service.id;
+      serviceSubtotalCents = service.priceCents;
     }
 
     if (resolvedClientId) {
@@ -252,8 +290,8 @@ export async function createPosSale(params: {
     }
 
     const grossTotalCents = serviceSubtotalCents + productsSubtotalCents + tipCents;
-    if (!safeMoney(grossTotalCents) || grossTotalCents <= 0) {
-      throw new PosError("El monto total de la venta debe ser mayor a cero");
+    if (!safeMoney(grossTotalCents) || (grossTotalCents === 0 && (!zeroPrepaidAllowed || items.length > 0))) {
+      throw new PosError("El total debe ser positivo o corresponder a una cita prepagada verificable");
     }
 
     // 3b. Redeem Gift Card or Prepaid Package if provided
@@ -347,6 +385,11 @@ export async function createPosSale(params: {
       })
       .returning();
 
+    if (grossTotalCents === 0 && zeroPrepaidAllowed) {
+      await tx.insert(auditLogs).values({ tenantId: params.tenantId, actorUserId: params.cashierUserId,
+        action: "POS_PREPAID_COMPLETION", entityType: "pos_sale", entityId: sale.id,
+        metadataJson: { appointmentId: params.appointmentId, serviceId: resolvedServiceId, totalCents: 0 } });
+    }
     if (checkoutLink) {
       await tx.insert(posPaymentLinks).values({
         saleId: sale.id, tenantId: params.tenantId, provider: checkoutLink.provider,
