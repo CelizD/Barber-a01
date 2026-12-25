@@ -955,6 +955,7 @@ export function OwnerDashboardClient({
           appointments={appointments}
           barbers={barbers}
           products={products}
+          services={initialServices}
           onDataChanged={refreshInventoryAndAppointments}
         />
       )}

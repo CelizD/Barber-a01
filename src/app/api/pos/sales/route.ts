@@ -16,6 +16,7 @@ const createSaleSchema = z.object({
   appointmentId: z.string().uuid().optional().nullable(),
   barberId: z.string().uuid().optional().nullable(),
   clientId: z.string().uuid().optional().nullable(),
+  serviceId: z.string().uuid().optional().nullable(),
   serviceSubtotalCents: z.number().int().min(0).max(2147483647).optional(),
   items: z
     .array(

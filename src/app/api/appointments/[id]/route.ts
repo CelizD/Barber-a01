@@ -34,6 +34,9 @@ async function handlePATCH(
       return NextResponse.json({ error: "Estado inválido" }, { status: 400 });
     }
 
+    if (parsed.data.status === "CANCELLED" && auth.session.impersonatedByAdminId) {
+      return NextResponse.json({ error: "Cancelación no permitida durante suplantación" }, { status: 403 });
+    }
     const updated = await updateAppointmentStatus({
       tenantId: auth.session.tenantId,
       appointmentId: id,

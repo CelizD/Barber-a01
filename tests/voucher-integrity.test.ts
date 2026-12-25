@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments, barbers, barberServices, clients, giftCardRedemptions, giftCards,
-  inventoryProducts, posSales, services, tenants, users,
+  inventoryProducts, posSales, services, tenants, users, financialEntries,
 } from "@/db/schema";
 import { cancelBookingByToken, createPublicBooking, expirePendingDeposits, updateAppointmentStatus } from "@/modules/booking/service";
 import { getBarberAvailabilityForDate } from "@/modules/booking/availability";
@@ -77,20 +78,23 @@ describe("prepaid voucher integrity", () => {
     expect((await reload(card.id)).remainingCredits).toBe(1);
   });
 
-  it("covers only the service and caps a manual sale at the package service price", async () => {
+  it("requires catalog identity and price; never covers products or tips with a package", async () => {
     const card = await packageCard();
-    const serviceSubtotalCents = service.priceCents + 500_00;
+    const input = { tenantId: tenant.id, cashierUserId: owner.id, paymentMethod: "CARD" as const,
+      voucherCode: card.code, items: [{ productId: product.id, quantity: 1 }], tipCents: 2000 };
+    await expect(createPosSale({ ...input, serviceSubtotalCents: service.priceCents })).rejects.toThrow();
+    await expect(createPosSale({ ...input, serviceId: service.id, serviceSubtotalCents: service.priceCents + 50000 })).rejects.toThrow();
+    await expect(createPosSale({ ...input, serviceId: randomUUID(), serviceSubtotalCents: service.priceCents })).rejects.toThrow();
+    expect((await reload(card.id)).remainingCredits).toBe(1);
     const quote = await validateGiftCardByTenantId({
-      tenantId: tenant.id, code: card.code, serviceAmountCents: serviceSubtotalCents,
-      targetAmountCents: serviceSubtotalCents + product.priceCents,
+      tenantId: tenant.id, code: card.code, serviceId: service.id, serviceAmountCents: service.priceCents,
+      targetAmountCents: service.priceCents + product.priceCents,
     });
-    const sale = await createPosSale({
-      tenantId: tenant.id, cashierUserId: owner.id, serviceSubtotalCents, tipCents: 2000,
-      items: [{ productId: product.id, quantity: 1 }], paymentMethod: "CARD", voucherCode: card.code,
-    });
+    const sale = await createPosSale({ ...input, serviceId: service.id, serviceSubtotalCents: service.priceCents });
     saleIds.push(sale.id);
     expect(quote.discountCents).toBe(service.priceCents);
-    expect(sale.totalCents).toBe(500_00 + product.priceCents + 2000);
+    expect(sale.totalCents).toBe(product.priceCents + 2000);
+    expect((await reload(card.id)).remainingCredits).toBe(0);
   });
 
   it("returns the credit when the client cancels before the appointment", async () => {
@@ -129,5 +133,44 @@ describe("prepaid voucher integrity", () => {
       .where(eq(appointments.id, appointment.id));
     await cancelBookingByToken(appointment.manageToken, tenant.slug);
     expect((await reload(card.id)).remainingCredits).toBe(0);
+  });
+  it("keeps credits spent when staff cancel late", async () => {
+    const card = await packageCard();
+    const appointment = await book(card.code);
+    await db.update(appointments).set({ startsAt: new Date(Date.now() - 7200000),
+      endsAt: new Date(Date.now() - 3600000) }).where(eq(appointments.id, appointment.id));
+    await updateAppointmentStatus({ tenantId: tenant.id, appointmentId: appointment.id, status: "CANCELLED", actorUserId: owner.id });
+    expect((await reload(card.id)).remainingCredits).toBe(0);
+  });
+
+  it("restores only once under concurrent staff/client cancellation", async () => {
+    const card = await packageCard();
+    const appointment = await book(card.code);
+    const outcomes = await Promise.allSettled([
+      cancelBookingByToken(appointment.manageToken, tenant.slug),
+      updateAppointmentStatus({ tenantId: tenant.id, appointmentId: appointment.id, status: "CANCELLED", actorUserId: owner.id }),
+    ]);
+    expect(outcomes.some(o => o.status === "fulfilled")).toBe(true);
+    expect(await reload(card.id)).toMatchObject({ remainingCredits: 1, status: "ACTIVE" });
+  });
+
+  it("completes a fully prepaid appointment without a monetary capture or duplicate sale", async () => {
+    const card = await packageCard();
+    const appointment = await book(card.code);
+    const input = { tenantId: tenant.id, cashierUserId: owner.id, appointmentId: appointment.id,
+      paymentMethod: "CARD" as const, expectedTotalCents: 0, checkoutRequestId: randomUUID() };
+    const sale = await createPosSale(input);
+    saleIds.push(sale.id);
+    expect(sale).toMatchObject({ totalCents: 0, paymentStatus: "PAID" });
+    expect((await createPosSale(input)).id).toBe(sale.id);
+    await expect(createPosSale({ ...input, checkoutRequestId: randomUUID() })).rejects.toThrow();
+    const captures = await db.select().from(financialEntries).where(and(
+      eq(financialEntries.tenantId, tenant.id), eq(financialEntries.referenceId, sale.id), eq(financialEntries.kind, "CAPTURE")));
+    expect(captures).toHaveLength(0);
+    expect((await reload(card.id)).remainingCredits).toBe(0);
+  });
+
+  it("rejects an empty manual checkout", async () => {
+    await expect(createPosSale({ tenantId: tenant.id, cashierUserId: owner.id, paymentMethod: "CARD" })).rejects.toThrow();
   });
 });

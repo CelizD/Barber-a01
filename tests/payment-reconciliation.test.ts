@@ -678,7 +678,8 @@ describe("B2/B3 local payment lifecycle", () => {
       tenantId: a.t.id,
       cashierUserId: a.owner.id,
       paymentMethod: "PAYMENT_LINK",
-      serviceSubtotalCents: 5000,
+      serviceId: a.appt.serviceId,
+      serviceSubtotalCents: 10000,
       tipCents: 1000,
       voucherCode: card.code,
     });

@@ -57,6 +57,7 @@ interface Props {
   appointments: ChargeableAppointment[];
   barbers: { id: string; displayName: string }[];
   products: ProductWithAlert[];
+  services: { id: string; name: string; priceCents: number; isActive: boolean }[];
   onDataChanged: () => void;
 }
 
@@ -71,6 +72,7 @@ export function PosPanel({
   appointments,
   barbers,
   products,
+  services,
   onDataChanged,
 }: Props) {
   const [summary, setSummary] = useState(initialSummary);
@@ -102,6 +104,7 @@ export function PosPanel({
   const [appointmentId, setAppointmentId] = useState<string>("");
   const [barberId, setBarberId] = useState<string>(barbers[0]?.id ?? "");
   const [serviceAmount, setServiceAmount] = useState<string>("0");
+  const [manualServiceId, setManualServiceId] = useState("");
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [productQty, setProductQty] = useState<number>(1);
   const [cart, setCart] = useState<{ productId: string; quantity: number }[]>([]);
@@ -176,7 +179,9 @@ export function PosPanel({
   }
 
   const selectedAppointment = chargeableAppointments.find((a) => a.id === appointmentId);
-  const serviceCents = selectedAppointment?.priceCents ?? parsePosAmount(serviceAmount);
+  const manualService = services.find(s => s.id === manualServiceId && s.isActive);
+  const serviceId = selectedAppointment?.serviceId ?? manualService?.id ?? null;
+  const serviceCents = selectedAppointment?.priceCents ?? manualService?.priceCents ?? parsePosAmount(serviceAmount);
   const tipCents = parsePosAmount(tipAmount);
   const cartRows = cart.map((item) => ({ ...item, product: products.find((p) => p.id === item.productId) }));
   const cartInvalid = cartRows.some((row) => !row.product || row.quantity > row.product.stockQuantity);
@@ -185,7 +190,7 @@ export function PosPanel({
   const deposit = selectedAppointment?.depositStatus === "PAID" ? selectedAppointment.depositCents : 0;
   const depositUncertain = Boolean(selectedAppointment && selectedAppointment.depositCents > 0 && selectedAppointment.depositStatus !== "PAID");
   const targetForVoucher = (serviceCents ?? 0) > 0 ? (serviceCents ?? 0) + productsCents : gross;
-  const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, selectedAppointment?.serviceId, targetForVoucher, serviceCents]);
+  const quoteKey = JSON.stringify([voucherCode.trim(), appointmentId, serviceId, targetForVoucher, serviceCents]);
   const activeVoucher = voucherPreview?.quoteKey === quoteKey ? voucherPreview : null;
   const loyaltyKey=JSON.stringify([loyaltyToken.trim(),appointmentId,clientId,serviceCents,paymentMethod,voucherCode]);
   const canValidateLoyalty = Boolean((appointmentId ? selectedAppointment : clientId) &&
@@ -202,7 +207,10 @@ export function PosPanel({
   const discount = (activeVoucher?.discountCents ?? 0)+(activeLoyalty?.discountCents??0);
   const total = Math.max(0, gross - deposit - discount);
   const received = cashReceived === "" && total === 0 ? 0 : parsePosAmount(cashReceived);
-  const validAmounts = serviceCents !== null && tipCents !== null && gross > 0 && gross <= MAX_POS_CENTS && !cartInvalid && !depositUncertain && (!appointmentId || Boolean(selectedAppointment));
+  const zeroPrepaid = Boolean(selectedAppointment && selectedAppointment.priceCents === 0 && selectedAppointment.depositCents === 0 &&
+    selectedAppointment.depositStatus === "PAID" && gross === 0 && cart.length === 0 && !voucherCode.trim() && !loyaltyToken.trim() &&
+    paymentMethod !== "PAYMENT_LINK" && (received === 0 || paymentMethod === "CARD"));
+  const validAmounts = serviceCents !== null && tipCents !== null && (gross > 0 || zeroPrepaid) && (!manualServiceId || Boolean(manualService) || Boolean(selectedAppointment)) && gross <= MAX_POS_CENTS && !cartInvalid && !depositUncertain && (!appointmentId || Boolean(selectedAppointment));
   const balance = received !== null && total <= MAX_POS_CENTS ? cashBalance(total, received) : null;
   const validVoucher = !voucherCode.trim() || (Boolean(activeVoucher) && deposit === 0);
   const ready = !selectedProductId && validAmounts && validVoucher && (!loyaltyToken.trim()||Boolean(activeLoyalty)) && !validatingLoyalty && !validatingVoucher && (paymentMethod !== "CASH" || (balance !== null && balance.shortfallCents === 0));
@@ -219,6 +227,7 @@ export function PosPanel({
 
   function handleAppointmentChange(id: string) {
     setAppointmentId(id);
+    setManualServiceId("");
     setClientId("");
     setServiceAmount(((chargeableAppointments.find((a) => a.id === id)?.priceCents ?? 0) / 100).toFixed(2));
     invalidateTender();
@@ -246,7 +255,7 @@ export function PosPanel({
       const res = await fetch("/api/giftcards/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: voucherCode.trim(), targetAmountCents: targetForVoucher, serviceAmountCents: serviceCents ?? 0, serviceId: selectedAppointment?.serviceId ?? null }),
+        body: JSON.stringify({ code: voucherCode.trim(), targetAmountCents: targetForVoucher, serviceAmountCents: serviceCents ?? 0, serviceId }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -293,6 +302,7 @@ export function PosPanel({
           clientId: appointmentId ? null : clientId || null,
           barberId: appointmentId ? null : barberId || null,
           serviceSubtotalCents: serviceCents,
+          ...(appointmentId ? {} : manualService ? { serviceId: manualService.id } : {}),
           items: cart,
           tipCents,
           paymentMethod,
@@ -321,6 +331,7 @@ export function PosPanel({
       if (data.sale.paymentLinkUrl) setLastLink(data.sale.paymentLinkUrl);
       if (data.sale.cashReceivedCents != null) setLastCash({ totalCents: data.sale.totalCents, receivedCents: data.sale.cashReceivedCents, changeCents: data.sale.cashChangeCents });
       setAppointmentId("");
+      setManualServiceId("");
       setClientId("");
       setServiceAmount("0");
       setSelectedProductId("");
@@ -555,6 +566,25 @@ export function PosPanel({
               )}
             </div>
           )}
+          {!appointmentId && (
+            <div>
+              <label className="block text-xs text-[#a19d94] mb-1" htmlFor="pos-catalog-service">Servicio del catálogo (obligatorio para paquetes)</label>
+              <select id="pos-catalog-service" value={manualServiceId}
+                onChange={e => {
+                  const selected = services.find(s => s.id === e.target.value && s.isActive);
+                  setManualServiceId(e.target.value);
+                  setServiceAmount(((selected?.priceCents ?? 0) / 100).toFixed(2));
+                  invalidateTender();
+                }}
+                className="input-dark w-full rounded-md px-3 py-2 text-sm">
+                <option value="">— Sin servicio de catálogo —</option>
+                {services.filter(s => s.isActive).map(s => (
+                  <option key={s.id} value={s.id}>{s.name} · {money(s.priceCents)}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {zeroPrepaid && <p className="text-sm">Cita prepagada: se registrará el servicio sin generar un nuevo cobro.</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs text-[#a19d94] mb-1">
@@ -565,8 +595,8 @@ export function PosPanel({
                 min={0}
                 step="0.01"
                 aria-label="Subtotal servicio"
-                value={serviceAmount}
-                readOnly={Boolean(appointmentId)}
+                value={manualService ? (manualService.priceCents / 100).toFixed(2) : serviceAmount}
+                readOnly={Boolean(appointmentId || manualServiceId)}
                 onChange={(e) => { setServiceAmount(e.target.value); invalidateTender(); }}
                 className="input-dark w-full rounded-md px-3 py-2 text-sm"
               />
