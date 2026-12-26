@@ -22,7 +22,7 @@ const patchBarberSchema = z.object({
   isActive: z.boolean().optional(),
   accountEmail: z.string().email().optional(),
   resetPassword: z.boolean().optional(),
-  newPassword: z.string().min(6).max(120).optional(),
+  newPassword: z.string().min(10).max(120).optional(),
 });
 
 function generateStrongPassword(): string {
@@ -78,7 +78,7 @@ export async function PATCH(
   const body = await request.json();
   const parsed = patchBarberSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Datos de barbero inválidos" }, { status: 400 });
+    return NextResponse.json({ error: parsed.error.issues.some((i) => /password/i.test(String(i.path[0]))) ? "La contraseña debe tener al menos 10 caracteres." : "Datos de barbero inválidos" }, { status: 400 });
   }
 
   if (parsed.data.permissions !== undefined && (!parsed.data.accountEmail || auth.session.impersonatedByAdminId || !validateTenantPermissions("BARBER", parsed.data.permissions))) {

@@ -23,6 +23,13 @@ function renderPlainText(template: string, payload: Record<string, unknown>): st
   if (template === "booking_reminder_24h") {
     return `Hola ${clientName}, te recordamos tu cita en ${tenantName} (${serviceName} con ${barberName}) el ${startsAt}. Gestiona tu cita aquí: ${manageUrl}`;
   }
+  if (template === "booking_pending") {
+    const deposit = payload.depositAmount ? ` del anticipo de ${String(payload.depositAmount)}` : "";
+    const condition = deposit
+      ? `Se confirmará cuando se registre el pago${deposit}; la barbería te indicará cómo pagarlo.`
+      : "La barbería debe confirmarla.";
+    return `Hola ${clientName}, apartamos tu cita en ${tenantName} (${serviceName} con ${barberName}) para ${startsAt}, pero aún está pendiente. ${condition} Gestiona tu cita aquí: ${manageUrl}`;
+  }
   if (template === "booking_confirmed") {
     return `Hola ${clientName}, tu cita en ${tenantName} (${serviceName} con ${barberName}) está confirmada para ${startsAt}. Gestiona o reprograma aquí: ${manageUrl}`;
   }
@@ -41,6 +48,8 @@ async function sendViaResend(recipient: string, template: string, payload: Recor
       ? `Recordatorio de tu cita en ${String(payload.tenantName ?? "Vorantheus Barber")}`
       : template === "booking_confirmed"
         ? `Cita confirmada en ${String(payload.tenantName ?? "Vorantheus Barber")}`
+        : template === "booking_pending"
+          ? `Cita pendiente en ${String(payload.tenantName ?? "Vorantheus Barber")}`
         : String(payload.campaignName ?? "Novedades de tu barbería");
 
   const text = renderPlainText(template, payload);
@@ -141,7 +150,11 @@ export async function sendBookingConfirmationNotifications(params: {
   serviceName: string;
   startsAtIso: string;
   manageUrl: string;
+  /** True while the appointment is not confirmed yet (e.g. unpaid deposit). */
+  pending?: boolean;
+  depositAmount?: string | null;
 }): Promise<void> {
+  const template = params.pending ? "booking_pending" : "booking_confirmed";
   const payload = {
     tenantName: params.tenantName,
     clientName: params.clientName,
@@ -149,6 +162,7 @@ export async function sendBookingConfirmationNotifications(params: {
     serviceName: params.serviceName,
     startsAt: params.startsAtIso,
     manageUrl: params.manageUrl,
+    ...(params.depositAmount ? { depositAmount: params.depositAmount } : {}),
   };
 
   await dispatchNotification({
@@ -156,7 +170,7 @@ export async function sendBookingConfirmationNotifications(params: {
     appointmentId: params.appointmentId,
     channel: "WHATSAPP",
     recipient: params.clientPhone,
-    template: "booking_confirmed",
+    template,
     payload,
   });
 
@@ -166,7 +180,7 @@ export async function sendBookingConfirmationNotifications(params: {
       appointmentId: params.appointmentId,
       channel: "EMAIL",
       recipient: params.clientEmail,
-      template: "booking_confirmed",
+      template,
       payload,
     });
   }

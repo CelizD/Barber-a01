@@ -83,7 +83,7 @@ async function handlePOST(
       await createClientNotification({
         userId: session.sub,
         tenantId: result.tenant.id,
-        title: `Cita confirmada · Folio ${folio}`,
+        title: `${result.appointment.status === "PENDING" ? "Cita pendiente" : "Cita confirmada"} · Folio ${folio}`,
         body: `${result.service.name} con ${result.barber.displayName} en ${result.tenant.name}. Guarda tu QR para presentarlo al llegar.`,
         category: "BOOKING",
         actionUrl: `/b/${slug}/booking/${result.appointment.manageToken}`,

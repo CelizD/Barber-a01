@@ -27,7 +27,7 @@ const createBarberSchema = z.object({
   commissionRate: z.number().int().min(0).max(100).default(40),
   branchId: z.string().uuid().optional().nullable(),
   email: z.string().email().optional().or(z.literal("")),
-  password: z.string().min(6).max(120).optional().or(z.literal("")),
+  password: z.string().min(10).max(120).optional().or(z.literal("")),
 });
 
 function generateStrongTeamPassword(): string {
@@ -95,7 +95,7 @@ export async function POST(request: Request) {
   const body = await request.json();
   const parsed = createBarberSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Datos de barbero inválidos" }, { status: 400 });
+    return NextResponse.json({ error: parsed.error.issues.some((i) => /password/i.test(String(i.path[0]))) ? "La contraseña debe tener al menos 10 caracteres." : "Datos de barbero inválidos" }, { status: 400 });
   }
 
   if (parsed.data.permissions !== undefined && (auth.session.impersonatedByAdminId || !validateTenantPermissions("BARBER", parsed.data.permissions))) {

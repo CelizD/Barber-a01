@@ -14,7 +14,7 @@ import {
   timeBlocks,
   type AppointmentStatus,
 } from "@/db/schema";
-import { normalizePhone } from "@/lib/format";
+import { formatCurrency, normalizePhone } from "@/lib/format";
 import { sendBookingConfirmationNotifications } from "@/lib/integrations/notifications";
 import { recordAuditLog } from "@/lib/audit";
 import { notifyWaitlistForFreedSlot } from "@/modules/waitlist/service";
@@ -301,6 +301,11 @@ export async function createPublicBooking(params: {
       serviceName: service.name,
       startsAtIso: result.appointment.startsAt.toISOString(),
       manageUrl,
+      pending: result.appointment.status === "PENDING",
+      depositAmount:
+        result.appointment.depositStatus === "PENDING" && result.appointment.depositCents > 0
+          ? formatCurrency(result.appointment.depositCents, tenant.currency, tenant.locale)
+          : null,
     });
 
     await notifyTenantStaffOnNewBooking({
@@ -432,6 +437,14 @@ export async function rescheduleBookingByToken(params: {
     .limit(1);
 
   if(!tenant)throw new BookingValidationError("Enlace inválido");
+  const [barber] = await db
+    .select({ isActive: barbers.isActive })
+    .from(barbers)
+    .where(and(eq(barbers.id, existing.barberId), eq(barbers.tenantId, existing.tenantId)))
+    .limit(1);
+  if (!barber?.isActive) {
+    throw new BookingValidationError("Este barbero ya no está disponible. Contacta a la barbería para cambiar tu cita.");
+  }
   const scheduleCheck = await validateSlotAgainstBarberSchedule({
     tenantId: existing.tenantId,
     barberId: existing.barberId,
