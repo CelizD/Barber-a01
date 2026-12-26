@@ -78,7 +78,7 @@ describe("Module 18: Installable PWA & Web Push", () => {
       clientName: "Cliente Push Test",
       serviceName: "Corte Clásico",
       barberName: "Mateo",
-      startsAtIso: new Date().toISOString(),
+      startsAtIso: new Date().toISOString(), timeZone: "America/Mexico_City",
     });
     expect(bookingPush.sent).toBeGreaterThanOrEqual(1);
 

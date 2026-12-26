@@ -1,3 +1,4 @@
+import { formatAppointmentTime } from "@/lib/format";
 import * as webpush from "web-push";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
@@ -204,6 +205,7 @@ export async function notifyTenantStaffOnNewBooking(params: {
   serviceName: string;
   barberName: string;
   startsAtIso: string;
+  timeZone: string;
 }) {
   const rows = await db
     .select({ sub: pushSubscriptions, role: users.role, policy: users.tenantPermissionsJson, userId: users.id })
@@ -233,10 +235,7 @@ export async function notifyTenantStaffOnNewBooking(params: {
     return { sent: 0, failed: 0, mode: isWebPushConfigured() ? "live" : ("sandbox" as const) };
   }
 
-  const timeLabel = new Date(params.startsAtIso).toLocaleTimeString("es-MX", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const timeLabel = formatAppointmentTime(new Date(params.startsAtIso), params.timeZone);
 
   return sendPushToSubscriptions(subs, {
     title: "Nueva reserva confirmada",

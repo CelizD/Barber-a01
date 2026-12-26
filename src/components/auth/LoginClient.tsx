@@ -168,6 +168,11 @@ export function LoginClient({ isStaffHost = false, sessionEnded = false }: { isS
               {busy ? "Verificando..." : isStaffHost ? "Continuar a 2FA" : "Continuar"}
             </button>
 
+            {!isStaffHost && (
+              <p className="text-center text-xs">
+                <Link href="/login/recuperar" className="text-[#d4b06a] hover:underline">¿Olvidaste tu contraseña?</Link>
+              </p>
+            )}
           </form>
         ) : (
           <form onSubmit={handleVerify2FA} className="space-y-5">

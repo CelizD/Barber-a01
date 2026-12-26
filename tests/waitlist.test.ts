@@ -27,11 +27,11 @@ describe("Module 15: Smart Waitlist & Auto-Notify on Cancellation", () => {
   });
 
   it("matches time windows accurately", () => {
-    expect(matchesTimeWindow(new Date("2027-08-10T10:00:00.000Z"), "MORNING")).toBe(true);
-    expect(matchesTimeWindow(new Date("2027-08-10T10:00:00.000Z"), "AFTERNOON")).toBe(false);
-    expect(matchesTimeWindow(new Date("2027-08-10T14:30:00.000Z"), "AFTERNOON")).toBe(true);
-    expect(matchesTimeWindow(new Date("2027-08-10T18:30:00.000Z"), "EVENING")).toBe(true);
-    expect(matchesTimeWindow(new Date("2027-08-10T18:30:00.000Z"), "ANY")).toBe(true);
+    expect(matchesTimeWindow(new Date("2027-08-10T10:00:00.000Z"), "MORNING", "UTC")).toBe(true);
+    expect(matchesTimeWindow(new Date("2027-08-10T10:00:00.000Z"), "AFTERNOON", "UTC")).toBe(false);
+    expect(matchesTimeWindow(new Date("2027-08-10T14:30:00.000Z"), "AFTERNOON", "UTC")).toBe(true);
+    expect(matchesTimeWindow(new Date("2027-08-10T18:30:00.000Z"), "EVENING", "UTC")).toBe(true);
+    expect(matchesTimeWindow(new Date("2027-08-10T18:30:00.000Z"), "ANY", "UTC")).toBe(true);
   });
 
   it("automatically notifies matching waitlist clients when an appointment is cancelled", async () => {

@@ -300,6 +300,8 @@ export async function createPublicBooking(params: {
       barberName: barber.displayName,
       serviceName: service.name,
       startsAtIso: result.appointment.startsAt.toISOString(),
+      timeZone: tenant.timezone,
+      locale: tenant.locale,
       manageUrl,
     });
 
@@ -310,6 +312,7 @@ export async function createPublicBooking(params: {
       serviceName: service.name,
       barberName: barber.displayName,
       startsAtIso: result.appointment.startsAt.toISOString(),
+      timeZone: tenant.timezone,
     }).catch(() => undefined);
 
     return {
