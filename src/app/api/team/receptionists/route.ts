@@ -15,7 +15,7 @@ const createReceptionistSchema = z.object({
   permissions: z.array(z.string()).max(20).optional(),
   fullName: z.string().min(2).max(140),
   email: z.string().email(),
-  password: z.string().min(6).max(120).optional().or(z.literal("")),
+  password: z.string().min(10).max(120).optional().or(z.literal("")),
 });
 
 const patchReceptionistSchema = z.object({
@@ -23,7 +23,7 @@ const patchReceptionistSchema = z.object({
   fullName: z.string().min(2).max(140).optional(),
   isActive: z.boolean().optional(),
   resetPassword: z.boolean().optional(),
-  newPassword: z.string().min(6).max(120).optional(),
+  newPassword: z.string().min(10).max(120).optional(),
 });
 
 function generateStrongPassword(): string {
@@ -86,7 +86,7 @@ async function handlePOST(request: Request) {
   const body = await request.json();
   const parsed = createReceptionistSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Datos de recepcionista inválidos" }, { status: 400 });
+    return NextResponse.json({ error: parsed.error.issues.some((i) => /password/i.test(String(i.path[0]))) ? "La contraseña debe tener al menos 10 caracteres." : "Datos de recepcionista inválidos" }, { status: 400 });
   }
 
   if (parsed.data.permissions !== undefined && (auth.session.impersonatedByAdminId || !validateTenantPermissions("RECEPTIONIST", parsed.data.permissions))) {
@@ -181,7 +181,7 @@ async function handlePATCH(request: Request) {
   const body = await request.json();
   const parsed = patchReceptionistSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+    return NextResponse.json({ error: parsed.error.issues.some((i) => /password/i.test(String(i.path[0]))) ? "La contraseña debe tener al menos 10 caracteres." : "Datos inválidos" }, { status: 400 });
   }
 
   const tenantId = auth.session.tenantId;

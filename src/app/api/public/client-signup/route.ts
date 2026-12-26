@@ -16,7 +16,7 @@ const signupSchema = z.object({
   fullName: z.string().min(2).max(140),
   email: z.string().email(),
   phone: z.string().min(8).max(32).optional().or(z.literal("")),
-  password: z.string().min(6).max(120),
+  password: z.string().min(10).max(120),
 });
 
 async function handlePOST(request: Request) {
@@ -27,7 +27,7 @@ async function handlePOST(request: Request) {
     const parsed = signupSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Completa tu nombre, correo válido y una contraseña de al menos 6 caracteres." },
+        { error: "Completa tu nombre, correo válido y una contraseña de al menos 10 caracteres." },
         { status: 400 },
       );
     }

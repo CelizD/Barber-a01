@@ -90,6 +90,7 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
     startsAt: string;
     priceCents: number;
     depositCents: number;
+    pending: boolean;
     manageUrl: string;
     folio: string;
     qrDataUrl: string;
@@ -190,6 +191,7 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
         startsAt: data.appointment.startsAt,
         priceCents: data.appointment.priceCents,
         depositCents: data.appointment.depositCents,
+        pending: data.appointment.status === "PENDING",
         manageUrl: data.manageUrl,
         folio: data.folio ?? `VB-${String(data.appointment.manageToken ?? "").slice(0, 8).toUpperCase()}`,
         qrDataUrl: data.qrDataUrl ?? "",
@@ -207,11 +209,13 @@ export function PublicBookingFlow({ tenant, services, barbers, portfolioItems = 
         <div className="flex items-center gap-3 text-[#d4b06a] mb-3">
           <CheckCircle2 className="h-5 w-5" />
           <span className="text-xs uppercase tracking-[0.2em] font-semibold">
-            Cita confirmada 24/7
+            {confirmation.pending ? "Cita pendiente de confirmar" : "Cita confirmada 24/7"}
           </span>
         </div>
         <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] text-[#f5f5f7]">
-          Tu lugar está reservado en {tenant.name}
+          {confirmation.pending
+            ? `Apartamos tu lugar en ${tenant.name}`
+            : `Tu lugar está reservado en ${tenant.name}`}
         </h2>
 
 

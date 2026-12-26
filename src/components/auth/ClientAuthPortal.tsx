@@ -187,10 +187,10 @@ export function ClientAuthPortal() {
               <input
                 type="password"
                 required
-                minLength={6}
+                minLength={mode === "register" ? 10 : 6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mínimo 6 caracteres"
+                placeholder={mode === "register" ? "Mínimo 10 caracteres" : "Tu contraseña"}
                 className="input-dark w-full rounded-xl px-4 py-3 text-sm"
               />
             </div>

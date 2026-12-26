@@ -19,7 +19,7 @@ const createTenantSchema = z.object({
     .regex(/^[a-z0-9-]+$/, "El slug solo permite minúsculas, números y guiones"),
   ownerName: z.string().min(2).max(140),
   ownerEmail: z.string().email(),
-  ownerPassword: z.string().min(8).optional(),
+  ownerPassword: z.string().min(10).optional(),
   planCode: z.string().default("pro"),
   billingCycle: z.enum(["MONTHLY", "SEMIANNUAL", "ANNUAL"]).default("MONTHLY"),
   freeDays: z.number().int().min(0).max(365).default(7),
