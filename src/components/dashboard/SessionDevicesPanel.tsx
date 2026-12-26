@@ -16,6 +16,7 @@ const eventLabels: Record<string, string> = {
   AUTH_MFA_THROTTLED: "Se limitaron intentos de verificación 2FA",
   AUTH_DEVICE_FORGOTTEN: "Se olvidó un dispositivo",
   AUTH_PASSWORD_CHANGED: "Se cambió la contraseña",
+  AUTH_PASSWORD_RESET: "Se restableció la contraseña por correo",
   AUTH_SESSIONS_REVOKED: "Se revocaron accesos",
   AUTH_LOGOUT: "Se cerró sesión",
 };

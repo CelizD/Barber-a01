@@ -213,6 +213,12 @@ export function ClientAuthPortal() {
                   : "Entrar a mi cuenta"}
               <ArrowRight className="h-4 w-4" />
             </button>
+
+            {mode === "login" && (
+              <p className="text-center text-xs">
+                <Link href="/login/recuperar" className="text-[#d4b06a] hover:underline">¿Olvidaste tu contraseña?</Link>
+              </p>
+            )}
           </form>
         </div>
       </main>

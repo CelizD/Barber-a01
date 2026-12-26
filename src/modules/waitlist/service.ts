@@ -8,9 +8,10 @@ import {
   type WaitlistStatus,
   type WaitlistTimeWindow,
 } from "@/db/schema";
-import { normalizePhone } from "@/lib/format";
+import { DEFAULT_TIME_ZONE, formatAppointmentDateTime, normalizePhone } from "@/lib/format";
 import { dispatchNotification } from "@/lib/integrations/notifications";
 import { recordAuditLog } from "@/lib/audit";
+import { utcToZonedParts } from "@/modules/booking/availability";
 
 export class WaitlistError extends Error {
   constructor(message: string) {
@@ -34,11 +35,12 @@ export interface WaitlistRow {
 }
 
 /**
- * Pure helper verifying whether a freed UTC appointment slot matches a client's desired window.
+ * Pure helper verifying whether a freed slot matches a client's desired window,
+ * using the barbershop's local wall clock (the window the client actually chose).
  */
-export function matchesTimeWindow(dateUtc: Date, window: WaitlistTimeWindow): boolean {
+export function matchesTimeWindow(date: Date, window: WaitlistTimeWindow, timeZone: string): boolean {
   if (window === "ANY") return true;
-  const hour = dateUtc.getUTCHours();
+  const hour = Math.floor(utcToZonedParts(date, timeZone).minutesOfDay / 60);
   if (window === "MORNING") return hour >= 6 && hour < 12;
   if (window === "AFTERNOON") return hour >= 12 && hour < 17;
   if (window === "EVENING") return hour >= 17 && hour <= 23;
@@ -131,8 +133,6 @@ export async function notifyWaitlistForFreedSlot(params: {
   barberId: string;
   startsAt: Date;
 }): Promise<{ notifiedCount: number }> {
-  const desiredDate = params.startsAt.toISOString().slice(0, 10);
-
   const [tenant] = await db
     .select()
     .from(tenants)
@@ -142,6 +142,11 @@ export async function notifyWaitlistForFreedSlot(params: {
   if (!tenant || tenant.status !== "ACTIVE") {
     return { notifiedCount: 0 };
   }
+
+  const timeZone = tenant.timezone || DEFAULT_TIME_ZONE;
+  // Late local appointments fall on the next UTC day; match the client's calendar date.
+  const desiredDate = utcToZonedParts(params.startsAt, timeZone).dateYmd;
+  const startsAtLabel = formatAppointmentDateTime(params.startsAt, timeZone, tenant.locale);
 
   const [barber] = await db
     .select({ displayName: barbers.displayName })
@@ -163,7 +168,7 @@ export async function notifyWaitlistForFreedSlot(params: {
 
   const matched = candidates.filter((entry) => {
     const barberMatches = !entry.barberId || entry.barberId === params.barberId;
-    const windowMatches = matchesTimeWindow(params.startsAt, entry.preferredTimeWindow);
+    const windowMatches = matchesTimeWindow(params.startsAt, entry.preferredTimeWindow, timeZone);
     return barberMatches && windowMatches;
   });
 
@@ -173,8 +178,6 @@ export async function notifyWaitlistForFreedSlot(params: {
 
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";
   const bookingUrl = `${appUrl}/b/${tenant.slug}`;
-  const hh = String(params.startsAt.getUTCHours()).padStart(2, "0");
-  const mm = String(params.startsAt.getUTCMinutes()).padStart(2, "0");
   const barberName = barber?.displayName ?? "tu barbero";
   const now = new Date();
 
@@ -191,7 +194,8 @@ export async function notifyWaitlistForFreedSlot(params: {
       clientName: entry.clientName,
       barberName,
       startsAt: params.startsAt.toISOString(),
-      message: `¡Se liberó un horario en ${tenant.name}! ${desiredDate} a las ${hh}:${mm} con ${barberName}. Resérvalo ahora antes que alguien más: ${bookingUrl}`,
+      startsAtLabel,
+      message: `¡Se liberó un horario en ${tenant.name}! ${startsAtLabel} con ${barberName}. Resérvalo ahora antes que alguien más: ${bookingUrl}`,
     };
 
     await dispatchNotification({

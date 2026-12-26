@@ -252,7 +252,7 @@ describe("F02.06 public booking and cross-tenant privacy", () => {
       await savePushSubscription({tenantId:a.id,userId:u.id,endpoint:"https://fcm.googleapis.com/fcm/send/"+u.id,p256dh:"fixture",auth:"fixture"});
     }
     vi.stubEnv("VAPID_PRIVATE_KEY","");
-    const report = await notifyTenantStaffOnNewBooking({tenantId:a.id,barberId:active.id,clientName:"Private",serviceName:"Service",barberName:"Assigned",startsAtIso:new Date().toISOString()});
+    const report = await notifyTenantStaffOnNewBooking({tenantId:a.id,barberId:active.id,clientName:"Private",serviceName:"Service",barberName:"Assigned",startsAtIso:new Date().toISOString(), timeZone: "America/Mexico_City"});
     expect(report).toEqual({sent:3,failed:0,mode:"sandbox"});
   });
   it("enables RLS and removes public Data API access on sensitive application tables", async () => {

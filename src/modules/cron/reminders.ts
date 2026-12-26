@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { appointments, barbers, clients, services, tenants } from "@/db/schema";
+import { formatAppointmentDateTime } from "@/lib/format";
 import { dispatchNotification } from "@/lib/integrations/notifications";
 
 export interface ReminderRunResult {
@@ -23,6 +24,8 @@ export async function runUpcomingRemindersJob(now = new Date()): Promise<Reminde
       tenantId: appointments.tenantId,
       tenantName: tenants.name,
       tenantSlug: tenants.slug,
+      timeZone: tenants.timezone,
+      locale: tenants.locale,
       startsAt: appointments.startsAt,
       manageToken: appointments.manageToken,
       barberName: barbers.displayName,
@@ -68,6 +71,7 @@ export async function runUpcomingRemindersJob(now = new Date()): Promise<Reminde
       barberName: appt.barberName,
       serviceName: appt.serviceName,
       startsAt: appt.startsAt.toISOString(),
+      startsAtLabel: formatAppointmentDateTime(appt.startsAt, appt.timeZone, appt.locale),
       manageUrl: `${appUrl}/b/${appt.tenantSlug}/booking/${appt.manageToken}`,
     };
 

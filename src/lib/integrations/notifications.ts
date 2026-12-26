@@ -1,6 +1,7 @@
 import { escapeEmailHtml, safeEmailSubject } from "./email-safety";
 import { reportInternalFailure } from "@/lib/observability/internal";
 import { db } from "@/db";
+import { formatAppointmentDateTime } from "@/lib/format";
 import { notificationLogs, type NotificationChannel } from "@/db/schema";
 
 export interface NotificationMessage {
@@ -17,7 +18,8 @@ function renderPlainText(template: string, payload: Record<string, unknown>): st
   const tenantName = String(payload.tenantName ?? "Vorantheus Barber");
   const serviceName = String(payload.serviceName ?? "tu servicio");
   const barberName = String(payload.barberName ?? "tu barbero");
-  const startsAt = payload.startsAt ? String(payload.startsAt) : "";
+  // startsAt stays in the log as an exact UTC instant; people read the shop's local time.
+  const startsAt = String(payload.startsAtLabel ?? payload.startsAt ?? "");
   const manageUrl = payload.manageUrl ? String(payload.manageUrl) : "";
 
   if (template === "booking_reminder_24h") {
@@ -140,6 +142,8 @@ export async function sendBookingConfirmationNotifications(params: {
   barberName: string;
   serviceName: string;
   startsAtIso: string;
+  timeZone: string;
+  locale: string;
   manageUrl: string;
 }): Promise<void> {
   const payload = {
@@ -148,6 +152,7 @@ export async function sendBookingConfirmationNotifications(params: {
     barberName: params.barberName,
     serviceName: params.serviceName,
     startsAt: params.startsAtIso,
+    startsAtLabel: formatAppointmentDateTime(new Date(params.startsAtIso), params.timeZone, params.locale),
     manageUrl: params.manageUrl,
   };
 

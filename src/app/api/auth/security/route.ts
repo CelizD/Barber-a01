@@ -7,7 +7,7 @@ import { getSession, lockPrimarySessionInTx } from "@/lib/auth/session";
 
 const actions = [
   "AUTH_DEVICE_NEW", "AUTH_DEVICE_RECOGNIZED", "AUTH_PROOF_REJECTED", "AUTH_LOGIN_THROTTLED",
-  "AUTH_MFA_THROTTLED", "AUTH_DEVICE_FORGOTTEN", "AUTH_PASSWORD_CHANGED",
+  "AUTH_MFA_THROTTLED", "AUTH_DEVICE_FORGOTTEN", "AUTH_PASSWORD_CHANGED", "AUTH_PASSWORD_RESET",
   "AUTH_SESSIONS_REVOKED", "AUTH_LOGOUT",
 ] as const;
 const reply = (body: object, status = 200) =>
