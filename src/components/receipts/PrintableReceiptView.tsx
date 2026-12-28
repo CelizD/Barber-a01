@@ -71,8 +71,10 @@ const PAYMENT_LABELS: Record<string, string> = {
 export function PrintableReceiptView({ data }: Props) {
   const { receipt, tenant, fiscalProfile, sale, qrDataUrl } = data;
   const [mode, setMode] = useState<"THERMAL" | "PDF">(
-    receipt.receiptType === "CFDI_4_0" ? "PDF" : "THERMAL",
+    receipt.pacStatus === "TIMBRADO_LIVE" ? "PDF" : "THERMAL",
   );
+
+  const isCfdi = receipt.pacStatus === "TIMBRADO_LIVE";
 
   const issuedDate = new Date(receipt.createdAt).toLocaleString(tenant.locale, {
     dateStyle: "medium",
@@ -102,7 +104,7 @@ export function PrintableReceiptView({ data }: Props) {
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
-            Formato Factura / PDF
+            Tamaño carta / PDF
           </button>
         </div>
 
@@ -227,6 +229,7 @@ export function PrintableReceiptView({ data }: Props) {
           <div className="pt-3 flex flex-col items-center text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={qrDataUrl} alt="QR verificación" className="h-28 w-28" />
+            {!isCfdi && <p className="text-[9px] mt-1">No es una factura (CFDI)</p>}
             <p className="text-[10px] mt-1">¡Gracias por su preferencia!</p>
           </div>
         </div>
@@ -236,7 +239,7 @@ export function PrintableReceiptView({ data }: Props) {
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-6">
             <div>
               <p className="text-xs uppercase tracking-[0.2em] text-amber-700 font-semibold">
-                {receipt.receiptType === "CFDI_4_0"
+                {isCfdi
                   ? "Comprobante Fiscal Digital por Internet (CFDI 4.0)"
                   : "Comprobante de Venta"}
               </p>
@@ -259,7 +262,7 @@ export function PrintableReceiptView({ data }: Props) {
               <p className="text-zinc-600">
                 Forma de pago: {PAYMENT_LABELS[sale.paymentMethod] ?? sale.paymentMethod}
               </p>
-              <p className="text-zinc-600">Método de pago: PUE (Una sola exhibición)</p>
+              {isCfdi && <p className="text-zinc-600">Método de pago: PUE (Una sola exhibición)</p>}
             </div>
           </div>
 
@@ -270,11 +273,15 @@ export function PrintableReceiptView({ data }: Props) {
                 Receptor / Cliente
               </p>
               <p className="font-semibold text-zinc-950 mt-1">{receipt.receptorName}</p>
-              <p className="text-zinc-700">RFC: {receipt.receptorRfc}</p>
-              <p className="text-zinc-700">
-                Régimen: {receipt.receptorRegimen} · Uso CFDI: {receipt.receptorUsoCfdi}
-              </p>
-              {receipt.receptorPostalCode && (
+              {isCfdi && (
+                <>
+                  <p className="text-zinc-700">RFC: {receipt.receptorRfc}</p>
+                  <p className="text-zinc-700">
+                    Régimen: {receipt.receptorRegimen} · Uso CFDI: {receipt.receptorUsoCfdi}
+                  </p>
+                </>
+              )}
+              {isCfdi && receipt.receptorPostalCode && (
                 <p className="text-zinc-700">CP Receptor: {receipt.receptorPostalCode}</p>
               )}
             </div>
@@ -298,7 +305,7 @@ export function PrintableReceiptView({ data }: Props) {
             <thead>
               <tr className="border-b border-zinc-300 text-zinc-500">
                 <th className="py-2">Cant.</th>
-                <th className="py-2">Clave SAT</th>
+                {isCfdi && <th className="py-2">Clave SAT</th>}
                 <th className="py-2">Concepto</th>
                 <th className="py-2 text-right">Importe</th>
               </tr>
@@ -307,7 +314,7 @@ export function PrintableReceiptView({ data }: Props) {
               {sale.serviceSubtotalCents > 0 && (
                 <tr>
                   <td className="py-2.5">1</td>
-                  <td className="py-2.5 font-mono">53131600</td>
+                  {isCfdi && <td className="py-2.5 font-mono">53131600</td>}
                   <td className="py-2.5">
                     Servicio de barbería{sale.barberName ? ` (${sale.barberName})` : ""}
                   </td>
@@ -316,11 +323,11 @@ export function PrintableReceiptView({ data }: Props) {
                   </td>
                 </tr>
               )}
-              {sale.loyaltyDiscountCents>0&&<tr><td className="py-2.5">1</td><td/><td>Recompensa fidelidad</td><td className="text-right">−{formatCurrency(sale.loyaltyDiscountCents,tenant.currency,tenant.locale)}</td></tr>}
+              {sale.loyaltyDiscountCents>0&&<tr><td className="py-2.5">1</td>{isCfdi && <td/>}<td>Recompensa fidelidad</td><td className="text-right">−{formatCurrency(sale.loyaltyDiscountCents,tenant.currency,tenant.locale)}</td></tr>}
               {sale.items.map((item, idx) => (
                 <tr key={idx}>
                   <td className="py-2.5">{item.quantity}</td>
-                  <td className="py-2.5 font-mono">53131600</td>
+                  {isCfdi && <td className="py-2.5 font-mono">53131600</td>}
                   <td className="py-2.5">{item.name}</td>
                   <td className="py-2.5 text-right font-medium">
                     {formatCurrency(item.lineTotalCents, tenant.currency, tenant.locale)}
@@ -334,11 +341,13 @@ export function PrintableReceiptView({ data }: Props) {
           <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-6 border-t border-zinc-200 pt-5">
             <div className="flex items-center gap-4">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qrDataUrl} alt="QR verificación SAT" className="h-28 w-28 border border-zinc-200 rounded" />
+              <img src={qrDataUrl} alt={isCfdi ? "QR verificación SAT" : "QR del comprobante"} className="h-28 w-28 border border-zinc-200 rounded" />
               <div className="text-[11px] text-zinc-500 max-w-xs">
-                <p className="font-semibold text-zinc-800">Verificación digital</p>
+                <p className="font-semibold text-zinc-800">{isCfdi ? "Verificación digital" : "Copia digital"}</p>
                 <p className="mt-0.5">
-                  Escanea este código QR para validar el comprobante o abrir la copia digital en cualquier momento.
+                  {isCfdi
+                    ? "Escanea este código QR para validar el comprobante ante el SAT."
+                    : "Escanea este código QR para abrir la copia digital. Este comprobante no es una factura (CFDI)."}
                 </p>
               </div>
             </div>

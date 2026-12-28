@@ -209,7 +209,7 @@ export function SaasSignupClient({
 
                 <p className="text-xs text-[#86868b] mt-1 tabular-nums">
                   {cycle === "MONTHLY"
-                    ? `Cobro mensual tras ${trialDays} días gratis`
+                    ? `Pago mensual después de ${trialDays} días gratis`
                     : `Total ${q.months} meses: ${formatCurrency(q.billedTotalCents, p.currency, locale)}`}
                 </p>
                 {q.savingsCents > 0 && (
@@ -368,14 +368,14 @@ export function SaasSignupClient({
               </span>
             </div>
             <div className="py-3 flex justify-between">
-              <span className="text-[#86868b]">Cobro hoy</span>
+              <span className="text-[#86868b]">Pagas hoy</span>
               <span className="font-semibold text-emerald-400 tabular-nums">
                 {formatCurrency(0, selectedPlan?.currency ?? "MXN", locale)}
               </span>
             </div>
             {quote && (
               <div className="py-3 flex justify-between">
-                <span className="text-[#86868b]">Primer cobro después de prueba</span>
+                <span className="text-[#86868b]">Primer pago al terminar la prueba</span>
                 <span className="font-medium text-[#f5f5f7] tabular-nums">
                   {formatCurrency(
                     voucherInfo?.valid && voucherInfo.finalTotalCents !== null && voucherInfo.finalTotalCents !== undefined
@@ -388,6 +388,11 @@ export function SaasSignupClient({
               </div>
             )}
           </div>
+
+          <p className="text-xs text-[#86868b]">
+            No pedimos tarjeta. No se realiza ningún cargo automático. Al terminar tu prueba te contactaremos para
+            acordar la forma de pago.
+          </p>
 
           {error && (
             <div className="border-y border-red-500/30 bg-red-500/[0.08] px-3.5 py-2.5 text-xs text-red-300">

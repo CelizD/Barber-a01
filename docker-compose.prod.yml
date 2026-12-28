@@ -31,6 +31,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in production}
       APP_URL: ${APP_URL:-https://barber.vorantheus.com}
       NOTIFICATIONS_MODE: ${NOTIFICATIONS_MODE:-sandbox}
+      WHATSAPP_NOTIFICATIONS_MODE: ${WHATSAPP_NOTIFICATIONS_MODE:-sandbox}
       PAYMENTS_MODE: ${PAYMENTS_MODE:-sandbox}
 
 volumes:

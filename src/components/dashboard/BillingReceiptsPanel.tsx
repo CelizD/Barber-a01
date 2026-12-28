@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Download, ExternalLink, FileText, Mail, MessageSquare, Printer, ShieldCheck } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
-import { SAT_REGIMENES, SAT_USOS_CFDI } from "@/modules/receipts/catalogs";
+import { SAT_REGIMENES } from "@/modules/receipts/catalogs";
 import type { FiscalProfileView, ReceiptListItem } from "@/modules/receipts/service";
 
 interface SaleOption {
@@ -43,12 +43,6 @@ export function BillingReceiptsPanel({
 
   // Issue receipt form
   const [selectedSaleId, setSelectedSaleId] = useState(sales[0]?.id ?? "");
-  const [receiptType, setReceiptType] = useState<"TICKET" | "CFDI_4_0">("TICKET");
-  const [receptorRfc, setReceptorRfc] = useState("XAXX010101000");
-  const [receptorName, setReceptorName] = useState("PUBLICO EN GENERAL");
-  const [receptorRegimen, setReceptorRegimen] = useState("616");
-  const [receptorUsoCfdi, setReceptorUsoCfdi] = useState("S01");
-  const [receptorPostalCode, setReceptorPostalCode] = useState(initialFiscalProfile?.postalCode ?? "06600");
   const [receptorEmail, setReceptorEmail] = useState("");
   const [receptorPhone, setReceptorPhone] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
@@ -71,7 +65,7 @@ export function BillingReceiptsPanel({
         return;
       }
       setFiscalProfile(data.profile);
-      setFeedback("Perfil fiscal SAT guardado correctamente.");
+      setFeedback("Datos fiscales guardados correctamente.");
     } finally {
       setSavingProfile(false);
     }
@@ -91,12 +85,8 @@ export function BillingReceiptsPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           posSaleId: selectedSaleId,
-          receiptType,
-          receptorRfc,
-          receptorName,
-          receptorRegimen,
-          receptorUsoCfdi,
-          receptorPostalCode,
+          receiptType: "TICKET",
+          receptorName: "PUBLICO EN GENERAL",
           receptorEmail,
           receptorPhone,
           sendEmail,
@@ -109,8 +99,14 @@ export function BillingReceiptsPanel({
         return;
       }
       setReceipts(data.receipts ?? []);
+      const unsent = [
+        sendEmail && !data.receipt.sentViaEmail && "correo",
+        sendWhatsapp && !data.receipt.sentViaWhatsapp && "WhatsApp",
+      ].filter(Boolean);
       setFeedback(
-        `${receiptType === "CFDI_4_0" ? "Factura CFDI 4.0" : "Ticket"} ${data.receipt.folio} emitido. Listo para imprimir en 80mm/PDF.`,
+        `Ticket ${data.receipt.folio} emitido. Listo para imprimir en 80mm/PDF.${
+          unsent.length ? ` No se envió por ${unsent.join(" ni ")}; comparte el enlace manualmente.` : ""
+        }`,
       );
     } finally {
       setIssuing(false);
@@ -126,33 +122,16 @@ export function BillingReceiptsPanel({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Issue Ticket / CFDI 4.0 */}
+        {/* Issue sale ticket */}
         <form onSubmit={handleIssueReceipt} className="lg:col-span-7 surface-card rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-serif text-2xl font-semibold flex items-center gap-2">
               <FileText className="h-5 w-5 text-[#c9a45c]" />
-              Emitir Ticket 80mm o Factura CFDI 4.0
+              Emitir ticket de venta
             </h2>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => setReceiptType("TICKET")}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium ${
-                  receiptType === "TICKET" ? "btn-gold" : "btn-ghost text-[#a19d94]"
-                }`}
-              >
-                Ticket 80mm / PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => setReceiptType("CFDI_4_0")}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium ${
-                  receiptType === "CFDI_4_0" ? "btn-gold" : "btn-ghost text-[#a19d94]"
-                }`}
-              >
-                Factura CFDI 4.0
-              </button>
-            </div>
+            <p className="w-full text-xs text-[#a19d94]">
+              La facturación CFDI aún no está disponible; este ticket no es un comprobante fiscal.
+            </p>
           </div>
 
           <div>
@@ -176,74 +155,6 @@ export function BillingReceiptsPanel({
               )}
             </select>
           </div>
-
-          {receiptType === "CFDI_4_0" && (
-            <div className="space-y-3 rounded-lg border border-white/[0.08] bg-[#111115] p-4">
-              <p className="text-xs font-semibold text-[#dfbe7a]">Datos fiscales del receptor (SAT)</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] text-[#a19d94] mb-1">RFC Receptor *</label>
-                  <input
-                    required
-                    value={receptorRfc}
-                    onChange={(e) => setReceptorRfc(e.target.value.toUpperCase())}
-                    placeholder="XAXX010101000"
-                    className="input-dark w-full rounded-md px-3 py-1.5 text-xs font-mono uppercase"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#a19d94] mb-1">Razón Social / Nombre *</label>
-                  <input
-                    required
-                    value={receptorName}
-                    onChange={(e) => setReceptorName(e.target.value.toUpperCase())}
-                    placeholder="PUBLICO EN GENERAL"
-                    className="input-dark w-full rounded-md px-3 py-1.5 text-xs uppercase"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] text-[#a19d94] mb-1">Régimen Receptor</label>
-                  <select
-                    value={receptorRegimen}
-                    onChange={(e) => setReceptorRegimen(e.target.value)}
-                    className="input-dark w-full rounded-md px-2.5 py-1.5 text-xs"
-                  >
-                    {SAT_REGIMENES.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#a19d94] mb-1">Uso CFDI</label>
-                  <select
-                    value={receptorUsoCfdi}
-                    onChange={(e) => setReceptorUsoCfdi(e.target.value)}
-                    className="input-dark w-full rounded-md px-2.5 py-1.5 text-xs"
-                  >
-                    {SAT_USOS_CFDI.map((u) => (
-                      <option key={u.code} value={u.code}>
-                        {u.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#a19d94] mb-1">CP Receptor</label>
-                  <input
-                    value={receptorPostalCode}
-                    onChange={(e) => setReceptorPostalCode(e.target.value)}
-                    placeholder="06600"
-                    maxLength={5}
-                    className="input-dark w-full rounded-md px-3 py-1.5 text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -293,9 +204,7 @@ export function BillingReceiptsPanel({
           >
             {issuing
               ? "Emitiendo comprobante..."
-              : receiptType === "CFDI_4_0"
-                ? "Timbrar y emitir CFDI 4.0 (XML + PDF)"
-                : "Generar Ticket Térmico 80mm / PDF"}
+              : "Generar Ticket Térmico 80mm / PDF"}
           </button>
         </form>
 
@@ -306,12 +215,12 @@ export function BillingReceiptsPanel({
         >
           <h3 className="font-serif text-xl font-semibold flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-[#c9a45c]" />
-            Perfil Fiscal Emisor (SAT México)
+            Datos fiscales de tu barbería
           </h3>
           <p className="text-xs text-[#a19d94]">
             {fiscalProfile
               ? `Configurado · Siguiente folio: ${fiscalProfile.serie}-${String(fiscalProfile.nextFolio).padStart(4, "0")}`
-              : "Configura tu RFC y razón social para timbrar facturas CFDI 4.0."}
+              : "Tu RFC y razón social aparecerán en los tickets."}
           </p>
 
           <div>
@@ -373,7 +282,7 @@ export function BillingReceiptsPanel({
           </div>
 
           <button type="submit" disabled={savingProfile} className="btn-ghost w-full py-2.5 rounded-md text-xs font-semibold">
-            {savingProfile ? "Guardando..." : "Guardar perfil fiscal SAT"}
+            {savingProfile ? "Guardando..." : "Guardar datos fiscales"}
           </button>
         </form>
       </div>
@@ -385,7 +294,7 @@ export function BillingReceiptsPanel({
           Comprobantes emitidos ({receipts.length})
         </h3>
         {receipts.length === 0 ? (
-          <p className="text-sm text-[#a19d94]">Aún no se han emitido tickets ni facturas CFDI.</p>
+          <p className="text-sm text-[#a19d94]">Aún no se han emitido tickets.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -411,7 +320,7 @@ export function BillingReceiptsPanel({
                             : "bg-white/10 text-[#f4f1ea]"
                         }`}
                       >
-                        {r.receiptType === "CFDI_4_0" ? "CFDI 4.0" : "Ticket 80mm"}
+                        {r.pacStatus === "TIMBRADO_LIVE" ? "CFDI 4.0" : r.receiptType === "CFDI_4_0" ? "Simulado, sin validez fiscal" : "Ticket 80mm"}
                       </span>
                     </td>
                     <td className="py-3 pr-3">
@@ -447,7 +356,7 @@ export function BillingReceiptsPanel({
                           80mm / PDF
                           <ExternalLink className="h-3 w-3" />
                         </a>
-                        {r.receiptType === "CFDI_4_0" && (
+                        {r.pacStatus === "TIMBRADO_LIVE" && (
                           <a
                             href={`/api/receipts/${r.shareToken}/xml`}
                             className="text-[#a19d94] hover:text-[#f4f1ea] inline-flex items-center gap-1"

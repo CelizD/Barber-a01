@@ -65,7 +65,9 @@ export function PublicWaitlistCard({
         <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
         <span>
           ¡Listo! Te anotamos en la lista de espera inteligente para el <strong>{desiredDate}</strong>.
-          Si alguien cancela, te avisaremos automáticamente por WhatsApp y correo.
+          {clientEmail.trim()
+            ? " Si alguien cancela, te avisaremos por correo."
+            : " Si alguien cancela, la barbería podrá contactarte por teléfono."}
         </span>
       </div>
     );
@@ -108,7 +110,7 @@ export function PublicWaitlistCard({
               type="email"
               value={clientEmail}
               onChange={(e) => setClientEmail(e.target.value)}
-              placeholder="Correo (opcional)"
+              placeholder="Correo (para recibir el aviso)"
               className="input-dark rounded-md px-3 py-2 text-xs"
             />
             <select

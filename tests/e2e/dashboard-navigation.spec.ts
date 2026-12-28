@@ -20,8 +20,8 @@ test("owner dashboard desktop search and accessible responsive drawer", async ({
   await expect(search).toBeVisible();
   await noHorizontalOverflow(page);
   if (process.env.QA_SCREENSHOTS_DIR) await page.screenshot({ path: process.env.QA_SCREENSHOTS_DIR + "/owner-desktop.png" });
-  await search.fill("facturacion");
-  await expect(nav.getByRole("button", { name: "Facturación & Tickets" })).toBeVisible();
+  await search.fill("tícket");
+  await expect(nav.getByRole("button", { name: "Tickets", exact: true })).toBeVisible();
   await expect(nav.getByRole("button", { name: "Caja y Pagos" })).toHaveCount(0);
   await search.fill("no existe");
   await expect(nav.getByRole("status")).toContainText("No encontramos módulos");
@@ -48,14 +48,14 @@ test("owner dashboard desktop search and accessible responsive drawer", async ({
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByRole("button", { name: "Abrir menú" }).click();
   const drawer = page.getByRole("dialog");
-  await drawer.getByRole("searchbox").fill("facturacion");
-  await drawer.getByRole("button", { name: "Facturación & Tickets" }).click();
+  await drawer.getByRole("searchbox").fill("tícket");
+  await drawer.getByRole("button", { name: "Tickets", exact: true }).click();
   await expect(drawer).not.toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Facturación & Tickets");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tickets");
   await expect(page.locator("#dashboard-main")).toBeFocused();
   await noHorizontalOverflow(page);
   await page.getByRole("button", { name: "Abrir menú" }).click();
-  await expect(drawer.getByRole("button", { name: "Facturación & Tickets" })).toHaveAttribute("aria-current", "page");
+  await expect(drawer.getByRole("button", { name: "Tickets", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
 test("staff overview defers financial modules and requests until explicit navigation and interaction", async ({ page }) => {

@@ -44,7 +44,7 @@ export function WalkInPanel({ tenantSlug, initialQueue }: Props) {
         return;
       }
       setFeedback(
-        `Turno ${data.entry.ticketCode} llamado y asignado a ${data.assignedBarberName} (aviso WhatsApp enviado).`,
+        `Turno ${data.entry.ticketCode} llamado y asignado a ${data.assignedBarberName}. ${data.whatsappSent ? "Aviso enviado por WhatsApp." : "Avisa al cliente en persona."}`,
       );
       await refresh();
     } finally {

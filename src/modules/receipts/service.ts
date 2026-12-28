@@ -16,6 +16,14 @@ import {
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchNotification } from "@/lib/integrations/notifications";
 
+/**
+ * No PAC is integrated: "CFDI" output is a local simulation without fiscal validity
+ * and must never be issued to real customers.
+ */
+export function cfdiSimulationEnabled(): boolean {
+  return process.env.NODE_ENV !== "production" && process.env.CFDI_SIMULATION_ENABLED === "true";
+}
+
 export class ReceiptError extends Error {
   constructor(message: string) {
     super(message);
@@ -279,6 +287,10 @@ export async function issueSaleReceipt(params: {
   sendEmail?: boolean;
   sendWhatsapp?: boolean;
 }) {
+  if (params.receiptType === "CFDI_4_0" && !cfdiSimulationEnabled()) {
+    throw new ReceiptError("La facturación CFDI aún no está disponible. Emite un ticket de venta.");
+  }
+
   const [sale] = await db
     .select()
     .from(posSales)
@@ -422,6 +434,9 @@ export async function issueSaleReceipt(params: {
     });
   }
 
+  // In full sandbox a simulated send counts as sent; with live email it must not.
+  const wasDelivered = (status: Awaited<ReturnType<typeof dispatchNotification>>) =>
+    status === "SENT" || (status === "SENT_SANDBOX" && process.env.NOTIFICATIONS_MODE !== "live");
   const shareToken = `rcp_${randomBytes(24).toString("hex")}`;
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";
   const receiptUrl = `${appUrl}/receipt/${shareToken}`;
@@ -430,7 +445,7 @@ export async function issueSaleReceipt(params: {
   let sentViaWhatsapp = false;
 
   if (params.sendEmail && receptorEmail) {
-    await dispatchNotification({
+    const status = await dispatchNotification({
       tenantId: tenant.id,
       channel: "EMAIL",
       recipient: receptorEmail,
@@ -441,11 +456,11 @@ export async function issueSaleReceipt(params: {
         message: `Gracias por tu visita a ${tenant.name}. Descarga tu ${params.receiptType === "CFDI_4_0" ? "factura CFDI 4.0 (PDF y XML)" : "ticket de compra"} folio ${folio} aquí: ${receiptUrl}`,
       },
     });
-    sentViaEmail = true;
+    sentViaEmail = wasDelivered(status);
   }
 
   if (params.sendWhatsapp && receptorPhone) {
-    await dispatchNotification({
+    const status = await dispatchNotification({
       tenantId: tenant.id,
       channel: "WHATSAPP",
       recipient: receptorPhone,
@@ -455,7 +470,7 @@ export async function issueSaleReceipt(params: {
         message: `Hola ${receptorName}, aquí tienes tu ${params.receiptType === "CFDI_4_0" ? "Factura CFDI 4.0" : "Ticket"} ${folio} de ${tenant.name}: ${receiptUrl}`,
       },
     });
-    sentViaWhatsapp = true;
+    sentViaWhatsapp = wasDelivered(status);
   }
 
   const [created] = await db
@@ -573,9 +588,11 @@ export async function getReceiptByShareToken(shareToken: string) {
     barberName = barber?.displayName ?? null;
   }
 
+  // Historic simulated CFDIs keep their row, but never expose the invented stamp or XML.
+  const stamped = receipt.pacStatus === "TIMBRADO_LIVE";
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";
   const qrPayload =
-    receipt.receiptType === "CFDI_4_0" && receipt.cfdiUuid && fiscalProfile
+    stamped && receipt.cfdiUuid && fiscalProfile
       ? `https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx?id=${receipt.cfdiUuid}&re=${fiscalProfile.rfc}&rr=${receipt.receptorRfc}&tt=${(receipt.totalCents / 100).toFixed(2)}`
       : `${appUrl}/receipt/${receipt.shareToken}`;
 
@@ -589,7 +606,7 @@ export async function getReceiptByShareToken(shareToken: string) {
       id: receipt.id,
       receiptType: receipt.receiptType,
       folio: receipt.folio,
-      cfdiUuid: receipt.cfdiUuid,
+      cfdiUuid: stamped ? receipt.cfdiUuid : null,
       pacStatus: receipt.pacStatus,
       receptorRfc: receipt.receptorRfc,
       receptorName: receipt.receptorName,
@@ -602,8 +619,8 @@ export async function getReceiptByShareToken(shareToken: string) {
       totalCents: receipt.totalCents,
       currency: receipt.currency,
       shareToken: receipt.shareToken,
-      hasXml: Boolean(receipt.xmlContent),
-      xmlContent: receipt.xmlContent,
+      hasXml: stamped && Boolean(receipt.xmlContent),
+      xmlContent: stamped ? receipt.xmlContent : null,
       createdAt: receipt.createdAt.toISOString(),
     },
     tenant: {

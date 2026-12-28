@@ -339,7 +339,7 @@ export async function callNextWalkIn(params: {
     .returning();
 
   if (!updated) throw new WalkInError("La fila cambió; actualiza e intenta nuevamente");
-  await dispatchNotification({
+  const noticeStatus = await dispatchNotification({
     tenantId: params.tenantId,
     channel: "WHATSAPP",
     recipient: updated.clientPhone,
@@ -360,7 +360,7 @@ export async function callNextWalkIn(params: {
     metadata: { ticketCode: updated.ticketCode, assignedBarberId: assignedBarber.id },
   });
 
-  return { entry: updated, assignedBarberName: assignedBarber.displayName };
+  return { entry: updated, assignedBarberName: assignedBarber.displayName, whatsappSent: noticeStatus === "SENT" };
 }
 
 export async function updateWalkInStatus(params: {

@@ -97,12 +97,21 @@ async function sendViaWhatsAppCloud(
   }
 }
 
+/**
+ * NOTIFICATIONS_MODE=live enables real email. WhatsApp also needs its own switch:
+ * Meta only accepts business-initiated conversations through approved templates,
+ * which sendViaWhatsAppCloud does not use yet.
+ */
+export function isChannelLive(channel: NotificationChannel): boolean {
+  if (process.env.NOTIFICATIONS_MODE !== "live") return false;
+  return channel === "EMAIL" || process.env.WHATSAPP_NOTIFICATIONS_MODE === "live";
+}
+
 export async function dispatchNotification(msg: NotificationMessage): Promise<"SENT" | "SENT_SANDBOX" | "FAILED"> {
-  const mode = process.env.NOTIFICATIONS_MODE ?? "sandbox";
   let status: "SENT" | "SENT_SANDBOX" | "FAILED" = "SENT_SANDBOX";
   let errorDetail: string | undefined;
 
-  if (mode === "live") {
+  if (isChannelLive(msg.channel)) {
     try {
       if (msg.channel === "EMAIL") {
         await sendViaResend(msg.recipient, msg.template, msg.payload);

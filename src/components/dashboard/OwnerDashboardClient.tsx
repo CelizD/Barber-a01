@@ -407,7 +407,7 @@ export function OwnerDashboardClient({
     { id: "walkin", label: "Fila Walk-in", icon: <QrCode className="h-4 w-4" /> },
     { id: "waitlist", label: "Lista de Espera", icon: <BellRing className="h-4 w-4" /> },
     { id: "pos", label: "Caja y Pagos", icon: <Receipt className="h-4 w-4" /> },
-    { id: "receipts", label: "Facturación & Tickets", icon: <FileText className="h-4 w-4" /> },
+    { id: "receipts", label: "Tickets", icon: <FileText className="h-4 w-4" /> },
     { id: "payroll", label: "Comisiones y Nómina", icon: <Wallet className="h-4 w-4" /> },
     {
       id: "inventory",
@@ -1053,7 +1053,7 @@ export function OwnerDashboardClient({
         />
       )}
 
-      {/* TAB: CFDI 4.0 & THERMAL RECEIPTS */}
+      {/* TAB: SALE TICKETS */}
       {tab === "receipts" && (
         <BillingReceiptsPanel
           currency={tenant.currency}

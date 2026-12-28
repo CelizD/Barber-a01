@@ -127,7 +127,7 @@ export default async function HomePage() {
               </h2>
               <p className="text-sm sm:text-base text-[#86868b] mt-3 leading-relaxed">
                 Cuatro roles aislados por barbería con agenda, caja POS, nómina, inventario,
-                fidelización, recibos CFDI y control multi-sucursal.
+                fidelización, tickets de venta y control multi-sucursal.
               </p>
             </div>
 
@@ -154,7 +154,7 @@ export default async function HomePage() {
                 </div>
                 <p className="md:col-span-7 text-sm text-[#86868b] leading-relaxed">
                   Reconocimiento automático de clientes recurrentes, programa de puntos, promociones
-                  de horas valle y campañas directas por Email y WhatsApp.
+                  de horas valle y campañas directas por correo.
                 </p>
               </article>
 

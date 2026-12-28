@@ -216,8 +216,8 @@ export function PublicWalkInClient({
               espera estimada ({ticket.serviceName}).
             </p>
             <p className="text-xs text-[#a19d94]">
-              Te avisaremos automáticamente por WhatsApp cuando te asignemos al siguiente barbero
-              libre.
+              Mantente cerca y atento a esta pantalla: aquí verás cuando te asignemos al siguiente
+              barbero libre.
             </p>
             <button
               type="button"
@@ -235,7 +235,7 @@ export function PublicWalkInClient({
               </p>
               <h2 className="font-serif text-2xl font-semibold mt-1">Toma tu turno ahora</h2>
               <p className="text-xs text-[#a19d94] mt-1">
-                Sin crear cuenta. Te asignamos al primer barbero libre y te avisamos por WhatsApp.
+                Sin crear cuenta. Te asignamos al primer barbero libre; sigue tu turno en esta pantalla.
               </p>
             </div>
 

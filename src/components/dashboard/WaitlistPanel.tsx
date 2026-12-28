@@ -48,8 +48,8 @@ export function WaitlistPanel({ initialEntries }: Props) {
             Lista de Espera Inteligente
           </h2>
           <p className="text-xs text-[#a19d94]">
-            Al cancelarse una cita, el sistema avisa automáticamente por WhatsApp y correo a los
-            clientes compatibles.
+            Al cancelarse una cita, el sistema avisa por correo a los clientes compatibles que lo
+            dejaron. Contacta por teléfono a los demás.
           </p>
         </div>
         <button

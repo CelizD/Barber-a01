@@ -13,6 +13,8 @@ test("commercial landing and registration show approved quotas, prices and locke
   await starter.getByRole("link", { name: "Elegir Starter" }).click();
   await expect(page).toHaveURL(/registro\?plan=starter/);
   await expect(page.getByRole("button").filter({ hasText: "Starter" }).filter({ hasText: "Seleccionado" })).toBeVisible();
+  await expect(page.getByText("No se realiza ningún cargo automático", { exact: false })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/cobro mensual|primer cobro/i);
   expect(errors).toEqual([]);
 });
 
